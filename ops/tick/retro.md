@@ -48,8 +48,10 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
    - the **open `ops-sev:high` issues**, each with its age in days (ADR 0027 clause 7: the split
      can keep one waiting while other Ops records fill the window).
 
-   `git fetch`, then `cargo xtask metrics --index <main checkout>/ops/logs/index.tsv` prints the
-   numbers it has (specs/tooling/metrics.md); count the rest by hand from `index.tsv`, the
+   `git fetch`, then `cargo xtask metrics --index <main checkout>/ops/logs/index.tsv` (add
+   `--weekly` for a weekly retro's period; an incident record with `Period: none` gives
+   `--since` and `--until` today) prints the numbers it has for the period above
+   (specs/tooling/metrics.md); count the rest by hand from `index.tsv`, the
    journals and the issue list, and say which were counted by hand (ADR 0018 tasks 3–5 add them
    to `metrics`).
 2. **Stalls are issues** (ADR 0018 clause 4). Each stall found (idle hours with work waiting, a
@@ -89,9 +91,9 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
      the final check), regrades per PR and how many the next reviewer overturned; re-read every
      issue deferred from a review since the last weekly retro and count the ones that were real
      bugs that should have blocked their merge. `cargo xtask metrics` prints the throughput,
-     review-round, stuck and audit/retro-lag numbers. Count the light-lane PRs' rounds, caps
-     and final checks by hand from their `Lane:` lines and review headers (`cargo xtask
-     metrics` counts the strict cap and final check only, until #328);
+     review-round, stuck and audit/retro-lag numbers; its review numbers are per lane (ADR
+     0012: the `Lane:` line, cap 4 strict and 2 light, final check round 5 or 3), and its
+     at-cap share counts each PR against its own lane's cap (before #328, 4 rounds for all);
    - the other inputs of AUTOMATION.md §11: reopened issues, review rejections by reason, top
      failing CI checks, flaky tests, infra failures, blocked issues and their age, sessions per
      task vs estimate, judge metric trends, UX scores and the mutation score;

@@ -8,12 +8,13 @@
 //! specs/core/allocator.md) and writes the memory report at exit.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::io::{self, Write};
 
 use jpdf_alloc::{CappedAlloc, HARD_CAP, MIB};
-use jpdf_mem::{MemError, Meter};
+use jpdf_mem::{AlreadyInstalled, MemError, Meter};
 
-use crate::Failure;
+use crate::{EXIT_ERROR, Failure, usage};
 
 /// Lowers the allocator's cap, in MiB (never raises it).
 pub(crate) const CAP_VAR: &str = "JPDF_MEM_CAP_MIB";
@@ -35,9 +36,7 @@ pub(crate) struct Settings {
 }
 
 fn bad_cap() -> Failure {
-    Failure::usage(format!(
-        "{CAP_VAR}: expected a whole number of MiB, at least {MIN_CAP_MIB}"
-    ))
+    usage!("{CAP_VAR}: expected a whole number of MiB, at least {MIN_CAP_MIB}")
 }
 
 /// `JPDF_MEM_CAP_MIB`: unset is `H`; ASCII digits only (no sign, space or unit) naming at
@@ -68,7 +67,7 @@ pub(crate) fn report_on(value: Option<&OsStr>) -> Result<bool, Failure> {
     match value {
         None => Ok(false),
         Some(v) if v == "1" => Ok(true),
-        Some(_) => Err(Failure::usage(format!("{REPORT_VAR}: expected 1"))),
+        Some(_) => Err(usage!("{REPORT_VAR}: expected 1")),
     }
 }
 
@@ -91,7 +90,12 @@ pub(crate) fn settings(
 /// while the cap moves (#777).
 pub(crate) fn install(alloc: &'static CappedAlloc, settings: Settings) -> Result<(), Failure> {
     alloc.lower_cap(settings.cap);
-    jpdf_mem::install(alloc).map_err(|e| Failure::usage(e.to_string()))
+    jpdf_mem::install(alloc).map_err(already_installed)
+}
+
+/// A second gauge (`main` installs one, so only a bug reaches it): `AlreadyInstalled`'s text.
+pub(crate) fn already_installed(e: AlreadyInstalled) -> Failure {
+    Failure::formatted(EXIT_ERROR, format_args!("{e}"))
 }
 
 /// The memory report (`JPDF_MEM_REPORT=1`), one stderr line after everything else:
@@ -238,6 +242,41 @@ pub(crate) fn collect<T, I: IntoIterator<Item = T>>(iter: I) -> Result<Vec<T>, F
     meter().try_collect(iter).map_err(refused)
 }
 
+/// A message's text, formatted through the meter (specs/core/runtime-memory.md item 4): a first
+/// pass counts its bytes (keeping nothing; an OS error's `Display` builds its own text in each
+/// pass, std's copy), one charge reserves exactly that many, and the
+/// second pass writes the text into that buffer through `extend_from_slice`, so a second pass
+/// that came out longer would grow the buffer through the meter too, never past it. A refused
+/// charge is the memory failure, as is any other formatting error (none of the `Display` impls
+/// used fails).
+pub(crate) fn text(args: fmt::Arguments<'_>) -> Result<String, Failure> {
+    let mut count = Count(0);
+    fmt::write(&mut count, args).map_err(|_| refused(MemError::Overflow))?;
+    let mut sink = Sink(with_capacity(count.0)?);
+    fmt::write(&mut sink, args).map_err(|_| refused(MemError::Alloc))?;
+    // Every byte came from a `&str` whole, so the bytes are UTF-8 and this can't fail.
+    String::from_utf8(sink.0).map_err(|_| refused(MemError::Alloc))
+}
+
+/// Counts the bytes written through it; allocates nothing.
+struct Count(usize);
+
+impl fmt::Write for Count {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.0 = self.0.checked_add(s.len()).ok_or(fmt::Error)?;
+        Ok(())
+    }
+}
+
+/// Appends each write's bytes through the meter.
+struct Sink(Vec<u8>);
+
+impl fmt::Write for Sink {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        extend_from_slice(&mut self.0, s.as_bytes()).map_err(|_| fmt::Error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,12 +289,12 @@ mod tests {
             MemError::Overflow,
         ] {
             let f = refused(e);
-            assert_eq!((f.code, f.message.as_str()), (2, MEMORY), "{e:?}");
+            assert_eq!((f.code, f.message.as_ref()), (2, MEMORY), "{e:?}");
         }
     }
 
     fn cap(value: &str) -> Result<usize, String> {
-        cap_bytes(Some(OsStr::new(value))).map_err(|f| f.message)
+        cap_bytes(Some(OsStr::new(value))).map_err(|f| f.message.into_owned())
     }
 
     #[test]
@@ -317,7 +356,8 @@ mod tests {
         assert_eq!(report_on(None).ok(), Some(false));
         assert_eq!(report_on(Some(OsStr::new("1"))).ok(), Some(true));
         for value in ["", "0", "01", "1 ", " 1", "true", "yes", "2"] {
-            let got = report_on(Some(OsStr::new(value))).map_err(|f| (f.code, f.message));
+            let got =
+                report_on(Some(OsStr::new(value))).map_err(|f| (f.code, f.message.into_owned()));
             assert_eq!(
                 got,
                 Err((2, "JPDF_MEM_REPORT: expected 1".to_owned())),
@@ -337,8 +377,8 @@ mod tests {
                 Some("x".into())
             },
         )
-        .map_err(|f| f.message);
-        assert_eq!(got, Err(bad_cap().message));
+        .map_err(|f| f.message.into_owned());
+        assert_eq!(got, Err(bad_cap().message.into_owned()));
         assert!(!read.get(), "the report variable read after a bad cap");
         let got = settings(|| Some("200".into()), || Some("1".into())).ok();
         assert_eq!(

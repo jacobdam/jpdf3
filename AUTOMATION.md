@@ -318,7 +318,9 @@ CI also **pins** protected config: before building PR code, it overwrites `deny.
   - every file that opened must still open
   - every consensus page that matched must still match
   - per-page text score may not drop by more than 0.02
-  - passing test count may not drop
+  - passing test count may not drop, unless the owner approves the drop with an untagged
+    `/allow-test-drop N` comment on the PR (at most N fewer; `ops/judge/test_drop.py`). The baseline
+    then takes the new count, and a main run also accepts approvals of PRs merged since its baseline.
   - crashes are always 0
   
   Ratcheting individual items means adding easy files can't hide a regression.

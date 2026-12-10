@@ -58,6 +58,12 @@ ROOTS = [
     ("real", "/Root 1.5"),
     ("name", "/Root /Catalog"),
     ("array", "/Root [1 0 R]"),
+    # References the engines can't resolve to the catalog (#871): object 0 (the free list's
+    # head, which no reference names, §7.3.10), an object no section lists, and object 1 with a
+    # generation its entry doesn't have.
+    ("zero", "/Root 0 0 R"),
+    ("missing", "/Root 99 0 R"),
+    ("gen", "/Root 1 1 R"),
 ]
 
 

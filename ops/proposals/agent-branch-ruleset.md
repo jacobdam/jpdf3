@@ -1,6 +1,8 @@
 # Proposal: a ruleset that refuses deleting or force-updating the agent's branches
 
-Status: proposed for #1034 (ADR 0041 task 2; `ops-security`, `ops-sev:high`), 2026-12-09.
+Status: **applied** by the owner for #1034 (#1230), 2026-12-10, in one signed commit: the ruleset
+file and the README diff as proposed; the import and the test plan follow on #1230.
+Proposed for #1034 (ADR 0041 task 2; `ops-security`, `ops-sev:high`), 2026-12-09.
 Against main 0022839. Adds a ruleset file to `ops/rulesets/` and a paragraph to its README
 (protected, CONSTITUTION 12), so the owner applies it: one signed commit, then one import in the
 repository settings, which only the owner's token can do. Files:

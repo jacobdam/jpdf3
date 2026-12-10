@@ -122,17 +122,21 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518); every fuzz target
   under `CappedAlloc` at 1024 MiB with its gauge (`every_target_installs_the_capped_allocator`
   in `xtask/src/fuzz.rs`) and the nightly's replay of each corpus without a sanitizer under
-  `ulimit -v 2097152` (task 10, #519; specs/tooling/nightly.md item 13). Not yet:
-  jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint`
-  in `cargo xtask ci linux` (task 6); for replayed fuzz inputs, the counted peak against a
+  `ulimit -v 2097152` (task 10, #519; specs/tooling/nightly.md item 13); jpdf-cli's failure
+  messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint` in `cargo xtask ci
+  linux`, clippy's `disallowed_methods` at `forbid` over the gated code with the std methods of
+  `xtask/mem-lint/clippy.toml` (task 6, #515; specs/tooling/mem-lint.md). Not yet: for replayed
+  fuzz inputs, the counted peak against a
   baseline and the OS peak under 2 GiB − 64 MiB (the replay checks only each exit status, under
   the 1024 MiB cap and the 2 GiB address-space limit).
   Checkpoints in input loops, reservations around backend calls, copies
   through trait methods the lint can't list, and the allocator's installation in each binary
-  stay reviewer vigilance. Until task 8 is merged, decode and raster stay off the jpdf-cli path
-  (specs/core/memory-budget.md, Gate; specs/tooling/cli-dependency-gate.md).
-- **Reviewers check:** an allocation in the gated code goes through `jpdf-mem` (from task 6 the
-  lint sees the std methods it lists; a method it misses is still a finding); input-sized data
+  stay reviewer vigilance. Decode and raster stay off the jpdf-cli path until their own harness
+  cases pass (specs/core/memory-budget.md, Gate; specs/tooling/cli-dependency-gate.md). The
+  model these replace, `jpdf_syntax::MemoryBudget`, is deleted (task 11, #520), so nothing argues
+  the budget from a sum of limits.
+- **Reviewers check:** an allocation in the gated code goes through `jpdf-mem` (the lint sees
+  the std methods it lists; a method it misses is still a finding); input-sized data
   isn't copied through `clone`, `to_owned`, `From`/`Into` or `extend` outside `jpdf-mem`; each
   loop over input that allocates calls `checkpoint()`; a backend call runs inside a reservation
   of its output plus working bytes; a binary or fuzz target that holds the engine installs
@@ -256,13 +260,17 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   reason, and claims nothing more. Until ADR 0024's task 2 merges, item 10's text as task 1
   leaves it is exempt from naming checks and fixtures (not from being true).
 - **Decided in:** ADR 0024.
-- **Enforced by:** nothing yet; ADR 0024's tasks 1 and 2 add it. Then: the cells as a
-  product of three enums that the check iterates, mapped to distinct fixture reads by an
-  exhaustive `match` and pinned at 12 by a literal (types); a fixture workspace with one read
-  per cell, each cell run alone reporting exactly its own read and the whole check all 12 (a
-  gate, in `cargo nextest`); a "Not seen" fixture and a seen neighbour per clause (task 2;
-  until it merges, item 10's text as task 1 leaves it is exempt).
-  That each prose clause names its fixture is reviewer vigilance.
+- **Enforced by:** the cells as a product of three enums that the check iterates
+  (`Cell::all()` in `tools/arlington/tests/shipped_reads.rs`), mapped to distinct fixture
+  reads by an exhaustive `match` and pinned at 12 by a literal (types); a fixture workspace
+  with one read per cell, each cell run alone reporting exactly its own read and the whole
+  check all 12 (a gate, in `cargo nextest`: `each_cell_compiles_only_its_own_read`, ADR 0024
+  task 1). A "Not seen" fixture and a seen neighbour per clause (a gate, ADR 0024 task 2):
+  `coverage_tree` holds every "Not seen" case at once and
+  `coverage_not_seen_cases_give_no_finding` runs the four checks on it, and each
+  `coverage_seen_*` test changes one case and asserts its exact findings, listed by an
+  exhaustive `match` over `Seen` (`seen_findings`). That each prose clause names its fixture
+  is reviewer vigilance.
 - **Reviewers check:** a new configuration, axis value or package-set mode of the check has
   its cell and a read only it compiles (a read that two cells compile pins neither); a changed
   or new "Not seen" clause or limitation sentence in item 10 names its checks and its fixture

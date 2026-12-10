@@ -189,6 +189,11 @@ export function parseSnapshot(raw: unknown): Snapshot | null {
     );
     const starts = new Set(parsed.weeks.map((w) => w.start));
     if (starts.size !== parsed.weeks.length) return null;
+    // The tables key their rows by issue number and milestone title (Dashboard.tsx), so a
+    // repeat of either is an invalid snapshot (audit 0007 AC.6).
+    if (new Set(parsed.blocked.map((b) => b.number)).size !== parsed.blocked.length) return null;
+    if (new Set(parsed.milestones.map((m) => m.title)).size !== parsed.milestones.length)
+      return null;
     return parsed;
   } catch (e) {
     if (e instanceof Invalid) return null;

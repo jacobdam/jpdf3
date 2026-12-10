@@ -27,7 +27,12 @@ resolve callers exist.
 2. **Charged to `Limits::max_retained_bytes_per_document`.** Each cached object costs
    `retained_cost(o)` bytes:
    - `CACHE_ENTRY_OVERHEAD` = 64 bytes (the map's key and pointer in a B-tree node, internal
-     nodes and the chunk header; about 54 bytes, specs/core/memory-budget.md);
+     nodes and the chunk header). A std B-tree leaf is a 192-byte node holding up to 11 pairs; a
+     split leaves at least 5 pairs in each half and a removal (an operation's undo) rebalances a
+     leaf back to at least 5, so every leaf but a lone root holds at least 5 (a root leaf of
+     fewer entries is charged less than it holds). Internal nodes add a geometric sum of about
+     58 bytes per leaf: about 50 bytes per entry, about 54 with glibc chunk headers, so 64
+     leaves room above that (reasoned from std's layout, not measured);
    - plus the `Arc` allocation: two counters and the root `Object` (48 bytes, a 64-byte chunk);
    - plus every heap allocation below it, **by capacity**: string and name buffers, array
      buffers (`capacity × size_of::<Object>()`), dictionary buffers (`capacity ×
@@ -110,7 +115,8 @@ an uncached object too often still fails with `LimitExceeded("bytes lexed per jo
     map's real per-entry cost (the 64 bytes are reasoned from std's B-tree layout, not
     measured).
   - What the tests can't see: fragmentation and other allocators (macOS, wasm). The chunk
-    model is glibc's; fragmentation is in the reserve of specs/core/memory-budget.md (#109).
+    model is glibc's; fragmentation is outside every charge and is checked by the limits
+    harness's OS-peak and footprint rules (specs/core/memory-budget.md, ADR 0017 §4).
 
 ## Accessibility
 Not applicable (no UI).

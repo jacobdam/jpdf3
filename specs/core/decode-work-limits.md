@@ -23,7 +23,7 @@ The change has four parts.
 
    | Field | Default | Why |
    |---|---|---|
-   | `max_decode_working_bytes: u64` | 256 MiB | Peak memory one image decode holds, output included. It takes the place of "one stream being decoded" in the 2 GiB budget sum, so the sum stays within 2 GiB (the full budget is specs/core/memory-budget.md; #146 kept this at 256 MiB and lowered the output cap to 128 MiB). A decoder with a full-size coefficient plane (4 bytes per sample) therefore decodes at most about 51 MiB of 8-bit output; larger images fail with `LimitExceeded` (CONSTITUTION 4: security beats performance) |
+   | `max_decode_working_bytes: u64` | 256 MiB | Peak memory one image decode holds, output included. #146 kept this at 256 MiB and lowered the output cap to 128 MiB (specs/core/memory-budget.md, Lowered defaults). A decoder with a full-size coefficient plane (4 bytes per sample) therefore decodes at most about 51 MiB of 8-bit output; larger images fail with `LimitExceeded` (CONSTITUTION 4: security beats performance) |
    | `max_decode_ops: u64` | 2^32 | Operations one image decode may perform: about 43 per pixel at the 100,000,000-pixel limit. That leaves room for a several-stage decode of the largest legal image, and still bounds the time of one call |
 
    `Limits::decode_limits(remaining)` copies both into the new `DecodeLimits` fields
@@ -117,19 +117,15 @@ still renders (specs/core/backend-traits.md, Errors).
     passes at exactly 4 × samples and fails one below (`image.work_fixture`);
   - unit: `decode_limits` copies both fields (`decode_limits_copy_the_work_budgets`); the
     clamping tests list both fields (`all_fields`, distinct ceilings, one past the ceiling).
-- Budget: `charged_budgets_do_not_exceed_the_process_budget` now counts the larger of the
-  output cap and `max_decode_working_bytes` as the decode term. The full budget
-  (specs/core/memory-budget.md, #109) counts both: its decode term is the output cap plus the
-  working bytes.
-  - **Known gap:** the decoder's input is not in `working_bytes`. In a filter chain such as
-    `[/FlateDecode /DCTDecode]`, or with Flate-compressed `JBIG2Globals`, the up-to-128 MiB
-    Flate output that feeds the image decoder is still alive while it runs, and nothing charges
-    it. The real decode term is up to 384 MiB (128 MiB output cap + 256 MiB working bytes;
-    #146 lowered the cap from 256 MiB). specs/core/memory-budget.md counts it as the decode
-    term. That holds only if `jpdf-filters`, which doesn't exist yet, keeps every decoded
-    input buffer alive during one image decode (JBIG2 page data and globals, and intermediate
-    stage outputs) within one shared 128 MiB allowance, `Limits::image_input_budget` (#168);
-    the caller's steps are listed there.
+- Memory: one image decode holds at most its working bytes, output included; the decoder's input
+  is not in `working_bytes`. In a filter chain such as `[/FlateDecode /DCTDecode]`, or with
+  Flate-compressed `JBIG2Globals`, the up-to-128 MiB Flate output that feeds the image decoder is
+  still alive while it runs. No image decode call site exists yet (#231). When it lands, every
+  decoded input buffer alive during one image decode (JBIG2 page data and globals, and
+  intermediate stage outputs) must share one 128 MiB allowance, `Limits::image_input_budget`
+  (#168; the caller's steps are in specs/core/memory-budget.md, Requirements on future code), its
+  buffers go through `jpdf-mem` and the backend call runs inside an `admit` reservation (ADR 0017,
+  Requirements on future callers 4), so the process cap applies on top.
 - The toy decoder in the suite's tests charges one operation per output sample plus 64 per
   unit of value in the bytes after the samples (a "repeat count"); its heavy fixtures end in a
   count of 4, and their lighter input is the same length with a count of 0. Its loops run over the input once, so they need no step cap.

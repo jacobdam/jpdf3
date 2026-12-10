@@ -307,7 +307,7 @@ fn tail_in<const B: usize, const E: u8>(seed: u128, fed: usize, chunk: usize) ->
 where
     Last<B, E>: Compress<B>,
 {
-    let mut framed = Framed::new(Last::<B, E>::default());
+    let mut framed = Framed::new(Last::<B, E>::default(), vec![0; 16]);
     let buffered = usize::try_from(seed.checked_rem(B as u128).unwrap()).unwrap();
     framed.absorb(&vec![0x61; buffered]);
     assert_eq!(framed.filled, buffered);
@@ -415,11 +415,11 @@ fn the_byte_count_reaches_the_length_field_at_every_boundary() {
 #[test]
 fn each_state_is_one_small_fixed_size_value() {
     use std::mem::size_of;
-    assert_eq!(size_of::<Framed<md5::Md5, 64>>(), 112);
-    assert_eq!(size_of::<Framed<sha1::Sha1, 64>>(), 112);
-    assert_eq!(size_of::<Framed<sha2::Sha256, 64>>(), 128);
-    assert_eq!(size_of::<Framed<sha2::Sha384Out, 128>>(), 224);
-    assert_eq!(size_of::<Framed<sha2::Sha512Out, 128>>(), 224);
+    assert_eq!(size_of::<Framed<md5::Md5, 64>>(), 128);
+    assert_eq!(size_of::<Framed<sha1::Sha1, 64>>(), 144);
+    assert_eq!(size_of::<Framed<sha2::Sha256, 64>>(), 144);
+    assert_eq!(size_of::<Framed<sha2::Sha384Out, 128>>(), 240);
+    assert_eq!(size_of::<Framed<sha2::Sha512Out, 128>>(), 240);
 }
 
 #[test]

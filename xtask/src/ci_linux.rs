@@ -1,5 +1,5 @@
 //! `cargo xtask ci linux --out DIR` (specs/tooling/ci-linux.md, ops/judge/CONTRACT.md §2):
-//! eight checks, each run even when an earlier one failed, in the order [`drive`] fixes
+//! nine checks, each run even when an earlier one failed, in the order [`drive`] fixes
 //! (ADR 0013, docs/PRINCIPLES.md P4). The exit code is `steps::exit_code` of the log.
 
 use crate::steps::{Log, Outcome};
@@ -33,6 +33,9 @@ pub trait Steps {
     /// specs/tooling/protected-tests.md: the manifest checks and the Linux entries (ADR 0014
     /// task 3).
     fn protected_tests(&mut self) -> Outcome;
+    /// specs/tooling/mem-lint.md: clippy's `disallowed_methods` over the gated crates (ADR 0017
+    /// §3).
+    fn mem_lint(&mut self) -> Outcome;
     /// specs/tooling/limits.md at `--mib 64` against its baseline (ADR 0017 §4): `Finding`
     /// when a case failed.
     fn limits(&mut self) -> Outcome;
@@ -49,6 +52,7 @@ pub fn drive(s: &mut dyn Steps, mut log: Log) -> Log {
     log.push("fuzz", s.fuzz());
     log.push("arlington", s.arlington());
     log.push("protected-tests", s.protected_tests());
+    log.push("mem-lint", s.mem_lint());
     log.push("limits", s.limits());
     log
 }
@@ -66,33 +70,16 @@ pub enum Copied {
 /// The `ci linux` step: copies the committed snapshot to `site/dashboard/data.json` when the
 /// web build wrote `site/dashboard/`.
 pub fn copy_into_site(repo: &Path, site: &Path) -> Result<Copied, String> {
-    use std::io::Read as _;
     let dir = site.join("dashboard");
     if !dir.is_dir() {
         return Ok(Copied::NoPage);
     }
     let src = repo.join(SNAPSHOT);
-    let file = match jpdf_fsio::open_nonblocking(&src) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Copied::NoSnapshot),
-        Err(e) => return Err(format!("open {}: {e}", src.display())),
+    let Some(bytes) = crate::bounded::read_regular(&src, MAX_SNAPSHOT_BYTES)
+        .map_err(|e| format!("{}: {e}", src.display()))?
+    else {
+        return Ok(Copied::NoSnapshot);
     };
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("open {}: {e}", src.display()))?;
-    if !meta.is_file() {
-        return Err(format!("{}: not a regular file", src.display()));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_SNAPSHOT_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("read {}: {e}", src.display()))?;
-    if u64::try_from(bytes.len()).map_or(true, |n| n > MAX_SNAPSHOT_BYTES) {
-        return Err(format!(
-            "{}: larger than {MAX_SNAPSHOT_BYTES} bytes",
-            src.display()
-        ));
-    }
     let dst = dir.join("data.json");
     fs::write(&dst, bytes).map_err(|e| format!("write {}: {e}", dst.display()))?;
     Ok(Copied::Yes)
@@ -198,6 +185,11 @@ impl Steps for Real {
         ))
     }
 
+    fn mem_lint(&mut self) -> Outcome {
+        // `mem_lint::run` prints the findings, its summary or its error.
+        crate::mem_lint::run(&self.repo)
+    }
+
     fn limits(&mut self) -> Outcome {
         // The harness prints a line per case and a summary; a tool failure is printed here.
         let o = limits_outcome(crate::limits::run_at(
@@ -254,6 +246,7 @@ mod tests {
         "fuzz",
         "arlington",
         "protected-tests",
+        "mem-lint",
         "limits",
     ];
 
@@ -298,6 +291,9 @@ mod tests {
         }
         fn protected_tests(&mut self) -> Outcome {
             self.step("protected-tests")
+        }
+        fn mem_lint(&mut self) -> Outcome {
+            self.step("mem-lint")
         }
         fn limits(&mut self) -> Outcome {
             self.step("limits")

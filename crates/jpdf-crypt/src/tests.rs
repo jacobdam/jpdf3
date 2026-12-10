@@ -17,6 +17,7 @@ use crate::standard::pad;
 use crate::{CryptError, CryptFilter, MAX_ID_BYTES, MAX_PASSWORD_INPUT_BYTES, Unlock, unlock};
 
 mod aesv3;
+mod r234_table;
 mod r56_table;
 
 /// One qpdf-made file per row: name, `/V`, `/R`, `/Length`, `/CFM` of its `/StdCF` filter
@@ -526,7 +527,10 @@ r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d7 => M:/O
 r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d7200 => M:/O not 32 bytes
 r3 | O - => M:/O missing
 r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d9104984c100 => M:/U not 32 bytes
-r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d91049 => M:/U not 32 bytes
+r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d91049 => ok
+r3 | U s:34957f9d5aa16d3f1f001a5765939c33 => ok
+r3 | U s:34957f9d5aa16d3f1f001a5765939c => M:/U not 32 bytes
+r2 | U s:7b84121201f7c222e5de0f7c070bf0c63d528361ccc487daed8e92b8e7af6c => M:/U not 32 bytes
 r3 | U - => M:/U missing
 r3 | U 1 => M:/U not 32 bytes
 r3 | Length 40 => pw
@@ -589,10 +593,12 @@ r4rc4 | CF 1 => M:/CF is not a dictionary
 r4rc4 | CF cfx => M:a /CF entry is not a dictionary
 r4rc4 | CF cf:CFM=/AESV3 => M:/CFM not /None, /V2 or /AESV2 for /V 4
 r4rc4 | CF cf:CFM=2 => M:/CFM is not a name
-r4rc4 | CF cf:CFM=/V2,Length=5 => U:crypt filter /Length other than 16 bytes
-r4rc4 | CF cf:CFM=/V2,Length=17 => U:crypt filter /Length other than 16 bytes
-r4rc4 | CF cf:CFM=/V2,Length=128 => U:crypt filter /Length other than 16 bytes
-r4rc4 | CF cf:CFM=/V2,Length=/16 => M:crypt filter /Length is not an integer
+r4rc4 | CF cf:CFM=/V2,Length=5 => U:crypt filter /Length not in the engine table
+r4rc4 | CF cf:CFM=/V2,Length=17 => U:crypt filter /Length not in the engine table
+r4rc4 | CF cf:CFM=/V2,Length=1.5 => U:crypt filter /Length not in the engine table
+r4rc4 | CF cf:CFM=/V2,Length=128 => ok
+r4rc4 | CF cf:CFM=/V2,Length=/16 => ok
+r4rc4 | CF cf:CFM=/V2,Length=R => U:indirect value in the encryption dictionary
 r4rc4 | CF cf:CFM=/V2 => ok";
 
 #[test]
@@ -616,7 +622,7 @@ fn dictionary_edits() {
         assert_eq!(got, want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 73);
+    assert_eq!(n, 78);
 }
 
 fn vector_password(file: &str) -> &'static str {
@@ -628,14 +634,16 @@ fn vector_password(file: &str) -> &'static str {
 }
 
 /// `/P`: every integer spelling of the probe table in specs/core/security-handler.md item 7
-/// gives the low 32 bits its jpdf column names, and a spelling outside the signed 32-bit range
-/// (`t`) reports its tolerance (specs/core/recovery.md).
+/// (`r234_table`'s `/P` rows, which also unlock each with its own key) gives the low 32 bits its
+/// jpdf column names, and a spelling outside the signed 32-bit range (`t`) reports its
+/// tolerance (specs/core/recovery.md).
 #[test]
 fn permissions_are_the_low_32_bits() {
     let table = "-4:fffffffc 4294967292:fffffffc:t 2147483647:7fffffff \
         2147483648:80000000:t 4294967295:ffffffff:t -2147483648:80000000 \
         -2147483649:7fffffff:t 4294967296:00000000:t 8589934588:fffffffc:t \
-        -4294967300:fffffffc:t 1:00000001";
+        -4294967300:fffffffc:t 1:00000001 9223372036854775807:ffffffff:t \
+        -9223372036854775808:00000000:t";
     for row in table.split_whitespace() {
         let mut fields = row.split(':');
         let (Some(p), Some(bits)) = (fields.next(), fields.next()) else {
@@ -647,7 +655,9 @@ fn permissions_are_the_low_32_bits() {
         };
         let (d, _) = edited("r3", &format!("P {p}"));
         let got = crate::dict::parse(&d).map(|s| (s.permissions, s.tolerances));
-        let bits = u32::from_str_radix(bits, 16).unwrap_or(0);
+        let Ok(bits) = u32::from_str_radix(bits, 16) else {
+            panic!("{row}")
+        };
         assert_eq!(got, Ok((bits, kinds)), "{p}");
     }
 }

@@ -51,9 +51,9 @@ implementation still passes it**.
 Every issue named in "The problem class" has a row.
 
 ## Tasks
-| # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
-|---|---|---|
-| 1 | … | #<design issue> |
+| # | Task (one issue, one PR, at most one new trait family, tool or crate) | Size (ops/TICK.md §0's estimate and split bound) | Depends on |
+|---|---|---|---|
+| 1 | … | about <code> lines of code, <total> in all | #<design issue> |
 
 Each task issue carries `Designed in: #<escalated or design issue>` and `Depends on:` lines
 (ops/tick/design-technical.md step 5).

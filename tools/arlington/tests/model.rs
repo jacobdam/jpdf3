@@ -4,6 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod not_shipped;
+mod shipped_set;
+use not_shipped::{
+    Graph, SCAN_MAX_FILE_BYTES, blob_ids, graph_check, read_capped, shipped_dependents,
+    shipped_hits, shipped_scan, workspace_members,
+};
+
 use jpdf_arlington::model::{
     Gate, Indirect, KeyName, Model, Required, Since, TypeAlt, ValueType, Version,
 };
@@ -996,119 +1003,34 @@ fn cli_checks_the_vendored_copy_by_default() {
     assert!(!cache.exists());
 }
 
-/// The tools that ship to users, so are product like `crates/` and `bindings/` (CONSTITUTION
-/// 8; the judge's `SHIPPED_TOOLS` in `ops/judge/policy.py`, which this list must follow).
-const SHIPPED_TOOLS: [&str; 1] = ["tools/jpdf-cli"];
-
-/// The workspace directories of tooling (CONSTITUTION 8, the judge's `TOOLING_DIRS` in
-/// `ops/judge/policy.py`): a member under one of them is tooling unless it is a
-/// [`SHIPPED_TOOLS`] directory. Every other member is product, `apps/` included (#951).
-const TOOLING_DIRS: [&str; 2] = ["tools", "xtask"];
-
-/// The path of the package a `cargo tree --prefix none` line names, relative to `root` (`""`
-/// for `root` itself), or `None` when the line names no package under `root` (a registry
-/// package, or a path under a sibling such as `/rx` for `/r`).
-fn rel_path<'a>(line: &'a str, root: &str) -> Option<&'a str> {
-    line.split_once(&format!("({root}"))
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .map(|(path, _)| path)
-        .and_then(|path| path.strip_prefix('/').or(path.is_empty().then_some("")))
-}
-
-/// The workspace members of `cargo tree --workspace --depth 0 --prefix none` output: their
-/// paths relative to `root`.
-fn workspace_members(listing: &str, root: &Path) -> std::collections::BTreeSet<String> {
-    let root = root.display().to_string();
-    listing
-        .lines()
-        .filter_map(|line| rel_path(line, &root))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The lines of `cargo tree -i jpdf-arlington` output (`--prefix none`) that name a package
-/// in the shipped set: a workspace member (one of `members`, paths relative to `root`) that
-/// is under a [`SHIPPED_TOOLS`] directory or not under a [`TOOLING_DIRS`] one, as the judge
-/// classifies members. A directory matches only itself or one below it (`tools/jpdf-cli2` is
-/// not `tools/jpdf-cli`). Any other package is not classified: a registry package, or a path
-/// package outside the workspace (a shipped member that reaches Arlington through it is printed
-/// on its own line).
-fn shipped_dependents<'a>(
-    tree: &'a str,
-    root: &Path,
-    members: &std::collections::BTreeSet<String>,
-) -> Vec<&'a str> {
-    let root = root.display().to_string();
-    let under = |rel: &str, d: &str| rel == d || rel.starts_with(&format!("{d}/"));
-    tree.lines()
-        .filter(|line| {
-            let Some(rel) = rel_path(line, &root).filter(|rel| members.contains(*rel)) else {
-                return false;
-            };
-            SHIPPED_TOOLS.iter().any(|d| under(rel, d))
-                || !TOOLING_DIRS.iter().any(|d| under(rel, d))
-        })
-        .collect()
-}
-
 /// Owner ruling on #60: the data is for tests and tools only.
 /// 1. Through the resolved dependency graph (`cargo tree`, normal and build edges, so
 ///    transitive paths and any manifest syntax count): no package in the shipped set
-///    (a workspace member under a [`SHIPPED_TOOLS`] directory or outside the
-///    [`TOOLING_DIRS`]) depends on `jpdf-arlington`. Dev-dependencies are allowed.
+///    (a workspace member under a `shipped_set::SHIPPED_TOOLS` directory or outside the
+///    `shipped_set::TOOLING_DIRS`) depends on `jpdf-arlington`. Dev-dependencies are
+///    allowed.
 /// 2. No shipped file names Arlington or is a copy of a vendored TSV ([`shipped_hits`]).
+///
+/// The third check, on what the shipped compilations read, is in `tests/shipped_reads.rs`.
 #[test]
 fn no_shipped_crate_uses_the_arlington_data() {
-    let out = Command::new(env!("CARGO"))
-        .args([
-            "tree",
-            "--workspace",
-            "--target",
-            "all",
-            "--all-features",
-            "--locked",
-            "--offline",
-            "-e",
-            "normal,build",
-            "--prefix",
-            "none",
-            "-i",
-            "jpdf-arlington",
-        ])
-        .current_dir(repo_root())
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let tree = String::from_utf8(out.stdout).unwrap();
-    assert!(tree.contains("/tools/arlington)"), "{tree}");
     let root = repo_root().canonicalize().unwrap();
+    let Graph {
+        tree,
+        members,
+        found,
+    } = graph_check(&root).unwrap();
+    assert!(tree.contains("/tools/arlington)"), "{tree}");
     // Positive control: a known dependent shows up with the same path prefix.
     assert!(
         tree.contains(&format!("({})", root.join("xtask").display())),
         "{tree}"
     );
-    let listing = Command::new(env!("CARGO"))
-        .args([
-            "tree",
-            "--workspace",
-            "--depth",
-            "0",
-            "--locked",
-            "--offline",
-            "--prefix",
-            "none",
-        ])
-        .current_dir(repo_root())
-        .output()
-        .unwrap();
-    assert!(listing.status.success(), "{listing:?}");
-    let members = workspace_members(&String::from_utf8(listing.stdout).unwrap(), &root);
     // Positive control: the members include a shipped one and a tooling one.
     assert!(
         members.contains("tools/jpdf-cli") && members.contains("xtask"),
         "{members:?}"
     );
-    let found = shipped_dependents(&tree, &root, &members);
     assert!(
         found.is_empty(),
         "shipped package depends on jpdf-arlington: {found:#?}"
@@ -1186,188 +1108,7 @@ fn shipped_dependents_names_the_shipped_set() {
 /// Git blob ids of the vendored TSVs.
 #[cfg(test)]
 fn vendored_ids() -> std::collections::HashSet<[u8; 20]> {
-    let tsv = repo_root().join(vendor::DATA_DIR).join("tsv");
-    jpdf_arlington::read_dir(&tsv)
-        .unwrap()
-        .iter()
-        .map(|(_, bytes)| sha1::object_id("blob", bytes))
-        .collect()
-}
-
-/// Item 2 of [`no_shipped_crate_uses_the_arlington_data`] under `root`: returns the files
-/// scanned and the findings. Scanned: every file under each `crates/*` directory and each
-/// [`SHIPPED_TOOLS`] directory (outside its own top-level `tests` and `target`
-/// directories, so `build.rs`, `benches/` and data directories count), and under
-/// `bindings/`, `apps/web` and `apps/macos` (outside `tests`, `Tests`,
-/// `JPDFUITests`, `e2e`, `scripts`, `node_modules`, `dist` and `target` directories).
-/// A finding is a file that contains "arlington" in any case or whose git blob id is one of
-/// `ids`, any symlink or other non-regular entry (a link could reach the data from inside a
-/// scanned tree), and any directory or file that can't be read. Every root except
-/// `bindings/` must exist, and so must `tools` above the shipped tools.
-///
-/// Not seen: an edited or embedded copy of a TSV (only whole-file blob ids are compared),
-/// and a path to the data built outside the word match (`include_str!(concat!(…))` naming
-/// `tools/` from a shipped crate); the dependency graph check doesn't see those either.
-fn shipped_hits(
-    root: &Path,
-    ids: &std::collections::HashSet<[u8; 20]>,
-    max_file_bytes: u64,
-) -> (Vec<PathBuf>, Vec<String>) {
-    /// Visits `p` without following symlinks; directories for which `skip` holds aren't
-    /// entered.
-    fn visit(
-        p: &Path,
-        skip: &dyn Fn(&Path) -> bool,
-        files: &mut Vec<PathBuf>,
-        hits: &mut Vec<String>,
-    ) {
-        let ft = match std::fs::symlink_metadata(p) {
-            Ok(m) => m.file_type(),
-            Err(e) => return hits.push(format!("{}: {e}", p.display())),
-        };
-        if ft.is_file() {
-            return files.push(p.to_path_buf());
-        }
-        if !ft.is_dir() {
-            return hits.push(format!("{}: not a regular file or directory", p.display()));
-        }
-        if skip(p) {
-            return;
-        }
-        let entries = match std::fs::read_dir(p) {
-            Ok(e) => e,
-            Err(e) => return hits.push(format!("{}: {e}", p.display())),
-        };
-        for e in entries {
-            match e {
-                Ok(e) => visit(&e.path(), skip, files, hits),
-                Err(e) => hits.push(format!("{}: {e}", p.display())),
-            }
-        }
-    }
-    let crates = root.join("crates");
-    // Only a crate's own top-level `tests` and `target` (a `src/tests/` module ships).
-    let crate_skip = |d: &Path| {
-        d.parent().and_then(Path::parent) == Some(crates.as_path())
-            && d.file_name().is_some_and(|n| n == "tests" || n == "target")
-    };
-    let tools: Vec<PathBuf> = SHIPPED_TOOLS.iter().map(|t| root.join(t)).collect();
-    // The same for a shipped tool, whose own directory is the crate.
-    let tool_skip = |d: &Path| {
-        d.parent().is_some_and(|p| tools.iter().any(|t| t == p))
-            && d.file_name().is_some_and(|n| n == "tests" || n == "target")
-    };
-    // Playwright's output directories (apps/web/.gitignore), at exactly these paths: a
-    // `src/test-results/` module ships.
-    let web_output = [
-        root.join("apps/web/test-results"),
-        root.join("apps/web/playwright-report"),
-    ];
-    let other_skip = |d: &Path| {
-        d.file_name().is_some_and(|n| {
-            [
-                "tests",
-                "Tests",
-                "JPDFUITests",
-                "e2e",
-                "scripts",
-                "node_modules",
-                "dist",
-                "target",
-            ]
-            .iter()
-            .any(|s| n == *s)
-        }) || d == web_output[0]
-            || d == web_output[1]
-    };
-    let (mut files, mut hits) = (Vec::new(), Vec::new());
-    // Every root, and `apps` above two of them, must be a real directory (not a file, not a
-    // symlink), so nothing on the way to a root is followed. A metadata error is reported
-    // with the OS error, not as "not a directory".
-    let real_dir = |p: &Path, hits: &mut Vec<String>| match std::fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => true,
-        Ok(_) => {
-            hits.push(format!(
-                "{}: not a directory (symlinks are refused)",
-                p.display()
-            ));
-            false
-        }
-        Err(e) => {
-            hits.push(format!("{}: {e}", p.display()));
-            false
-        }
-    };
-    if real_dir(&crates, &mut hits) {
-        visit(&crates, &crate_skip, &mut files, &mut hits);
-    }
-    let bindings = root.join("bindings");
-    // Absent is fine; any other metadata error is a finding (through `real_dir`).
-    let absent = std::fs::symlink_metadata(&bindings)
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    if !absent && real_dir(&bindings, &mut hits) {
-        visit(&bindings, &other_skip, &mut files, &mut hits);
-    }
-    if real_dir(&root.join("tools"), &mut hits) {
-        for dir in &tools {
-            if real_dir(dir, &mut hits) {
-                visit(dir, &tool_skip, &mut files, &mut hits);
-            }
-        }
-    }
-    if real_dir(&root.join("apps"), &mut hits) {
-        for d in ["apps/web", "apps/macos"] {
-            let dir = root.join(d);
-            if real_dir(&dir, &mut hits) {
-                visit(&dir, &other_skip, &mut files, &mut hits);
-            }
-        }
-    }
-    for f in &files {
-        match read_scanned(f, max_file_bytes, |file| file) {
-            Ok(b) => {
-                if String::from_utf8_lossy(&b)
-                    .to_lowercase()
-                    .contains("arlington")
-                {
-                    hits.push(format!("{}: names Arlington", f.display()));
-                }
-                if ids.contains(&sha1::object_id("blob", &b)) {
-                    hits.push(format!("{}: a copy of a vendored TSV", f.display()));
-                }
-            }
-            Err(e) => hits.push(format!("{}: {e}", f.display())),
-        }
-    }
-    (files, hits)
-}
-
-/// Reads a scanned file: a non-blocking open where `jpdf_fsio::OPEN_FLAGS` is set (there a
-/// FIFO swapped in after the walk can't block it), the opened handle must be a regular file,
-/// and a file over `max` bytes is an error, read no further than `max + 1` bytes. The opened,
-/// checked handle goes through `wrap` before it is read: the identity in [`shipped_hits`], a
-/// byte counter in `scanned_files_are_read_through_the_cap`, so both call this one function.
-fn read_scanned<R: std::io::Read>(
-    f: &Path,
-    max: u64,
-    wrap: impl FnOnce(std::fs::File) -> R,
-) -> std::io::Result<Vec<u8>> {
-    let file = jpdf_fsio::open_nonblocking(f)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::other("not a regular file"));
-    }
-    read_capped(wrap(file), max)
-}
-
-/// Reads `r` to the end, but never more than `max + 1` bytes; more than `max` is an error.
-fn read_capped(r: impl std::io::Read, max: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-    let mut b = Vec::new();
-    r.take(max.saturating_add(1)).read_to_end(&mut b)?;
-    if u64::try_from(b.len()).unwrap_or(u64::MAX) > max {
-        return Err(std::io::Error::other(format!("over {max} bytes")));
-    }
-    Ok(b)
+    blob_ids(&repo_root().join(vendor::DATA_DIR).join("tsv"))
 }
 
 /// The cap stops the read itself: an endless source fails with the cap error after
@@ -1392,37 +1133,59 @@ fn scan_reads_stop_one_byte_past_the_cap() {
     assert_eq!(SCAN_MAX_FILE_BYTES, 64 * 1024 * 1024);
 }
 
-/// `read_scanned`, the function the scan calls, reads through the cap too: on a 5000-byte
-/// regular file with a 1000-byte cap, exactly 1001 bytes are read from the opened handle before
-/// the cap error (a scan that read the whole file, or checked the length and then read without
-/// the cap, reads more), and a file of exactly the cap reads whole.
+/// The scan itself reads through the cap: [`shipped_scan`] on a tree whose one scanned file
+/// has 5000 bytes, with a 1000-byte cap, reports the cap error and takes exactly 1001 bytes
+/// from the file's handle (a scan that read the whole file, read ahead through a buffer, or
+/// checked the length and then read without the cap, takes more), and a file of exactly the
+/// cap reads whole.
 #[test]
 fn scanned_files_are_read_through_the_cap() {
-    /// Counts the bytes read through it.
-    struct Counting<'a>(std::fs::File, &'a std::cell::Cell<u64>);
-    impl std::io::Read for Counting<'_> {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let n = self.0.read(buf)?;
-            self.1.set(self.1.get() + u64::try_from(n).unwrap());
-            Ok(n)
-        }
+    let root = scratch("scan-counted");
+    for d in ["crates/a/src", "tools/jpdf-cli", "apps/web", "apps/macos"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
     }
-    let f = scratch("scan-counted").join("big.txt");
+    let f = root.join("crates/a/src/big.txt");
     std::fs::write(&f, [b'a'; 5000]).unwrap();
-    let read = std::cell::Cell::new(0);
-    let e = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap_err();
-    assert_eq!(e.to_string(), "over 1000 bytes");
-    assert_eq!(read.get(), 1001, "read past max + 1");
+    let ids = std::collections::HashSet::new();
+    let (files, hits, taken) = shipped_scan(&root, &ids, 1000);
+    assert_eq!(files, std::slice::from_ref(&f));
+    assert_eq!(hits, [format!("{}: over 1000 bytes", f.display())]);
+    assert_eq!(taken, 1001, "read past max + 1");
     // Control: a file of exactly the cap reads whole, through the same path.
     std::fs::write(&f, [b'a'; 1000]).unwrap();
-    let read = std::cell::Cell::new(0);
-    let got = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap();
-    assert_eq!((got.len(), read.get()), (1000, 1000));
-    std::fs::remove_file(f).unwrap();
+    let (_, hits, taken) = shipped_scan(&root, &ids, 1000);
+    assert!(hits.is_empty(), "{hits:#?}");
+    assert_eq!(taken, 1000);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
-/// The per-file read cap of the real scan (no shipped file comes near it).
-const SCAN_MAX_FILE_BYTES: u64 = 64 << 20;
+/// The two Playwright output directories are skipped at exactly their spelling: another case
+/// of either name is scanned. The tree has no directory of the skipped spelling, so on a
+/// case-insensitive volume (APFS by default) the other case is a directory of its own too.
+#[test]
+fn playwright_skips_match_the_exact_case() {
+    let root = scratch("scan-playwright-case");
+    for d in ["crates/a/src", "tools/jpdf-cli", "apps/macos"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let planted = [
+        "apps/web/Playwright-Report/x.txt",
+        "apps/web/TEST-RESULTS/x.txt",
+    ];
+    for f in planted {
+        let p = root.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "arlington\n").unwrap();
+    }
+    let (_, mut hits) = shipped_hits(&root, &std::collections::HashSet::new(), 1000);
+    hits.sort();
+    let want: Vec<String> = planted
+        .iter()
+        .map(|f| format!("{}: names Arlington", root.join(f).display()))
+        .collect();
+    assert_eq!(hits, want);
+    std::fs::remove_dir_all(root).unwrap();
+}
 
 /// [`shipped_hits`] on a fixture tree: a clean tree has no findings, and each way around
 /// the audit 0002 version of the scan (#115 item 1) is found: a symlink in a crate's `src/`,

@@ -133,8 +133,11 @@ Status: implemented
 11. **`cargo xtask bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W]`** builds
     `jpdf-cli` and `jpdf-bench` with `$CARGO build --release --locked` (the judge's build) and
     runs the bench with `--cli <target>/release/jpdf-cli --out DIR/bench.json` (`<target>` =
-    `$CARGO_TARGET_DIR` or `target`; `CARGO_BUILD_TARGET_DIR`/`CARGO_BUILD_TARGET` are not
-    supported, matching the judge's plain build; default
+    the `target_directory` of `$CARGO metadata --format-version 1 --no-deps --locked`, run
+    from the repository root first: the directory the build writes to, wherever
+    `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR` or a config `build.target-dir` moved it
+    (AC.117, #641); `build.target`/`CARGO_BUILD_TARGET` are not supported; a failed or
+    unreadable `cargo metadata` is a failure like a failed build; default
     `DIR` = `target/xtask-out`). It forwards the other flags. Exit: the bench's exit code.
     `cargo xtask nightly` runs the same build and then the bench on a sample of the regress
     tier (specs/tooling/nightly.md item 12, #301). Keeping the trend and the 5% regression
@@ -217,7 +220,9 @@ short writes to the watchdog.
 - a not-implemented engine yields `null` times and is excluded from ratios (never zero);
 - statistics: median of even/odd counts, nearest-rank p95 at 1, 19, 20 and 21 values,
   geometric mean, ratio with sub-microsecond clamps;
-- JSON escaping of control characters, quotes, U+2028/U+2029 and non-ASCII names; reports
+- JSON escaping of control characters (C0, DEL and C1, with the characters either side of
+  each range left raw), quotes, U+2028/U+2029 and non-ASCII names (`json::tests::escapes`; the
+  one escaper xtask's metrics and limits files use too, AC.118); reports
   are checked with Python's strict `json` parser (`python3 -I`, present on macOS and the
   Linux runners), including an odd corpus file name that must round-trip;
 - end to end with a fake `jpdf-cli` that behaves like the M0 stub (`info` exits 0, the rest
@@ -225,5 +230,9 @@ short writes to the watchdog.
   `not_implemented` with `null` times and 0 ratio samples; with a fake `mutool`, the `info`
   ratio has 4 samples and `render72` has none; no absolute path appears in the report;
 - exit codes of the bench itself (usage 2, missing `--cli` or corpus 1, no report written);
+- `cargo xtask bench`'s target directory (`xtask/src/bench.rs`
+  `target_dir_follows_every_way_to_move_it`: the real `cargo metadata` with none set,
+  `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR` and `--config build.target-dir`, and a failing
+  run; `parse_target_dir_wants_an_absolute_string`);
 - `cargo xtask bench` argument forwarding (xtask unit tests). The real `jpdf-cli` + `mutool`
   run is manual (`cargo xtask bench`): its release build is too slow for every test run.

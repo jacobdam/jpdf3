@@ -1,0 +1,9 @@
+## 08:52 UTC #802 jpdf-cli failure messages through jpdf-mem
+- Session: worker ready #802
+- Picked: i because the capacity split chose the product queue (3 of the newest 12 work records are Ops), no exit-path issue was ready, and #802 was the lowest-numbered ready product issue.
+- Did: PR #1287. Every jpdf-cli message built from values goes through `mem::text`: a counting pass, one exact `with_capacity` charge, then a writing pass through `extend_from_slice`. `Failure.message` is a `Cow<'static, str>`, so the memory failure itself is borrowed. Flag names are written in place (`FlagShown`, `OpenQuote`; `write_wide` on Windows; `write_lossy` elsewhere). `validate_flag` collects nothing (`exactly`). `start` takes stdout as an argument, for PR #801's S3.1. The spec is updated (specs/core/runtime-memory.md item 4). New tests: 26 message builders, each pinned at its exact length; a longer second pass is charged; the write failure; a refusal at each read writes nothing to stdout; the list oracle; the `write_lossy` and `write_wide` encodings. Removed the dead worktree `t/657-shipped-reads` (PR #1283 merged).
+- Result: `ai-review` success posted on this commit, auto-merge on. Local checks: fmt, workspace clippy, nextest 1620/1620 before review, jpdf-cli 68/68 after the fixes (also on x86_64-apple-darwin), check-specs ok. Hand mutants (no count pass, `exactly` ignoring extra parts, `OpenQuote` never holding back) are each killed.
+- Cost: about 45% of the context; review rounds 3/4; regraded 0, overturned 0; deferred: none.
+- Codex: unavailable: Codex usage limit reached (all 3 rounds); B/M/m/n = 0/0/0/0; unique confirmed: none; Opus-only: R1.1 (major, Windows flag-name charge in both passes, fixed in 814d365a with `tests::write_wide_is_debug_of_the_text`), R1.2, R2.1, R2.2; disputed: 0
+- Lesson: one, pending (engine: a two-pass formatter).
+- Ignored: none

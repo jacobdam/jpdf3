@@ -1,6 +1,9 @@
 # Proposal: what may reach a protected path: the records fast path reads the PR's own diff, and the guard folds case (#817, #963)
 
-Status: proposed for #1168 (ADR 0047 task 1; #817 parts A and B, audit 0008 Codex findings CX.1
+Status: **applied** by the owner for #1168 (#1259), 2026-12-10, in one signed commit: both parts,
+`ci.diff` and `guard.diff` as is, and `test-records-only.py` moved over
+`ops/protected-tests/ci-records-fast-path/test-records-only.py` (manifest entry unchanged);
+patched self-test 358/358. Proposed for #1168 (ADR 0047 task 1; #817 parts A and B, audit 0008 Codex findings CX.1
 and CX.14, PR #773; split from #778) and #963 (the PR #961 review's S1.10), 2026-12-09. It
 re-proposes PR #1099's reviewed head 8c033344 under ADR 0047: the link-copy test is left out
 (clause 6) and the guard's write rule reading on main is the residual, with ADR 0047 task 2's

@@ -722,6 +722,13 @@ fn dict_get_returns_the_last_duplicate_key() {
     );
     let o = parse(b"<< /K 1 /K null >>").expect("parses");
     assert_eq!(o.as_dict().and_then(|d| d.get(b"K")), None);
+    // The empty name is a key like any other (§7.3.5): its last entry answers (#750, S3.3 of
+    // PR #749).
+    let o = parse(b"<< / 1 / 2 >>").expect("parses");
+    assert_eq!(
+        o.as_dict().and_then(|d| d.get(b"")),
+        Some(&Object::Integer(2))
+    );
 }
 
 fn parse_with_room(src: &[u8], room: usize) -> Result<Object, SyntaxError> {
@@ -750,6 +757,13 @@ fn dictionary_keys_are_charged_to_the_string_room() {
     // The same with the nested dictionary inside an array.
     assert!(parse_with_room(b"<< /A [<< /B 1 >>] >>", 2).is_ok());
     assert_eq!(parse_with_room(b"<< /A [<< /B 1 >>] /C 2 >>", 2), room_err);
+    // A repeated key is charged again, never refunded (#750, S3.4 of PR #749): `A`, `B`, `B`
+    // fit a room of 3, and `C` after them does not.
+    assert!(parse_with_room(b"<< /A [<< /B 1 /B 2 >>] >>", 3).is_ok());
+    assert_eq!(
+        parse_with_room(b"<< /A [<< /B 1 /B 2 >>] /C 3 >>", 3),
+        room_err
+    );
 }
 
 /// A budget of exactly `max` lexed bytes, and the bytes `src` lexed before the parse answered.
@@ -780,9 +794,10 @@ fn lexing_budget_stops_whitespace_and_comment_runs_mid_scan() {
         assert_eq!((r, used), (Ok(Object::Name(b"A".to_vec())), 10), "{src:?}");
         assert_eq!(lexed_at(src, 9).0, spent, "{src:?}");
     }
-    let space = [&vec![b' '; 1000][..], b"1"].concat();
+    // Every white-space character of ISO 32000-2 §7.2.3 Table 1 (#750, S3.5 of PR #749).
+    let runs = [0x00, 0x09, 0x0A, 0x0C, 0x0D, 0x20].map(|w| [&vec![w; 1000][..], b"1"].concat());
     let comment = [&b"%"[..], &vec![b'c'; 1000], b"\n1"].concat();
-    for src in [space, comment] {
+    for src in runs.into_iter().chain([comment]) {
         for max in [9, 10] {
             let (r, used) = lexed_at(&src, max);
             assert_eq!(r, spent, "{:?} at {max}", src.first());
@@ -803,6 +818,7 @@ fn literal_string_escape_table() {
         (b"(\\(\\)\\\\)", b"()\\"),
         (b"(\\q)", b"q"),
         (b"(\\8)", b"8"),
+        (b"(\\9)", b"9"),
         (b"(\\101)", b"A"),
         (b"(a\\\nb)", b"ab"),
         (b"(a\\\rb)", b"ab"),
@@ -827,6 +843,14 @@ fn character_classes_separate_tokens() {
         parse(b"[/A%c\n2]"),
         Ok(Object::Array(vec![
             Object::Name(b"A".to_vec()),
+            Object::Integer(2)
+        ]))
+    );
+    // A comment right after `/` ends the name: it is the empty name (#750, S3.7 of PR #749).
+    assert_eq!(
+        parse(b"[/%c\n2]"),
+        Ok(Object::Array(vec![
+            Object::Name(Vec::new()),
             Object::Integer(2)
         ]))
     );
@@ -857,13 +881,17 @@ fn reference_numbers_are_exact_at_their_type_edges() {
             generation: 0
         }))
     );
-    assert_eq!(
-        parse(b"1 -0 R"),
-        Ok(Object::Ref(ObjRef {
-            num: 1,
-            generation: 0
-        }))
-    );
+    // `-0` and `-00` are the generation 0 (#750, S3.8 of PR #749).
+    for zero in [&b"1 -0 R"[..], b"1 -00 R"] {
+        assert_eq!(
+            parse(zero),
+            Ok(Object::Ref(ObjRef {
+                num: 1,
+                generation: 0
+            })),
+            "{zero:?}"
+        );
+    }
     for past in [&b"4294967296 0 R"[..], b"1 65536 R", b"1 -1 R"] {
         assert_eq!(
             parse(past),

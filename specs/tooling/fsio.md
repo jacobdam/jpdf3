@@ -14,7 +14,16 @@ file whose type they have just checked (#115 items 2 and 5, audit 0002).
   controlling terminal there, so no `O_NOCTTY`); Linux on x86, x86_64, arm, aarch64, riscv64,
   powerpc64 and s390x `O_NONBLOCK | O_NOCTTY` (`0o4000 | 0o400`, the generic `<fcntl.h>`
   values); `None` everywhere else (mips, sparc, alpha and parisc use other values). One
-  `cfg!` chain selects it, so the target list exists once.
+  `cfg!` chain over a private `LINUX_GENERIC` list selects it.
+- `OPEN_FLAGS_KNOWN: bool`: `true` on macOS and the listed Linux architectures, the targets
+  whose values the crate knows. It has its own copy of the target list, not `LINUX_GENERIC`, so
+  that it stays `true` when `OPEN_FLAGS` regresses to `None` on one of them, whether through an
+  arm of `OPEN_FLAGS` or an architecture dropped from `LINUX_GENERIC`. A FIFO test that needs
+  the non-blocking open returns early where `OPEN_FLAGS` is `None`, but fails there when
+  `OPEN_FLAGS_KNOWN` is `true`, so a filtered or per-package run can't skip on such a target
+  (#661). A target dropped from both lists at once is caught only by jpdf-fsio's own tests
+  (`flags_are_known_on_ci_targets` and `open_never_blocks_on_a_fifo`, which read the test
+  file's third copy of the list), in a run that includes jpdf-fsio.
 - `open_nonblocking(path) -> io::Result<File>`: a read-only open with `OPEN_FLAGS` added (plain
   flags when `None`, and on non-unix targets). A FIFO with no writer then opens at once instead
   of blocking, and a terminal never becomes the controlling terminal. Regular-file reads are
@@ -187,12 +196,13 @@ One flag on an open; nothing measurable.
   (200 000 bytes read back whole; a write through the handle fails and leaves the file
   unchanged, so the open is read-only; a missing path is `NotFound`);
   `open_never_blocks_on_a_fifo` (a FIFO with no writer opens within 10 s, its handle is that
-  FIFO (same device and inode) and a one-byte write through it fails; skipped where
-  `OPEN_FLAGS` is `None`,
-  except that on macOS or a listed Linux architecture a `None` fails the test, so a filtered run
-  of it alone can't skip; on a timeout the
-  blocked reader thread is left to end with the test process: no join waits for it, so
-  the timeout is reported once the scratch cleanup that follows returns).
+  FIFO (the device and inode the path had before the open, so an opener that replaced the path
+  fails) and a one-byte write through it fails; skipped where `OPEN_FLAGS` is `None`, except
+  that on macOS or a listed Linux architecture a `None` fails the test, so a filtered run of it
+  alone can't skip; on a timeout the blocked reader thread is left to end with the test
+  process: no join waits for it, so the timeout is reported once the scratch cleanup that
+  follows returns). `flags_are_known_on_ci_targets` also checks that `OPEN_FLAGS_KNOWN` is
+  `true` on exactly macOS and the listed Linux architectures (the test's own copy of the list).
   The integration-test root forbids `unsafe_code` like the library.
 - `tools/fsio/tests/repo_input.rs` (scratch trees under the canonical temporary directory,
   harmless stand-ins only): `no_link_flags_are_known_on_ci_targets` (macOS, Linux x86_64 and
@@ -209,7 +219,9 @@ One flag on an open; nothing measurable.
   last in the root or the path, an absolute or empty path; a name starting with dots,
   `tools/.hidden/..x.tsv`, and a root under `.checkout/..root` read, in
   `a_tree_without_links_reads`). The file is unix only, and
-  its tests that read or check paths return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`. That `read_repo_input` is the only constructor of `RepoInput` is
+  its tests that read or check paths return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is
+  `None`, except on macOS and Linux x86_64 and aarch64 (the targets of
+  `no_link_flags_are_known_on_ci_targets`), where a `None` fails them. That `read_repo_input` is the only constructor of `RepoInput` is
   left to the type and to review (ADR 0044 Enforcement 1, P29); no test reads the source.
 - `tools/fsio/src/repo.rs` `the_read_stops_one_byte_past_the_cap`: from a counting reader of
   `cap + 4096` bytes, exactly `cap + 1` are taken (caps 0, 1, 10 and 100 000) and the read is
@@ -239,8 +251,9 @@ One flag on an open; nothing measurable.
   swapped-in link), never the stand-in's bytes, and the hook saw the directory.
 - `xtask/src/web.rs` `reads_results_files`: a directory and a FIFO at the results path give
   `<path>: not a regular file` without blocking (the FIFO half only where `OPEN_FLAGS` is
-  set).
+  set; a `None` where `OPEN_FLAGS_KNOWN` is `true` fails the test).
 - `tools/corpus/tests/corpus.rs` `manifest_load_refuses_non_regular_files`: the same for the
   regress manifest of a scratch checkout read through `Tier::load` (30 s timeout).
 - `tools/jpdf-cli/src/main.rs` `open_never_blocks_on_a_fifo` (now through the crate, skipped
-  where `OPEN_FLAGS` is `None`, and leaving a blocked reader to end with the process).
+  where `OPEN_FLAGS` is `None` unless `OPEN_FLAGS_KNOWN` is `true`, which fails it, and leaving
+  a blocked reader to end with the process).

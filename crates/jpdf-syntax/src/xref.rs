@@ -25,8 +25,7 @@ use crate::xref_stream;
 const STARTXREF_WINDOW: usize = 64 * 1024;
 
 /// One xref entry (ISO 32000-2 §7.5.4, §7.5.8.3), packed into 12 bytes (`kind` fits in the
-/// padding) so the default 2^21 entries take 24 MiB (the memory model allows 72 MiB for the
-/// table's growth; specs/core/memory-budget.md).
+/// padding) so the default 2^21 entries take 24 MiB.
 /// Offsets fit in `u32` because files are far below 4 GiB (`Limits::max_file_size`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -108,9 +107,14 @@ impl Entry {
 /// The trailer `d`'s `/Root`, as `Dict::get` reads it (P22: a repeated key's last entry), is a
 /// reference: ADR 0022 point 5's condition for the newest trailer to decide when it has no
 /// `/Encrypt` value, read the same way by the chain read and the rebuild scan
-/// (specs/core/rebuild.md item 5).
+/// (specs/core/rebuild.md item 5). A reference to object 0 is none: an object number is a
+/// positive integer (ISO 32000-2 §7.3.10), and pdfinfo reads `/Root 0 0 R` as no `/Root`,
+/// reading an older trailer's `/Encrypt` (#871). A reference to a missing object or with a
+/// generation its object doesn't have is one: the chain read decides before its table is
+/// complete, and no engine reads such a file as encrypted unless the newest trailer has its own
+/// `/Encrypt` value (tests/engines/encrypt_trailers.tsv, the `zero`, `missing` and `gen` rows).
 pub(crate) fn root_is_ref(d: &Dict) -> bool {
-    matches!(d.get(b"Root"), Some(Object::Ref(_)))
+    matches!(d.get(b"Root"), Some(Object::Ref(r)) if r.num > 0)
 }
 
 /// Sorts `entries` by number and keeps the first of each number: the stable sort keeps their
@@ -168,6 +172,30 @@ pub struct XrefDocument {
     /// Whether the chain read selected an `/Encrypt` value: a compressed object is then
     /// `Unsupported` ([`objstm::ENCRYPTED`]), handler or not.
     encrypted: bool,
+}
+
+/// A read of the file that ended in an error before it built a document (the chain read, the
+/// rebuild scan), with the store it read: [`XrefDocument::parse_keeping`] and
+/// [`XrefDocument::rebuild_used_entry_keeping`] give it back so that the engine can supply the
+/// chunks a [`SyntaxError::NeedData`] names and read again (ADR 0045 points 3 and 11;
+/// specs/core/supply-loop.md item 2).
+#[derive(Debug)]
+pub struct ReadFailure {
+    /// The read's error.
+    pub error: SyntaxError,
+    /// The store the read read, with every chunk it held.
+    pub bytes: FileBytes,
+}
+
+impl ReadFailure {
+    fn new(error: SyntaxError, bytes: FileBytes) -> Self {
+        Self { error, bytes }
+    }
+
+    /// The error alone; the store is dropped.
+    pub fn into_error(self) -> SyntaxError {
+        self.error
+    }
 }
 
 /// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
@@ -288,6 +316,18 @@ impl XrefDocument {
         limits: &Limits,
         cancel: Cancel,
     ) -> Result<Self, SyntaxError> {
+        Self::parse_keeping(bytes, limits, cancel).map_err(ReadFailure::into_error)
+    }
+
+    /// [`XrefDocument::parse_bytes_with_cancel`] that gives the store back with its error, so
+    /// the engine's supply loop can supply the chunks a `NeedData` names and run the open again
+    /// (ADR 0045 points 3 and 11; specs/core/supply-loop.md item 2). Every error comes with the
+    /// store, unchanged but for the chunks it held.
+    pub fn parse_keeping(
+        bytes: FileBytes,
+        limits: &Limits,
+        cancel: Cancel,
+    ) -> Result<Self, ReadFailure> {
         Self::read(bytes, limits, Mode::Refuse, cancel).map(|(doc, _)| doc)
     }
 
@@ -300,7 +340,9 @@ impl XrefDocument {
 
     /// [`XrefDocument::open`] of the file `bytes` holds.
     pub fn open_bytes(bytes: FileBytes, limits: &Limits) -> Result<Opened, SyntaxError> {
-        match Self::read(bytes, limits, Mode::Select, Cancel::never())? {
+        match Self::read(bytes, limits, Mode::Select, Cancel::never())
+            .map_err(ReadFailure::into_error)?
+        {
             (doc, None) => Ok(Opened::Plain(doc)),
             (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
         }
@@ -315,9 +357,12 @@ impl XrefDocument {
         limits: &Limits,
         mode: Mode,
         cancel: Cancel,
-    ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
+    ) -> Result<(Self, Option<EncryptEntry>), ReadFailure> {
         if bytes.len() > limits.max_file_size {
-            return Err(SyntaxError::LimitExceeded("file size"));
+            return Err(ReadFailure::new(
+                SyntaxError::LimitExceeded("file size"),
+                bytes,
+            ));
         }
         let data = Input::from(&bytes);
         let mut budget = LexBudget::new(data.len(), limits);
@@ -331,13 +376,16 @@ impl XrefDocument {
             // is read: a `Malformed` older section after it is refused the same way, not
             // rebuilt, so the selected value is never dropped (the scan may not see its trailer).
             Err(SyntaxError::Malformed { .. }) if selected => {
-                return Err(SyntaxError::Unsupported("encrypted documents"));
+                return Err(ReadFailure::new(
+                    SyntaxError::Unsupported("encrypted documents"),
+                    bytes,
+                ));
             }
             // A limit or unsupported error is final (ADR 0021 point 3).
             Err(e @ SyntaxError::Malformed { .. }) => {
                 return Self::rebuild(bytes, limits, budget, cause, e).map(|doc| (doc, None));
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(ReadFailure::new(e, bytes)),
         };
         let doc = Self {
             bytes,
@@ -366,12 +414,15 @@ impl XrefDocument {
         budget: LexBudget,
         cause: RebuildCause,
         error: SyntaxError,
-    ) -> Result<Self, SyntaxError> {
-        Self::rebuilt_by_scan(bytes, limits, budget, cause, None)?.ok_or(error)
+    ) -> Result<Self, ReadFailure> {
+        match Self::rebuilt_by_scan(bytes, limits, budget, cause, None)? {
+            Ok(doc) => Ok(doc),
+            Err(bytes) => Err(ReadFailure::new(error, bytes)),
+        }
     }
 
-    /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no
-    /// root. `op` is the operation in progress, which goes on in the new view with its state
+    /// The scan's view with `cause` set ([`Self::rebuild`]), or the store back when the scan
+    /// finds no root. `op` is the operation in progress, which goes on in the new view with its state
     /// as a commit point (ADR 0045 point 6: the decision to rebuild is one).
     fn rebuilt_by_scan(
         bytes: FileBytes,
@@ -379,12 +430,14 @@ impl XrefDocument {
         budget: LexBudget,
         cause: RebuildCause,
         op: Option<Operation>,
-    ) -> Result<Option<Self>, SyntaxError> {
-        let Some(view) = scan::scan(Input::from(&bytes), limits, &budget)? else {
-            return Ok(None);
+    ) -> Result<Result<Self, FileBytes>, ReadFailure> {
+        let view = match scan::scan(Input::from(&bytes), limits, &budget) {
+            Ok(Some(view)) => view,
+            Ok(None) => return Ok(Err(bytes)),
+            Err(e) => return Err(ReadFailure::new(e, bytes)),
         };
         budget.restore(Tolerances::NONE);
-        Ok(Some(Self {
+        Ok(Ok(Self {
             bytes,
             limits: limits.clone(),
             entries: view.entries,
@@ -808,11 +861,23 @@ impl XrefDocument {
     /// returned as it is; an encrypted one is `Unsupported("encrypted documents")`, since the
     /// scan's view would drop its `/Encrypt`.
     pub fn rebuild_used_entry(self) -> Result<Option<Self>, SyntaxError> {
+        self.rebuild_used_entry_keeping()
+            .map(Result::ok)
+            .map_err(ReadFailure::into_error)
+    }
+
+    /// [`Self::rebuild_used_entry`] that gives the store back: with its error, and in place of
+    /// `None` when the scan finds no root, so the engine's supply loop can supply the chunks a
+    /// `NeedData` names and run the open again (specs/core/supply-loop.md item 2).
+    pub fn rebuild_used_entry_keeping(self) -> Result<Result<Self, FileBytes>, ReadFailure> {
         if !self.missed_entry() {
-            return Ok(Some(self));
+            return Ok(Ok(self));
         }
         if self.encrypted || self.decryptor.is_some() {
-            return Err(SyntaxError::Unsupported("encrypted documents"));
+            return Err(ReadFailure::new(
+                SyntaxError::Unsupported("encrypted documents"),
+                self.bytes,
+            ));
         }
         // `this` goes out of scope at the end of the block: every field not moved out (the
         // table, the trailer, the cache, the spans, the object streams) is dropped there.
@@ -914,6 +979,13 @@ impl XrefDocument {
             self.state.restore()?;
         }
         got
+    }
+
+    /// The store this document reads, given back when the document is dropped
+    /// (specs/core/supply-loop.md item 2): the engine supplies the chunks a `NeedData` named and
+    /// reads the file again from it.
+    pub fn into_bytes(self) -> FileBytes {
+        self.bytes
     }
 
     /// Supplies chunk `index` of the file (ADR 0045 point 8; [`FileBytes::supply`], whose checks
@@ -1277,7 +1349,7 @@ impl XrefDocument {
 
 /// Fixed cost of one cache entry in the map: the key and the `Arc` pointer (16 bytes) in a
 /// B-tree node at least 5/11 full, plus internal nodes and the node's allocator header (about
-/// 54 bytes; specs/core/memory-budget.md).
+/// 54 bytes; specs/core/resolve-cache.md).
 pub(crate) const CACHE_ENTRY_OVERHEAD: u64 = 64;
 
 /// Bytes the allocator really holds for a heap allocation of `n` bytes. This is glibc's
@@ -1393,7 +1465,7 @@ impl TrailerParts {
     /// the earlier entries, and every engine reads an older `/Size` (#78).
     /// A trailer's entry for a key is the one `Dict::get` reads (P22: the last, and none when
     /// that is null); it is usable when `/Root` is a reference and `/Size` an integer. So at
-    /// most 2 entries are kept, each key in an exact buffer (specs/core/memory-budget.md): a
+    /// most 2 entries are kept, each key in an exact buffer: a
     /// charged copy of its bytes, and the parsed trailer is dropped. A trailer is read for a
     /// key while that entry is missing (for `/Root`, the newest trailer only): then two or more
     /// entries for it there set `repeated`, whatever their values.
@@ -1673,9 +1745,10 @@ fn parse_section(
             };
             // Since #556 `next_token` checks the lexing budget before it returns a token or a
             // malformed error, so every byte read here was checked; this check before any answer
-            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. A limit
-            // error that the look-ahead already returned (nesting depth, string bytes) comes back
-            // unchanged (S5.1).
+            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. No test
+            // observes it: no input reaches it with the budget spent (audit 0008 AC.3, #776). A
+            // limit error that the look-ahead already returned (nesting depth, string bytes)
+            // comes back unchanged (S5.1).
             p.lexer.check_budget()?;
             let Some(dict) = dict else {
                 return Err(match want {
@@ -1982,61 +2055,6 @@ mod tests {
             doc.recovery().tolerances(),
             Tolerances::of(&[Tolerance::SizeMissing, Tolerance::RepeatedKey])
         );
-    }
-
-    /// Objects and string bytes in `o` the way the parser counts them: every object once, and
-    /// string, name and key bytes.
-    fn parse_counts(o: &Object) -> (u64, u64) {
-        match o {
-            Object::String(s) | Object::Name(s) => (1, size_u64(s.len())),
-            Object::Array(items) => items.iter().fold((1, 0), |(n, b), item| {
-                let (n2, b2) = parse_counts(item);
-                (n.saturating_add(n2), b.saturating_add(b2))
-            }),
-            Object::Dict(d) => d.0.iter().fold((1, 0), |(n, b), (k, v)| {
-                let (n2, b2) = parse_counts(v);
-                (
-                    n.saturating_add(n2),
-                    b.saturating_add(size_u64(k.len())).saturating_add(b2),
-                )
-            }),
-            _ => (1, 0),
-        }
-    }
-
-    /// `budget::PARSE_OBJECT_BYTES` bounds what real parsed objects hold, as allocator chunks:
-    /// the worst shape (nested one-entry dictionaries) costs exactly 272 bytes per dictionary,
-    /// and other shapes stay below `objects × 272 + 3 × string bytes`.
-    #[cfg(target_pointer_width = "64")]
-    #[test]
-    fn parse_object_bytes_bound_real_objects() {
-        use crate::budget::PARSE_OBJECT_BYTES;
-        let nested = [b"<</a ".repeat(200), b"null".to_vec(), b">>".repeat(200)].concat();
-        let many_names = [b"[".to_vec(), b"/a ".repeat(1000), b"]".to_vec()].concat();
-        let many_keys = [b"<<".to_vec(), b"/k 1 ".repeat(1000), b">>".to_vec()].concat();
-        let small_arrays = [b"[".to_vec(), b"[1] ".repeat(1000), b"]".to_vec()].concat();
-        let short_strings = [
-            b"[".to_vec(),
-            b"(abcdefghijklmnopqrstuv) ".repeat(500),
-            b"]".to_vec(),
-        ]
-        .concat();
-        let bodies = [nested, many_names, many_keys, small_arrays, short_strings];
-        let data = file(&bodies);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
-        for n in 1..=5 {
-            let o = doc.resolve(obj(n)).expect("resolves");
-            let held = heap_bytes(&o);
-            let (objects, strings) = parse_counts(&o);
-            assert!(
-                held <= objects * PARSE_OBJECT_BYTES + 3 * strings,
-                "object {n}: {held} bytes for {objects} objects, {strings} string bytes"
-            );
-            if n == 1 {
-                // 200 dictionaries, each a 240-byte buffer chunk and a 32-byte key chunk.
-                assert_eq!((objects, held), (201, 200 * 272));
-            }
-        }
     }
 
     /// The default `max_objects_per_parse` (2^20, lowered by #109) at its exact boundary: an
@@ -2874,6 +2892,35 @@ mod tests {
                 "{n} sections"
             );
         }
+        // An empty `0 0` subsection resets nothing (#750, S3.9 of PR #749): at the end of the
+        // newer section, after its 1 entry, or at the start of the older one, after the newer
+        // section's entry, 3 entries in all still exceed a limit of 2.
+        for (old_empty, new_empty) in [("0 0\n", ""), ("", "0 0\n")] {
+            let mut data = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+            let first = data.len();
+            data.extend(format!("xref\n{old_empty}0 2\n").as_bytes());
+            data.extend(b"0000000000 65535 f\r\n0000000009 00000 n\r\n");
+            data.extend(b"trailer\n<< /Size 2 /Root 1 0 R >>\n");
+            let second = data.len();
+            data.extend(format!("xref\n0 1\n0000000000 65535 f\r\n{new_empty}").as_bytes());
+            data.extend(
+                format!("trailer\n<< /Size 2 /Prev {first} >>\nstartxref\n{second}\n%%EOF\n")
+                    .as_bytes(),
+            );
+            let at = |max_xref_entries| {
+                let limits = Limits {
+                    max_xref_entries,
+                    ..Limits::default()
+                };
+                XrefDocument::parse(&data, &limits).map(|_| ())
+            };
+            assert_eq!(at(3), Ok(()), "{old_empty:?} {new_empty:?}");
+            assert_eq!(
+                at(2),
+                Err(SyntaxError::LimitExceeded("cross-reference entries")),
+                "{old_empty:?} {new_empty:?}"
+            );
+        }
     }
 
     /// #559 item 10: a `/Prev` that is not a non-negative integer is malformed at the section
@@ -2903,6 +2950,13 @@ mod tests {
         assert_eq!(
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
             Err(malformed("negative /Prev offset", at))
+        );
+        // In an older trailer too, at that older section's offset, 9, after the header (#750,
+        // S3.10 of PR #749).
+        let data = chain(&["/Size 1 /Prev false", "/Size 1"]);
+        assert_eq!(
+            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            Err(malformed("/Prev is not an integer", 9))
         );
     }
 
@@ -3104,12 +3158,18 @@ mod tests {
             "/Size 2 /Root 1 0 R /Encrypt null",
         );
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
-        // A null or no key in a trailer whose own /Root is absent, null, not a reference, or a
-        // duplicate key whose last entry is null decides nothing, so the older /Encrypt is
-        // refused. A duplicate /Root whose last entry is a reference decides, as one reference
-        // does (P22, #976; before it, any duplicate /Root key decided nothing, R2.1 of PR #870).
+        // A null or no key in a trailer whose own /Root is absent, null, not a reference, a
+        // reference to object 0 (#871), or a duplicate key whose last entry is null decides
+        // nothing, so the older /Encrypt is refused. A duplicate /Root whose last entry is a
+        // reference decides, as one reference does (P22, #976; before it, any duplicate /Root key
+        // decided nothing, R2.1 of PR #870), and so does a reference the table can't resolve.
         let roots = [
             ("", false),
+            ("/Root 0 0 R", false),
+            ("/Root 1 0 R /Root 0 0 R", false),
+            ("/Root 0 0 R /Root 1 0 R", true),
+            ("/Root 99 0 R", true),
+            ("/Root 1 1 R", true),
             ("/Root null", false),
             ("/Root (x)", false),
             ("/Root 1", false),

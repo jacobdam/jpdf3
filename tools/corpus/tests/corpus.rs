@@ -260,6 +260,37 @@ fn a_fifo_in_the_cache_is_replaced_not_read() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A directory at `<blob>.pdf` fails verification, so the file is downloaded and verified,
+/// but the rename over the directory fails: the row is `<url>: rename: <OS error>`, the
+/// directory and its contents stay, and no `.part` file is left (specs/tooling/corpus.md).
+#[test]
+fn a_directory_in_the_cache_fails_the_rename() {
+    let d = scratch("cache-dir");
+    let curl = fake_curl(&d);
+    let bytes = b"%PDF-1.7 dir";
+    std::fs::write(d.join("serve/f.pdf"), bytes).unwrap();
+    let entries = vec![entry("f.pdf", bytes)];
+    let out = d.join("out");
+    let dst = out.join(format!("{}.pdf", entries[0].blob));
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::write(dst.join("kept"), b"kept").unwrap();
+    let r = fetch(&entries, &out, &opts(curl));
+    assert_eq!((r.cached, r.downloaded), (0, 0), "{r:?}");
+    assert!(r.integrity.is_empty(), "{r:?}");
+    assert_eq!(r.failed.len(), 1, "{r:?}");
+    let prefix = format!("{}: rename: ", entries[0].url);
+    assert!(r.failed[0].starts_with(&prefix), "{r:?}");
+    assert!(r.failed[0].len() > prefix.len(), "no OS error: {r:?}");
+    assert!(std::fs::symlink_metadata(&dst).unwrap().is_dir());
+    assert_eq!(std::fs::read(dst.join("kept")).unwrap(), b"kept");
+    let names: Vec<_> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [dst.file_name().unwrap()], "a .part file was left");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// `Tier::load` refuses a FIFO or a directory at the manifest from the opened handle, and a
 /// FIFO with no writer doesn't block the open (specs/tooling/fsio.md, ADR 0044). The root is
 /// canonical: the read refuses a checkout reached through a link.
@@ -403,6 +434,18 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
             e.url
         );
         assert!(e.size <= sources::MAX_BUILD_FILE, "{}", e.url);
+        // A git row is a `*.pdf` or a file its own source's extra takes (item 3).
+        if let Some(s) = src {
+            let prefix = format!("{}{}/", s.raw_prefix, s.commit);
+            let path = e.url.strip_prefix(&prefix).unwrap();
+            assert!(
+                path.to_ascii_lowercase().ends_with(".pdf")
+                    || s.extra.iter().any(|x| x.takes(path)),
+                "{} is neither a .pdf nor an extra of {}",
+                e.url,
+                s.name
+            );
+        }
     }
     // Header source lines follow REGRESS order and their counts add up to the rows.
     let counts: Vec<(String, usize)> = m
@@ -513,6 +556,12 @@ fn sources_are_pinned_https_on_allowed_hosts() {
         assert!(s.repo.starts_with("https://"), "{}", s.name);
         manifest::check_url(&s.url("x.pdf")).unwrap();
         assert!(s.raw_prefix.ends_with('/'), "{}", s.name);
+        for x in s.extra {
+            assert!(x.dir.ends_with('/') && !x.dir.starts_with('/'), "{x:?}");
+            assert!(x.ext.starts_with('.') && x.ext.len() > 1, "{x:?}");
+            assert!(!x.ext.eq_ignore_ascii_case(".pdf"), "{x:?}");
+            manifest::check_url(&s.url(&format!("{}1{}", x.dir, x.ext))).unwrap();
+        }
     }
     for s in sources::REGRESS_ARCHIVES {
         assert!(names.insert(s.name), "duplicate source name {}", s.name);

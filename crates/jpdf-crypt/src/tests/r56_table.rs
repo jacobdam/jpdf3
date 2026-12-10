@@ -106,7 +106,7 @@ fn base(name: &str) -> Base {
 }
 
 /// The script's `value`: the base's leading n bytes, then the fill byte (0 by default).
-fn value(base: &[u8], variant: &str) -> Vec<u8> {
+pub(super) fn value(base: &[u8], variant: &str) -> Vec<u8> {
     let (n, fill) = variant.split_once('.').unwrap_or((variant, "00"));
     let n: usize = n.parse().unwrap_or(0);
     let fill = if fill == "ff" { 0xFF } else { 0 };
@@ -117,7 +117,7 @@ fn value(base: &[u8], variant: &str) -> Vec<u8> {
 
 /// The script's `lit`. Runs of bytes it writes as themselves are copied whole (the long
 /// tails, in an unoptimized test build).
-fn lit(b: &[u8]) -> Vec<u8> {
+pub(super) fn lit(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len().saturating_add(2));
     out.push(b'(');
     for run in b.split_inclusive(|c| b"\\()\r\n".contains(c)) {
@@ -230,7 +230,7 @@ fn build(b: &Base, key: &str, variant: &str) -> Vec<u8> {
 }
 
 /// The script's `tie`: the first 16 hex digits of the file's SHA-256.
-fn tie(data: &[u8]) -> String {
+pub(super) fn tie(data: &[u8]) -> String {
     let Ok(d) = OwnCrypto.digest(HashAlgorithm::Sha256, data) else {
         panic!("SHA-256")
     };
@@ -240,7 +240,7 @@ fn tie(data: &[u8]) -> String {
 /// `d` with each reference among its values replaced by the object it resolves to, as the
 /// open's caller passes it to `unlock` (ADR 0022 point 5; specs/core/security-handler.md item
 /// 1: the open resolves exactly the references the dictionary names).
-fn direct(doc: &EncryptedDocument, v: &Object) -> Object {
+pub(super) fn direct(doc: &EncryptedDocument, v: &Object) -> Object {
     match v {
         Object::Ref(r) => doc.resolve(*r).map_or(Object::Null, |o| (*o).clone()),
         Object::Array(a) => Object::Array(a.iter().map(|o| direct(doc, o)).collect()),
@@ -276,7 +276,7 @@ fn kinds(key: &str, variant: &str) -> Tolerances {
 }
 
 /// A cell both engines' columns may hold (the script's vocabulary).
-fn cell_ok(cell: &str, qpdf: bool) -> bool {
+pub(super) fn cell_ok(cell: &str, qpdf: bool) -> bool {
     let mut parts = cell.split(',');
     let head = parts.next().unwrap_or_default();
     let head_ok = match head.split_once(':') {
@@ -433,7 +433,7 @@ fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
     counts
 }
 
-fn hex_of(b: &[u8], n: usize) -> String {
+pub(super) fn hex_of(b: &[u8], n: usize) -> String {
     b.iter().take(n).map(|b| format!("{b:02x}")).collect()
 }
 

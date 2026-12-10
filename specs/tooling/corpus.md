@@ -7,9 +7,9 @@ Status: implemented (regress tier from pinned git test suites; archive-member ro
 ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader, item 9, #652; the plan of the
 GovDocs1/SafeDocs sample and its pins, item 10, #1071; `build regress` reading the sampled
 members and writing their rows through checked outputs, ADR 0044 task 3, #1072; `build` and
-`fetch` of the `wide` shards, item 11, #1181); the nightly's part of the archive rows, the first
-committed shard and the OSS-Fuzz and CVE sources are planned (ADR 0023, issues #941, #1182 and
-#654; see Planned)
+`fetch` of the `wide` shards, item 11, #1181; qpdf's OSS-Fuzz seed inputs and the
+PayloadsAllThePDFs exploit samples, item 3, #654); the nightly's part of the archive rows and
+the first committed shard are planned (ADR 0023, issues #941 and #1182; see Planned)
 
 ## Behavior
 1. **Tiers.** PLAN §6.1 names four tiers. `smoke` and the sealed tier belong to the judge
@@ -61,14 +61,43 @@ committed shard and the OSS-Fuzz and CVE sources are planned (ADR 0023, issues #
    reader takes exactly three columns; each git row's URL names its source repository and
    commit (an archive row's names its archive, item 2's archive rows).
 3. **Sources** (`tools/corpus/src/sources.rs`). Each source pins a repository URL, an exact
-   commit, a raw-file URL prefix and a license note. The regress tier (part 1) takes every
+   commit, a raw-file URL prefix, a license note and its extras (below, none for most). The
+   regress tier (part 1) takes every
    `*.pdf` (case-insensitive) regular-file blob of 1 byte to 16 MiB from, in this order:
    mozilla/pdf.js, veraPDF/veraPDF-corpus (includes the Isartor suite),
    qpdf/qpdf, apache/pdfbox, poppler/test (freedesktop GitLab), apache/tika,
    pdf-association/pdf20examples, py-pdf/sample-files, py-pdf/pypdf, pdfminer/pdfminer.six,
-   jsvine/pdfplumber. A blob already taken from an earlier source (or earlier path) is skipped
-   (dedupe by blob id). Symlinks, submodules and other modes are skipped. pdf.js `.link`
-   files (external URLs, not pinned) are not `*.pdf` and so are never taken.
+   jsvine/pdfplumber, luigigubello/PayloadsAllThePDFs. A blob already taken from an earlier
+   source (or earlier path) is skipped (dedupe by blob id). Symlinks, submodules and other
+   modes are skipped. pdf.js `.link` files (external URLs, not pinned) are not `*.pdf` and so
+   are never taken.
+   - **Extras** (`Source::extra`, #654): a source may also name directories whose files of
+     another extension it takes, under the same mode and size rules: a file directly in the
+     directory (not in a subdirectory), named a non-empty stem and the extension (ASCII
+     case-insensitive; the directory is matched exactly). The one extra is qpdf's
+     `fuzz/qpdf_extra/*.fuzz`: the inputs qpdf adds to the seed corpus of its six `qpdf_*`
+     whole-document fuzzers for OSS-Fuzz (its `fuzz/CMakeLists.txt`, `CORPUS_OTHER`, zipped
+     into each one's seed corpus by `seed_corpus_zips`), most named by the OSS-Fuzz issue they
+     reproduce; 78 files at the pinned commit, up to 1 MiB (one is empty, which the size rule
+     skips), many not starting with `%PDF`. The source's header line names each extra as
+     `also=<dir>*<ext>`, before `license:`. A non-UTF-8 listing entry ending in `.pdf` or an
+     extra's extension is an error, as for a `*.pdf`.
+   - **OSS-Fuzz seed corpora and CVE samples** (PLAN §6.1, #654), what the sources hold and
+     what was left out, checked on 2026-12-09: the OSS-Fuzz seed inputs come from qpdf's extra
+     above, plus files already taken as `*.pdf`: the rest of that seed corpus, qpdf's
+     `CORPUS_FROM_TEST` files from `qpdf/qtest/qpdf/`, pdfplumber's `tests/pdfs/from-oss-fuzz/`
+     (19 files) and pdf.js's `*-fuzzed.pdf` files. Known exploit samples come from
+     luigigubello/PayloadsAllThePDFs (Apache-2.0, pinned at its commit of 2024-10-04): 11
+     crafted PDFs that try to run JavaScript or reach a URL in a reader, among them the
+     CVE-2024-4367 pdf.js `FontMatrix` proof of concept (`payload8.pdf`, per its README) and a
+     Foxit proof of concept; jpdf never runs PDF JavaScript (CONSTITUTION 7), so they test that
+     those paths stay inert. Left out: OSS-Fuzz's own corpus backups (Google Cloud Storage
+     objects rewritten as fuzzing runs, so nothing to pin, on a host not in item 4), PDFium's
+     `testing/resources` (on `pdfium.googlesource.com`, not in item 4; adding it needs an ADR),
+     and the seeds of qpdf's other fuzzers (`fuzz/*_fuzzer_seed_corpus/`: stream bodies for one
+     filter, and JSON (mostly qpdf JSON) for `json_fuzzer`; none is a PDF document). A web
+     search on 2026-12-09 found no other repository that collects CVE sample PDFs under a
+     stated license.
 4. **Allowed hosts:** the git hosts `raw.githubusercontent.com` and `gitlab.freedesktop.org`,
    and the archive host `digitalcorpora.s3.amazonaws.com` (ADR 0023 item 4;
    `downloads.digitalcorpora.org` only redirects there, so it is not listed). A manifest row
@@ -363,8 +392,7 @@ above stay true until each part lands. The committed `regress.tsv` has the archi
 - `cargo xtask nightly` running a fixed part of the archive rows each night and the whole tier
   weekly (ADR 0023 item 9; #941);
 - the first committed shard manifest, `tools/corpus/manifests/wide/0001.tsv`, and its pins
-  (item 11; #1182);
-- OSS-Fuzz seed corpora and known CVE samples, if a pinned source exists (#654).
+  (item 11; #1182).
 
 ## Persistence
 No document persistence. The committed artifacts are `tools/corpus/manifests/regress.tsv`
@@ -459,6 +487,9 @@ shard (item 11): about 62 000 rows (under the 200 000-row cap) and about 14 MB o
   its twin. Accepted in ADR 0023 (Alternatives, "A SHA-256 column"): the archives are static,
   and a swap could show as one file's result changing in the nightly (it shows nothing when both
   twins give the same results, since the nightly keys results by blob id).
+- **Exploit samples:** regress holds files made to attack readers (item 3: JavaScript and
+  `/URI` payloads and reader proofs of concept), fetched into the cache as
+  `<blob>.pdf`. Open cache files only with the engines under test, never in a desktop reader.
 - **Transport:** HTTPS only; no redirects, so every host contacted is an allowed host; no
   user `.curlrc`; the URL is passed with `--url` after encoding, so it can't be read as a
   curl option. git: HTTPS only (`protocol.allow=never`), no hooks, an allow-listed cache
@@ -581,9 +612,18 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   holds a body at the cap without growing;
 - URL encoding: spaces, `%`, non-ASCII, `#`, `?` against the judge's quoting;
 - tree listing: selection (case, mode, size bounds, dedupe order) on a crafted `ls-tree -z`
-  listing; malformed entries rejected;
+  listing; malformed entries rejected; an extra (`extras_take_only_their_directory_and_extension`)
+  takes `15316.fuzz`, `A.FUZZ` and `b.Fuzz` in its directory and none of an empty stem, a
+  subdirectory, another or upper-cased directory, a look-alike prefix, `.fuzzy`, `.fuz`,
+  `.txt`, a missing dot, the directory itself and a non-ASCII name, nor a link, an empty file or
+  one over 16 MiB (16 MiB is taken), and takes nothing without the extra; a non-UTF-8 entry with
+  its extension is an error with the extra and skipped without; the qpdf header line names it
+  and pdfbox's names none (`header_names_the_extras`); every source's extras have a relative
+  directory ending in `/` and an extension other than `.pdf`
+  (`sources_are_pinned_https_on_allowed_hosts`);
 - the committed `regress.tsv` parses, every row's URL belongs to exactly one pinned git source
-  or sampled archive (an archive row is a `#zip=` row of a sampled archive, its member in its
+  or sampled archive (a git row's path is a `*.pdf` or a file its source's extra takes; an
+  archive row is a `#zip=` row of a sampled archive, its member in its
   set's sample, and ends inside the archive's pinned length), more than 5 000 git rows and
   15 000 archive rows, and the header names every source;
 - the committed `regress.tsv`: header source lines in `REGRESS` then `REGRESS_ARCHIVES` order,
@@ -646,7 +686,9 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   and curl exit 63 (integrity, no retry, nothing left behind), argv has `--max-redirs 0` and
   no `--output`, an endless body cut at exactly `size + 1` bytes (the message carries the
   count; integrity, within 30 s, nothing left),
-  a FIFO at a cached name replaced without blocking, download failures and the
+  a FIFO at a cached name replaced without blocking, a directory at a cached name (the
+  verified download's rename fails: `<url>: rename: <OS error>`, the directory and its
+  contents kept, no `.part` file left), download failures and the
   `max(1, N/100)` threshold, a missing curl, three concurrent fetches of one tier;
 - `select` (sort, then `--limit`) and `Report::exit_code` (0, 1 before 75, 75);
 - cache rules: inside the repository (also via `..`, nothing created), inside another git

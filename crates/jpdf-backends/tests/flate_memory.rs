@@ -1,0 +1,213 @@
+//! `MinizFlate` charges every allocation it makes through `jpdf-mem` (specs/core/backend-flate.md,
+//! Limits): the compressor's admitted working bytes and its boxed value, each output buffer as
+//! it is created and grown, and a checkpoint on each pass of the inflate loop. It installs the
+//! process's global gauge, so it is its own test binary, with one test, so the order holds
+//! under any runner.
+//!
+//! The fake gauge reports 0 counted bytes except at one read, chosen per call, where it reports
+//! a set value: each charge is refused or granted alone (a refusal from read k on would also
+//! pass if a later charge were the one refused), and the count of reads pins the number of
+//! charging calls per operation, so a charge moved off the path or added to it fails. That
+//! count assumes each `admit` reads the gauge once: its `compare_exchange_weak` can fail
+//! spuriously on a load-linked/store-conditional target and retry with a second read, which
+//! x86_64 and Apple aarch64 (an atomic compare-and-swap) don't do.
+#![cfg(feature = "miniz-oxide")]
+
+use jpdf_backends::MinizFlate;
+use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
+use jpdf_traits::{BackendError, CompressionLevel, DecodeLimits, Deflate, FlateFormat, Inflate};
+use miniz_oxide::deflate::core::CompressorOxide;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Fake {
+    /// Reads of `counted` since the last [`run`].
+    reads: AtomicUsize,
+    /// The read (1-based) that reports `value`; 0 for none.
+    at: AtomicUsize,
+    value: AtomicUsize,
+}
+
+impl Gauge for Fake {
+    fn counted(&self) -> usize {
+        let read = self.reads.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        if read == self.at.load(Ordering::SeqCst) {
+            self.value.load(Ordering::SeqCst)
+        } else {
+            0
+        }
+    }
+    fn hard_cap(&self) -> usize {
+        SOFT_CAP_MARGIN.saturating_add(S)
+    }
+}
+
+/// The soft cap `S` the gauge sets (its hard cap minus `SOFT_CAP_MARGIN`): 1 GiB.
+const S: usize = 1 << 30;
+
+/// `DEFLATE_HEAP_BYTES`, the compressor's admitted working bytes (320 KiB).
+const HEAP: usize = 320 * 1024;
+
+static GAUGE: Fake = Fake {
+    reads: AtomicUsize::new(0),
+    at: AtomicUsize::new(0),
+    value: AtomicUsize::new(0),
+};
+
+/// Runs `call` with the gauge reporting `value` counted bytes at read `at` (0 for no read),
+/// and returns its result with the number of gauge reads it made.
+fn run<T>(at: usize, value: usize, call: impl FnOnce() -> T) -> (T, usize) {
+    GAUGE.reads.store(0, Ordering::SeqCst);
+    GAUGE.at.store(at, Ordering::SeqCst);
+    GAUGE.value.store(value, Ordering::SeqCst);
+    let result = call();
+    GAUGE.at.store(0, Ordering::SeqCst);
+    (result, GAUGE.reads.load(Ordering::SeqCst))
+}
+
+/// Bytes that don't compress (xorshift), `n` bytes.
+fn noise(n: usize, seed: u32) -> Vec<u8> {
+    let mut x = seed | 1;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x.to_le_bytes().first().copied().unwrap_or(0)
+        })
+        .collect()
+}
+
+/// Text that compresses well, `n` bytes.
+fn text(n: usize) -> Vec<u8> {
+    b"jpdf flate memory test line\n"
+        .iter()
+        .copied()
+        .cycle()
+        .take(n)
+        .collect()
+}
+
+fn deflate(input: &[u8]) -> Result<Vec<u8>, BackendError> {
+    MinizFlate.deflate(
+        input,
+        FlateFormat::Zlib,
+        CompressionLevel::Default,
+        &DecodeLimits::default(),
+    )
+}
+
+fn inflate(input: &[u8]) -> Result<Vec<u8>, BackendError> {
+    MinizFlate
+        .inflate(input, FlateFormat::Zlib, &DecodeLimits::default())
+        .map(|d| d.value)
+}
+
+const MEMORY: BackendError = BackendError::LimitExceeded("memory");
+
+#[test]
+fn each_flate_charge_is_refused_one_byte_past_its_size() {
+    assert_eq!(jpdf_mem::install(&GAUGE), Ok(()));
+    // The value `try_box` admits on its own, after the 320 KiB (miniz_oxide 0.8.9, 64-bit).
+    let boxed = size_of::<CompressorOxide>();
+    assert_eq!(boxed, 65_712);
+
+    // Deflate, 10 001 bytes of text: read 1 admits the working bytes, read 2 boxes the
+    // compressor with them held, read 3 creates the output buffer (`input.len() / 2 * 2` =
+    // 10 000 bytes, the 320 KiB still held, the box's admission released). The output (a few
+    // hundred bytes) fits, so pushing it reads nothing more.
+    let input = text(10_001);
+    let (plain, reads) = run(0, 0, || deflate(&input));
+    assert_eq!(reads, 3);
+    let plain = plain.unwrap_or_default();
+    assert!(plain.len() < 10_000, "{}", plain.len());
+    for (at, size) in [(1, HEAP), (2, HEAP + boxed), (3, HEAP + 10_000)] {
+        let (result, reads) = run(at, S - size, || deflate(&input));
+        assert_eq!(
+            result.as_ref(),
+            Ok(&plain),
+            "deflate read {at} at {size} bytes left"
+        );
+        assert_eq!(reads, 3, "deflate read {at} at {size} bytes left");
+        let (result, reads) = run(at, S - size + 1, || deflate(&input));
+        assert_eq!(
+            result,
+            Err(MEMORY),
+            "deflate read {at} at {} bytes left",
+            size - 1
+        );
+        assert_eq!(reads, at, "deflate read {at} at {} bytes left", size - 1);
+    }
+
+    // Deflate's growth: 30 000 bytes of noise come out longer than the 30 000-byte first
+    // buffer, so pushing the output grows it (read 4) by 30 000 bytes, to twice its size.
+    let input = noise(30_000, 3);
+    let (plain, reads) = run(0, 0, || deflate(&input));
+    assert_eq!(reads, 4);
+    let plain = plain.unwrap_or_default();
+    assert!(
+        plain.len() > 30_000 && plain.len() <= 60_000,
+        "{}",
+        plain.len()
+    );
+    assert_eq!(plain.capacity(), 60_000);
+    let (result, reads) = run(4, S - HEAP - 30_000, || deflate(&input));
+    assert_eq!(result.as_ref(), Ok(&plain));
+    assert_eq!(reads, 4);
+    let (result, reads) = run(4, S - HEAP - 30_000 + 1, || deflate(&input));
+    assert_eq!(result, Err(MEMORY));
+    assert_eq!(reads, 4);
+
+    // An output exactly as long as the first buffer (found by a search over noise followed by
+    // zeros): the push that fills it does not grow it.
+    let mut input = noise(9_000, 7);
+    input.extend(std::iter::repeat_n(0, 54));
+    let (plain, reads) = run(0, 0, || deflate(&input));
+    let plain = plain.unwrap_or_default();
+    assert_eq!((plain.len(), plain.capacity(), reads), (9_054, 9_054, 3));
+
+    // Inflate, 20 000 zeros from a 30-odd-byte stream: read 1 creates the 4096-byte first
+    // buffer; each pass checkpoints (reads 2, 4, 6, 8) and the first three grow the buffer
+    // (reads 3, 5, 7: 4096, 8192 and 16 384 more bytes) before the fourth pass ends.
+    let zeros = vec![0; 20_000];
+    let input = deflate(&zeros).unwrap_or_default();
+    assert!(input.len() < 100, "{}", input.len());
+    let (result, reads) = run(0, 0, || inflate(&input));
+    assert_eq!(result.as_ref(), Ok(&zeros));
+    assert_eq!(reads, 8);
+    for (at, size) in [
+        (1, 4096),
+        (2, 0),
+        (3, 4096),
+        (4, 0),
+        (5, 8192),
+        (6, 0),
+        (7, 16_384),
+        (8, 0),
+    ] {
+        let (result, reads) = run(at, S - size, || inflate(&input));
+        assert_eq!(
+            result.as_ref(),
+            Ok(&zeros),
+            "inflate read {at} at {size} bytes left"
+        );
+        assert_eq!(reads, 8, "inflate read {at} at {size} bytes left");
+        let (result, reads) = run(at, S - size + 1, || inflate(&input));
+        assert_eq!(
+            result,
+            Err(MEMORY),
+            "inflate read {at} one byte short of {size}"
+        );
+        assert_eq!(reads, at, "inflate read {at} one byte short of {size}");
+    }
+
+    // A first buffer of twice the input: 3000 bytes of noise in a 3000-odd-byte stream, one
+    // pass, no growth.
+    let plain = noise(3000, 5);
+    let input = deflate(&plain).unwrap_or_default();
+    let first = input.len() * 2;
+    assert!(first > 4096, "{first}");
+    let (result, reads) = run(1, S - first, || inflate(&input));
+    assert_eq!((result.as_ref(), reads), (Ok(&plain), 2));
+    let (result, reads) = run(1, S - first + 1, || inflate(&input));
+    assert_eq!((result, reads), (Err(MEMORY), 1));
+}

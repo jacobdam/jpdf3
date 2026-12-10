@@ -51,10 +51,16 @@ jobs:
         with:
           path: pr
           persist-credentials: false
-          fetch-depth: 2
-      # The diff is the merge commit against its first parent: exactly what merging adds to the
-      # base branch. Only PRs into the default branch qualify: a PR on another base (stacked on
-      # an unjudged branch) takes the full run, since retargeting it later starts no new run.
+          fetch-depth: 0
+      # Two diffs, both records only: the merge commit against its first parent (exactly what
+      # merging adds to the base branch) and the PR head against its one merge base with the
+      # base branch (what the PR's own commits change). The full run's signature check reads that
+      # second diff (policy.py check_protected_signatures, base...head), so a PR that repeats a
+      # protected change main already has, which adds nothing to main, is a full run and needs
+      # signed commits, as the full check asks (#817, audit 0008 CX.1). The full history is
+      # fetched to find the merge base; no merge base, or several (criss-cross merges), is a
+      # full run. Only PRs into the default branch qualify: a PR on another base (stacked on an
+      # unjudged branch) takes the full run, since retargeting it later starts no new run.
       - name: Records only?
         id: classify
         env:
@@ -70,7 +76,11 @@ jobs:
               p2=$(git -C pr rev-parse --verify --quiet "$GITHUB_SHA^2") &&
               ! git -C pr rev-parse --verify --quiet "$GITHUB_SHA^3" >/dev/null &&
               [ "$p2" = "$HEAD_SHA" ] &&
-              out=$(python3 -I judge/ops/judge/records_only.py --repo pr "$p1" "$GITHUB_SHA") || out=false
+              mb=$(git -C pr merge-base --all "$p1" "$p2") &&
+              [ -n "$mb" ] && [ "${mb#*[!0-9a-f]}" = "$mb" ] &&
+              merged=$(python3 -I judge/ops/judge/records_only.py --repo pr "$p1" "$GITHUB_SHA") &&
+              own=$(python3 -I judge/ops/judge/records_only.py --repo pr "$mb" "$p2") &&
+              [ "$merged" = true ] && [ "$own" = true ] && out=true || out=false
           fi
           [ "$out" = true ] || out=false
           echo "records_only: $out"
@@ -419,7 +429,8 @@ jobs:
     permissions:
       contents: read
       actions: write   # read baselines; delete the exam results artifact after grading
-      issues: read     # count open sev:* issues for the ADR 0009 gates (nightly)
+      issues: read     # count open sev:* issues for the ADR 0009 gates (nightly); read /allow-test-drop comments
+      pull-requests: read  # find the PRs merged since the baseline (test_drop.py)
     steps:
       - name: All upstream jobs must have succeeded (skipped/cancelled = fail; macOS only nightly)
         env:
@@ -472,24 +483,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ids=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success \
-                 --limit 30 --json databaseId,event -q '.[] | select(.event=="push" or .event=="schedule") | .databaseId')
+                 --limit 30 --json databaseId,event,headSha -q '.[] | select(.event=="push" or .event=="schedule") | "\(.databaseId) \(.headSha)"')
           if [ -z "$ids" ]; then echo "status=none-ever" >> "$GITHUB_OUTPUT"; exit 0; fi
-          latest=$(echo "$ids" | head -1)
+          read -r latest sha <<<"$(echo "$ids" | head -1)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "sha=$sha" >> "$GITHUB_OUTPUT"
           if gh run download "$latest" -R "$GITHUB_REPOSITORY" -n ratchet-baseline -D baseline; then
             echo "status=found" >> "$GITHUB_OUTPUT"
           else
             echo "status=missing" >> "$GITHUB_OUTPUT"
           fi
           gh run download "$latest" -R "$GITHUB_REPOSITORY" -n gates-report -D prev-gates || true
+      # The owner's /allow-test-drop N (test_drop.py): on this PR, and on every PR merged into main
+      # since the baseline's commit. Errors count as no approval; the ratchet then applies in full.
+      - name: Owner-approved test-count drops
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          mkdir -p test-drop
+          python3 judge/ops/judge/test_drop.py --repo "$GITHUB_REPOSITORY" --owner jacobdam \
+            --head "$JUDGE_REF" --baseline-sha "$BASE_SHA" ${PR:+--pr "$PR"} --out test-drop/test-drop.json \
+            || echo '{"allowed": 0, "sources": [], "errors": ["test_drop.py failed"]}' > test-drop/test-drop.json
       - name: Verdict (smoke)
         id: verdict
         run: |
+          # --test-drop only with a judge copy that has test_drop.py: the PR that adds it runs this
+          # workflow against main's older verdict.py, which does not know the flag.
+          drop=()
+          [ -f judge/ops/judge/test_drop.py ] && drop=(--test-drop test-drop/test-drop.json)
           python3 judge/ops/judge/verdict.py --tier smoke --ref judge-ref/ref/smoke --results results/smoke \
             --corpus corpus/smoke --probes judge-ref/probes \
             --baseline-status "${{ steps.base.outputs.status }}" --baseline baseline/baseline.json \
             --journeys pr/specs/journeys --base-journeys judge/specs/journeys \
             --e2e e2e/e2e-linux/e2e.json e2e/e2e-macos/e2e.json \
-            --junit results/smoke/junit.xml --out report
+            --junit results/smoke/junit.xml "${drop[@]}" --out report
       - if: always()
         run: cat report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
       - name: Download exam results (nightly)

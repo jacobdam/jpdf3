@@ -39,7 +39,9 @@ fn mem<T>(result: Result<T, jpdf_mem::MemError>) -> Result<T, BackendError> {
 fn boxed<C: Compress<B> + 'static, const B: usize>(
     core: C,
 ) -> Result<Box<dyn HashState>, BackendError> {
-    let state: Box<dyn HashState> = mem(jpdf_mem::try_box(Framed::new(core)))?;
+    // The digest's buffer comes first, so `finish` allocates nothing (P8).
+    let out = mem(jpdf_mem::try_filled(0u8, C::OUTPUT))?;
+    let state: Box<dyn HashState> = mem(jpdf_mem::try_box(Framed::new(core, out)))?;
     Ok(state)
 }
 
@@ -120,8 +122,9 @@ trait Compress<const B: usize> {
 const ZEROS: [u8; 128] = [0; 128];
 
 /// The Merkle–Damgård framing shared by every algorithm: buffers input into `B`-byte blocks,
-/// counts it, and pads the last block.
-#[derive(Debug, Clone)]
+/// counts it, and pads the last block. No `Debug` or `Clone`, nor on the chaining values: key
+/// derivation feeds it the password and the file key, and the cipher states leave them out for
+/// the same reason (specs/core/backend-crypto.md, Key material).
 struct Framed<C, const B: usize> {
     core: C,
     /// Input not yet compressed: `buf[..filled]`, always less than one block.
@@ -129,15 +132,19 @@ struct Framed<C, const B: usize> {
     filled: usize,
     /// Bytes fed so far, modulo 2^128.
     total: u128,
+    /// The digest's buffer, [`Compress::OUTPUT`] bytes, charged through `jpdf-mem` when the
+    /// state is made; `digest` fills it.
+    out: Vec<u8>,
 }
 
 impl<C: Compress<B>, const B: usize> Framed<C, B> {
-    fn new(core: C) -> Self {
+    fn new(core: C, out: Vec<u8>) -> Self {
         Self {
             core,
             buf: [0; B],
             filled: 0,
             total: 0,
+            out,
         }
     }
 
@@ -190,7 +197,12 @@ impl<C: Compress<B>, const B: usize> Framed<C, B> {
         self.absorb(ZEROS.get(..zeros).unwrap_or(&[]));
         self.absorb(length.get(..C::LENGTH.len()).unwrap_or(&[]));
         let bytes = self.core.chaining_bytes();
-        bytes.get(..C::OUTPUT).unwrap_or(&[]).to_vec()
+        let digest = bytes.get(..C::OUTPUT).unwrap_or(&[]);
+        self.out.truncate(digest.len());
+        for (to, from) in self.out.iter_mut().zip(digest) {
+            *to = *from;
+        }
+        self.out
     }
 }
 

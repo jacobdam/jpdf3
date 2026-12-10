@@ -36,6 +36,9 @@ a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that l
    `cargo xtask protected-tests` on its own runs the host's entries. On main today the one
    Linux entry is `hold-automerge` (`.github/workflows/owner-commands.yml`). It needs nothing
    the earlier checks write.
+6a. `mem-lint`: clippy's `disallowed_methods` over the non-test code of the gated crates
+   (specs/tooling/mem-lint.md, ADR 0017 §3, #515). It needs nothing the other checks write and
+   is short (a check build of the gated packages); it sits before `limits`, the longest.
 7. `limits`: the limits harness (specs/tooling/limits.md, ADR 0017 §4, #517) at `--mib 64`,
    writing `DIR/limits/limits.json`: it builds the release `jpdf-cli`, runs the fourteen Linux cases under
    the Linux `ulimit -v 2097152` (on another host without it, as `cargo xtask limits` does)
@@ -51,7 +54,9 @@ Each check prints what it printed before #369 (`xtask: web: ok`, `xtask: dashboa
 nothing copied`, `check-specs: ok`, `check-instructions: ok (<n> files)`, `reader-lint: ok (<n> files, <m> matches)`, `xtask: fuzz: no crash`, `xtask: arlington: …`, the limits harness's line per case and
 summary, or its error), and the log itself prints nothing. `protected-tests` prints the runner's lines
 (`xtask: protected-tests: <entry>: ok`, `… not run (not listed for linux)`, or the failure) and
-the scripts' own output; the step adds no line of its own.
+the scripts' own output; the step adds no line of its own. `mem-lint` prints each rejected
+call as clippy rendered it, then `xtask: mem-lint: ok (<n> packages)` or `xtask: mem-lint:
+<reason>`.
 
 ## Persistence
 None: the checks write only under `DIR` (and the fuzz tool's own work directories).
@@ -61,7 +66,8 @@ Not applicable.
 
 ## Errors
 Every check's failure is `Failed` (exit 1; `protected-tests failed` for the protected-tests
-step, whose runner exit code is anything but 0; `limits: <reason>` for a limits tool failure).
+step, whose runner exit code is anything but 0; `mem-lint: <reason>` for a disallowed call or a
+failed clippy run; `limits: <reason>` for a limits tool failure).
 A limits case that did not pass is a `Finding` (exit 4, unless a `Failed` check makes it 1);
 no check is an infrastructure failure (75). A failed check doesn't stop the later ones. The dashboard step's
 own results (specs/tooling/dashboard.md, Errors): a missing snapshot or a missing
@@ -89,8 +95,8 @@ protected path (CONSTITUTION 12; the runner opens no target for writing). Self-c
   mutant); on a Linux host the two are the same run. One that maps a runner failure to `Ok`
   fails the same test's second half and the exit-code mapping test. A dashboard adapter that copies into `DIR` instead
   of `DIR/site/`, or maps an error to `Ok`, fails the adapter test. A `main` that bypasses the
-  driver, or a real adapter for `web`, `check-specs`, `check-instructions`, `reader-lint`, `fuzz`, `arlington` or `limits` that maps a failure
-  to `Ok`, still passes: the real wiring is reviewer vigilance (P4, "Enforced by").
+  driver, or a real adapter for `web`, `check-specs`, `check-instructions`, `fuzz`, `arlington`, `mem-lint` or `limits` that maps a
+  failure to `Ok`, still passes: the real wiring is reviewer vigilance (P4, "Enforced by").
 - Filters, gates, parsers, rules: the one rule is "every step runs, in this order"; it has the
   should-run cases above (each failing step alone, with every other step `Ok`). A run where
   nothing was checked can't happen: the driver has no condition.
@@ -120,5 +126,6 @@ directory; the protected-tests step's mapping (runner exit 0 is `Ok`, 1, 2, 4 an
 writes a marker and a macOS-only entry that exits 1 give `Ok` with the marker written, and the
 Linux script made to exit 1 gives `Failed`.
 `xtask/tests/check_specs.rs` also runs the real `ci linux` in fixture trees and checks
-exit 1; `ci_linux_runs_the_check_after_writing_e2e` pins the order of its last five checks'
-lines (check-specs, fuzz, arlington, protected-tests, limits), which covers part of the real wiring.
+exit 1; `ci_linux_runs_the_check_after_writing_e2e` pins the order of its last six checks'
+lines (check-specs, fuzz, arlington, protected-tests, mem-lint, limits), which covers part of the
+real wiring.

@@ -53,7 +53,10 @@ After validation every command except `info` exits **3** (not implemented) witho
   `Dict::get` reads it (below: a repeated key's last entry, none when that is null; P22,
   #976). A non-null `/Encrypt` value there is `not implemented: encrypted documents`
   (exit 3). No `/Encrypt` value there (no key, or a null, alone or as the last entry), when
-  that trailer's `/Root` is a reference, makes the document unencrypted:
+  that trailer's `/Root` is a reference, makes the document unencrypted (`/Root 0 0 R` is no
+  reference here: an object number is positive, §7.3.10, and pdfinfo reads it as no `/Root`,
+  #871; a reference to a missing object, or with a generation its object doesn't have, is
+  one, not resolved here):
   older trailers' `/Encrypt` are not read, and the older revisions' objects are read as they
   are written, undecrypted. These are lenient reads that follow qpdf, mutool and pdfinfo
   (CONSTITUTION 17): by §7.5.6 an update trailer repeats the previous trailer's entries, and
@@ -82,10 +85,11 @@ After validation every command except `info` exits **3** (not implemented) witho
   an array object, and each kid's `/Type` a reference to a name; each is resolved one hop (an
   object whose value is itself a reference is not followed again, so a `/Kids` that resolves to
   `5 0 R` is not an array, and a `/Type` that does is not a name). A reference to a free or
-  missing object is null. What it resolves to is checked like a direct value: an indirect
-  `/Kids` that is not an array is `page tree /Kids is not an array`, and `max_pages` applies to
-  it. A kid's `/Kids` is resolved only when its `/Type` doesn't decide the kind (the lenient
-  read below), so a reference to null there is no entry.
+  missing object, or with another generation than its xref entry's, is null (tested for the
+  root's `/Kids` and a kid's `/Type` and `/Kids`, #735). What it resolves to is checked like a
+  direct value: an indirect `/Kids` that is not an array is `page tree /Kids is not an array`,
+  and `max_pages` applies to it. A kid's `/Kids` is resolved only when its `/Type` doesn't
+  decide the kind (the lenient read below), so a reference to null there is no entry.
 - **The catalog is not a page tree node** (§7.7.2, #555): a catalog whose `/Pages` is itself is
   `catalog is its own page tree root`, and a kid that is the catalog is `page tree kid is the
   catalog` (both malformed, exit 2). qpdf and pdfinfo count 0 pages for these files and mutool
@@ -157,16 +161,17 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   the rebuild (exit 0 when it repairs the file, as for the one-page files of
   `crates/jpdf-engine/tests/open.rs`; exit 3 when the scan finds an `/Encrypt` value it
   refuses; exit 2 with the chain read's error when it finds no root). An update's lone
-  `/Encrypt null` in the newest trailer, with its `/Root` reference, over an older trailer's non-null `/Encrypt` is an
-  unencrypted document (#861; exit 3 before it), as the three engines open it; without that
-  `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its `/Root`
-  reference, over an older non-null `/Encrypt`, whatever trailers lie between, is an
-  unencrypted document (#869, the owner's ruling, option 1; exit 3 before it, unless a lone
-  null between decided); without that `/Root`, it is still exit 3. A newest
-  `/Encrypt 9 0 R` over an older `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt`
-  key whose last entry is a value in the trailer that decides. An indirect `/Encrypt` is not resolved: any
-  reference counts as present (exit 3), even one to a free object, which the three engines
-  open as unencrypted. Refusing is the safer answer until encryption is read (M1, PLAN §8).
+  `/Encrypt null` in the newest trailer, with its `/Root` reference, over an older trailer's
+  non-null `/Encrypt` is an unencrypted document (#861; exit 3 before it), as the three
+  engines open it; without that `/Root`, it is still exit 3. Likewise, an update without
+  `/Encrypt`, with its `/Root` reference, over an older non-null `/Encrypt`, whatever trailers
+  lie between, is an unencrypted document (#869, the owner's ruling, option 1; exit 3 before
+  it, unless a lone null between decided); without that `/Root`, it is still exit 3. A newest
+  `/Encrypt 9 0 R` over an older `/Encrypt null` is still exit 3, and so is a duplicate
+  `/Encrypt` key whose last entry is a value in the trailer that decides. An indirect
+  `/Encrypt` is not resolved: any reference counts as present (exit 3), even one to a free
+  object, which the three engines open as unencrypted. Refusing is the safer answer until
+  encryption is read (M1, PLAN §8).
 - **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). The stream's
   entries come after the table's and before `/Prev`'s, so a table entry wins (#575;
   specs/core/xref.md, Hybrid files). An `/XRefStm` that isn't a readable unfiltered stream is
@@ -234,7 +239,10 @@ characters, U+2028/U+2029, format characters such as U+202E), so an OS error tex
 that forgets the quoting can't print a second line or a terminal escape sequence. No message
 shows a flag's value (passwords included): a value given as its own argument is never echoed,
 and a `--name=value` argument is named only up to its first `=` (only the name is formatted,
-so the value is never copied, and the name keeps its `{:?}` escapes, such as `"--bad\xFF=…"`; in the unknown-flag and the
+so the value is never copied, and the name keeps its `{:?}` escapes: `"--bad\xFF=…"` for a
+byte that is not UTF-8 on Unix, `"--bad\u{d800}=…"` for an unpaired surrogate on Windows (the
+UTF-16 units before the `=`, rebuilt as an `OsString`), `"--bad\"=…"` for a `"` right before
+the `=`; on other targets a sequence that is not UTF-8 shows as U+FFFD; in the unknown-flag and the
 not-valid-UTF-8 messages, and in the unknown-command message when it comes before the command:
 `unknown command "--password=…"`). Other arguments are shown in full.
 
@@ -254,8 +262,8 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   denied"); 512 MiB + 1 is refused with the limit error without being opened;
 - `max_nesting_depth` 256 for arrays/dictionaries (stack-overflow guard);
 - `max_objects_per_parse` 1 048 576 (2^20) objects produced while parsing one indirect object
-  (memory bound for huge arrays/dictionaries; lowered from 2 000 000 by #109 because a parsed
-  object can hold up to 272 bytes of allocator chunks, specs/core/memory-budget.md);
+  (memory bound for huge arrays/dictionaries; lowered from 2 000 000 by #109 for the memory
+  model ADR 0017 retired; the lowered value stays, specs/core/memory-budget.md);
 - `max_objects_per_job` 20 000 000 objects across all parses of the command's one job
   (ADR 0046 point 2: each command is one job, specs/core/job-tally.md; time bound: `[]` is 2 bytes
   but costs an allocation). This is the effective ceiling for very large documents: 1 M
@@ -271,7 +279,7 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   `string_room_is_shared_and_exact_across_tokens`; `string_room_stops_the_scan_early` shows an
   over-long string, name or hex string fails after ≤ 16 lexed bytes, not at its end.
 - `max_xref_entries` 2 097 152 (2^21) across all sections (lowered from 10 000 000 by #109
-  and from 2^22 by #146 so the entry table and the overlap map fit the memory budget,
+  and from 2^22 by #146 for the memory model ADR 0017 retired; the lowered value stays,
   specs/core/memory-budget.md);
 - `max_xref_sections` 1 024 sections, so 1 023 `/Prev` hops (plus cycle detection on offsets);
 - `max_pages` 1 000 000 kids;
@@ -327,8 +335,8 @@ trailer keeps one usable `/Root`, from the newest trailer only (ADR 0039 point 3
 page-tree walk keeps at most one uncached parsed object alive. Since #107 the resolve cache
 (specs/core/resolve-cache.md) keeps every resolved object that fits
 `max_retained_bytes_per_document`, so the catalog, `/Pages` and the kid dictionaries can stay
-alive for the whole walk, within that budget. The full peak-memory model, with every term and a reserve,
-is specs/core/memory-budget.md.
+alive for the whole walk, within that budget. The process's memory is capped at the allocator and
+measured, not modelled (specs/core/memory-budget.md, ADR 0017).
 Measured before #109 lowered the defaults (Linux, release, real `ulimit -v 2097152` as in the
 judge): every adversarial file
 from review — 512 MiB with 10 M xref entries and four maximal objects, 500 MiB nested
@@ -370,8 +378,9 @@ Self-check (#77):
   `oversized_file_is_rejected_before_opening` (write-only file: "Permission denied" instead of
   the limit); as root only that ordering half is skipped, the limit message is still checked.
   A CLI that blocks on FIFOs fails `fifo_and_devices_exit_2_without_blocking` (20 s timeout).
-  A wrong `O_NONBLOCK` value, or a `check_metadata` that accepts an opened FIFO, fails
-  `open_never_blocks_on_a_fifo` (Linux in CI; macOS locally, because the macOS CI job runs no
+  A wrong `O_NONBLOCK` value, a `check_metadata` that accepts an opened FIFO, or
+  `jpdf_fsio::OPEN_FLAGS` `None` where `OPEN_FLAGS_KNOWN` is `true` (macOS and the listed
+  Linux architectures) fails `open_never_blocks_on_a_fifo` (Linux in CI; macOS locally, because the macOS CI job runs no
   Rust tests). A missing `take(max + 1)` fails `read_stops_one_byte_past_the_limit` (an
   endless reader). An `i64::MIN` regression fails `integer_range_boundaries`.
   One stderr line (#557): showing the path or the unknown flag with `{}` instead of `{:?}`
@@ -380,7 +389,11 @@ Self-check (#77):
   that skips the escaping, or misses control characters or U+2028/U+2029, fails
   `report_escapes_line_breaks_and_control_characters`. Showing a `--name=value` argument in
   full in the unknown-flag, the not-valid-UTF-8 or the unknown-command message fails
-  `a_flag_value_after_equals_is_never_shown`.
+  `a_flag_value_after_equals_is_never_shown`; so does dropping every trailing `"` of the name
+  instead of its closing quote (a stray `\` before `=`, #738). On Windows, a lossy name (U+FFFD
+  for an unpaired surrogate) fails `a_windows_flag_name_keeps_its_surrogate_escape`, which no CI
+  runner builds or runs: #738 checked that it builds with
+  `cargo check --tests --target x86_64-pc-windows-gnu`.
   String room (#113): dropping the whole-token check, or making it off by one either way,
   fails the two `string_room_*` tests (each token kind at the limit and one past; the strict
   version also fails the older room tests). Dropping the in-loop room checks (keeping only the
@@ -427,23 +440,31 @@ Self-check (#77):
   and returning the first non-null value (round 1's rule, which accepted duplicates refused
   before, S3.1: the unit test, `null_first_duplicate_reads_as_before`,
   `null_values_in_update_trailers` and `only_an_xref_stream_object_at_prev_is_unsupported`);
-  returning `None` whenever the first entry is null, even with a duplicate after it (the
-  unit test, `null_trailer_values_are_no_entry`'s duplicate rows,
-  `null_values_in_update_trailers`). The change adds no arithmetic and no allocation: `get`
-  is one linear scan over the entries, as before. #976 replaced the first-entry rule these
-  mutants were judged against with the last entry (P22): its tests are
+  returning `None` whenever the first entry is null, even with a duplicate after it (the unit
+  test, `null_trailer_values_are_no_entry`'s duplicate rows,
+  `null_values_in_update_trailers`); `None` when every entry for the key is null (round 3's
+  rule, cc49b4b; the unit test and the two all-null rows of
+  `null_trailer_values_are_no_entry`, R5.2). The change adds no arithmetic and no allocation:
+  `get` is one linear scan over the entries, as before. #976 replaced the first-entry rule
+  these mutants were judged against with the last entry (P22): its tests are
   `get_reads_the_last_entry_and_a_null_as_no_entry` (which replaces
   `get_reads_a_null_value_as_no_entry`), `get_answers_the_last_entry_for_every_short_sequence`
   and `a_duplicate_key_reads_as_its_last_entry` (which replaces
   `null_first_duplicate_reads_as_before`), and the engine tables of
-  specs/core/repeated-keys.md. The `/Root` reads of the stored trailer
-  (crates/jpdf-cos/src/lib.rs, fuzz/fuzz_targets/syntax_resolve.rs) see no null, since
-  `fill_from` keeps none. Before #976, the other callers of `Dict::get` (the catalog's `/Pages`, a page
-  tree node's `/Kids` and `/Type`, the xref-stream check's `/Type`) answered as before #558,
-  for a lone null since none of them accepts a null, and for a null-first duplicate since the
-  first entry then won; `null_first_duplicate_reads_as_before` had one null-first row per
-  caller (now `a_duplicate_key_reads_as_its_last_entry`, with both orders), and the `/Prev`-offset classification had one in
-  `only_an_xref_stream_object_at_prev_is_unsupported`.
+  specs/core/repeated-keys.md. Under that rule round 3's answer holds again (a last null is no
+  entry), and its opposite, answering the null for an all-null duplicate as #558's merged code
+  did, fails `get_reads_the_last_entry_and_a_null_as_no_entry`,
+  `get_answers_the_last_entry_for_every_short_sequence`, the two all-null rows of
+  `null_trailer_values_are_no_entry`, `a_newer_null_encrypt_decides_in_the_scan`,
+  `newest_trailer_with_encrypt_decides` and `trailer_encrypt_reading_matches_the_engine_table`
+  (a hand mutant, #741). The `/Root` reads of the stored trailer (crates/jpdf-cos/src/lib.rs,
+  fuzz/fuzz_targets/syntax_resolve.rs) see no null, since `fill_from` keeps none. Before #976,
+  the other callers of `Dict::get` (the catalog's `/Pages`, a page tree node's `/Kids` and
+  `/Type`, the xref-stream check's `/Type`) answered as before #558, for a lone null since
+  none of them accepts a null, and for a null-first duplicate since the first entry then won;
+  `null_first_duplicate_reads_as_before` had one null-first row per caller (now
+  `a_duplicate_key_reads_as_its_last_entry`, with both orders), and the `/Prev`-offset
+  classification had one in `only_an_xref_stream_object_at_prev_is_unsupported`.
   #861: what an update's `/Encrypt null` lets through is what the three reference engines
   read too: the older revisions' objects as they are written, so an older revision that a
   producer did encrypt reads as ciphertext, never as decrypted text, and no password is asked.
@@ -464,7 +485,10 @@ Self-check (#77):
   its `/EncryptX` rows); deciding without the `/Root` check and deciding on the first `/Root`
   entry of a duplicate key (`newest_trailer_with_encrypt_decides`,
   `encrypt_comes_from_the_newest_trailer` and `trailer_encrypt_reading_matches_the_engine_table`;
-  the first also `null_values_in_update_trailers`). Since #869 the decision has no key gate and
+  the first also `null_values_in_update_trailers`); taking `/Root 0 0 R` as a reference (the
+  code before #871) fails `newest_trailer_with_encrypt_decides`,
+  `a_root_to_object_zero_decides_nothing` (the rebuild scan's) and the engine table, and no
+  other test in the workspace. Since #869 the decision has no key gate and
   no older trailer can decide (above), so the #861 mutants "treating any trailer as having the
   key" and "deciding in an older trailer" no longer exist as distinct code. The check adds no
   allocation and at most three linear scans over a trailer's entries (the key count, its value,
@@ -473,7 +497,8 @@ Self-check (#77):
   limits at 2 and 1, and an overlapping older section, in `newest_trailer_with_encrypt_decides`).
   The engine table: crates/jpdf-syntax/tests/engines/encrypt_trailers.py writes
   `encrypt_trailers.tsv` beside it (qpdf 12.4.2, mutool 1.28.6, pdfinfo 26.11.0, run on
-  2026-12-05). Its classifiers match each engine's own lines, an authentication error or a
+  2026-12-05, and again on 2026-12-10 for #871's three `/Root` shapes, with every earlier row
+  unchanged). Its classifiers match each engine's own lines, an authentication error or a
   document opened encrypted with the empty password, and the script stops unless they read
   three control files right (a plain file, one no password opens, one encrypted with the
   empty user password), both in a directory named after the diagnostic lines and in one whose
@@ -482,12 +507,13 @@ Self-check (#77):
   two-revision files for each pair of 14 `/Encrypt` shapes (absent, a lone null, a reference
   to a `/Standard` dictionary no password opens, a reference to a missing object, a boolean,
   an integer, a real, a string, a name, an array, a dictionary, and three duplicate-key
-  forms) in the older trailer and the update, times 13 shapes of the update's `/Root` (the
+  forms) in the older trailer and the update, times 16 shapes of the update's `/Root` (the
   catalog reference `1 0 R`, absent, null, the key twice in each order, a second reference
-  `2 0 R`, the catalog as a direct dictionary, and a boolean, an integer, a real, a string, a
-  name and an array), 2548 files; and three-revision files with a middle update (its own
-  `/Root` reference) for the first three shapes in each trailer, times the 13 `/Root`
-  shapes, 351 files.
+  `2 0 R`, the catalog as a direct dictionary, a boolean, an integer, a real, a string, a
+  name and an array, and since #871 three references no engine resolves to the catalog:
+  `0 0 R`, `99 0 R` to a missing object and `1 1 R` with a generation object 1 doesn't have),
+  3136 files; and three-revision files with a middle update (its own `/Root` reference) for
+  the first three shapes in each trailer, times the 16 `/Root` shapes, 432 files.
   `trailer_encrypt_reading_matches_the_engine_table` (crates/jpdf-syntax/tests/encrypt_trailers.rs)
   builds the same files (the table's `fnv` column, FNV-1a of the file, ties them), checks
   that the table holds exactly the expected set of combinations, once each, and checks the reader against the table: no file it
@@ -506,19 +532,25 @@ Self-check (#77):
   files all three engines open unencrypted (four of them were refused before #869). Every other row
   is pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
-  or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
-  newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value (no key, or a
-  null last entry); when that newest trailer has no `/Root` reference, it keeps no `/Root`
-  then (an older trailer's is not read, ADR 0039 point 3), so `info` exits 2 on it. The counts
-  are pinned as a second check (112 and 216 in two revisions, 134 in three; 28, 72 and 124
-  before #976). Here "opens" is the cross-reference
+  or after a null), `/Root 99 0 R` or `/Root 1 1 R` (#871: no engine reads these as encrypted
+  either, but for that same `e e e`), the reader answers as for the same row with
+  `/Root 1 0 R`; with any other newest `/Root`, `0 0 R` included (pdfinfo reads an older
+  `/Encrypt 9 0 R` there, `x x e`, so a reader that took it as a reference fails the first
+  check), it opens a file exactly when no trailer has an `/Encrypt` value (no key, or a null
+  last entry). When that newest `/Root` is not a reference at all, the reader keeps no
+  `/Root` then (an older trailer's is not read, ADR 0039 point 3), so `info` exits 2 on it.
+  It keeps `/Root 0 0 R`, `99 0 R` and `1 1 R` as they are, and `info` exits 2 on each of
+  their opened files (the catalog is not a dictionary). The counts
+  are pinned as a second check (112 and 344 in two revisions, 178 in three; 112, 216 and 134
+  before #871's rows; 28, 72 and 124 before #976). Here "opens" is the cross-reference
   read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no
   catalog `/Pages`).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
   malformed-token error (#556), and the section-offset classification still checks it once
-  more, as a guard, before any answer (the stream, a header mismatch, a dictionary that fails
+  more, as a guard that no test observes (since #556 no input reaches it with the budget
+  spent; #776), before any answer (the stream, a header mismatch, a dictionary that fails
   to parse, a first token that fails to lex, a keyword), so none of these answers is given with
   the budget spent; a limit error that the lexer or parser already returned (nesting depth,
   string bytes) comes back unchanged (`12 0 obj [` with depth 0 and a 12-byte budget, exactly
@@ -561,8 +593,8 @@ holds at most one uncached parsed object.
   value after `=`, `--p12=` and `--out=`, and `--password=`, `--p12-password=` and a non-UTF-8 `--password=`
   value before the command) never shows the
   marker, which holds a second `=`, on stderr; a byte that is not UTF-8 before the `=` stays
-  `\xFF`; a missing path with a `0xFF` byte and an
-  LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.
+  `\xFF`, and a `"` before it stays `\"` after the command and before it (#738); a missing
+  path with a `0xFF` byte and an LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
@@ -648,22 +680,25 @@ holds at most one uncached parsed object.
   offset boundary at the xref layer).
 - #559 (tests that kill named one-line mutants): `crates/jpdf-syntax/src/boundary_tests.rs`
   `dict_get_returns_the_last_duplicate_key` (the first before #976), `dictionary_keys_are_charged_to_the_string_room`
-  (two keys of 4 bytes fit a room of 4, a fifth key byte in either key does not),
-  `lexing_budget_stops_whitespace_and_comment_runs_mid_scan` (a 1 000-byte space run and comment
+  (two keys of 4 bytes fit a room of 4, a fifth key byte in either key does not; a repeated key
+  is charged again: `A`, `B`, `B` fit a room of 3 and a `C` after them does not, #750),
+  `lexing_budget_stops_whitespace_and_comment_runs_mid_scan` (a 1 000-byte run of each Table 1 white-space byte (#750) and a comment
   stop after exactly 10 and 11 lexed bytes at budgets of 9 and 10; a 10-byte input whose run of
   each kind comes before a name parses at 10 and fails at 9, a boundary the name's checks set), `literal_string_escape_table` (Table 3's `\n`, `\r`, `\t`,
-  `\b`, `\f`, `\(`, `\)`, `\\` and one octal escape, two unknown escapes (`\q`, `\8`), and the continuation after
+  `\b`, `\f`, `\(`, `\)`, `\\` and one octal escape, three unknown escapes (`\q`, `\8`, `\9`), and the continuation after
   LF, CR and CR LF), `character_classes_separate_tokens` (NUL, tab, LF, FF, CR and space
-  separate integers; a comment ends at CR; `%` ends an integer and a name, `(` a regular run),
+  separate integers; a comment ends at CR; `%` ends an integer and a name, and right after `/` leaves the empty name (#750), `(` a regular run),
   `reference_numbers_are_exact_at_their_type_edges` (`4294967295 65535 R` and `0 0 R` are
-  references, as is `1 -0 R`; `4294967296 0 R`, `1 65536 R` and `1 -1 R` invalid); the
-  duplicate-key test also pins `<< /K null /K 1 >>` to null and `<< /K 1 /K null >>` to 1, and
+  references, as are `1 -0 R` and `1 -00 R`; `4294967296 0 R`, `1 65536 R` and `1 -1 R` invalid); the
+  duplicate-key test also pins `<< /K null /K 1 >>` to 1 and `<< /K 1 /K null >>` to no entry, and the empty key of
+  `<< / 1 / 2 >>` to 2 (#750), and
   the key-room test a nested dictionary's keys, directly and inside an array;
   `crates/jpdf-syntax/src/xref.rs` `xref_entry_limit_counts_every_section` (2 + 1 entries: a limit
-  of 3 parses, 2 is refused; chains of 3 to 6 one-entry sections: a limit of `n` parses, `n - 1`
-  is refused),
+  of 3 parses, 2 is refused, also with an empty `0 0` subsection at the end of the newer section
+  or the start of the older one (#750); chains of 3 to 6 one-entry sections: a limit of `n`
+  parses, `n - 1` is refused),
   `prev_that_is_not_an_offset_is_malformed` (a string, a real, a name, an array, a dictionary,
-  `true`, `false` and a reference, plus a negative `/Prev`; `/Prev null` is no entry since #558),
+  `true`, `false` and a reference, plus a negative `/Prev`, and `false` in the older trailer of two at its section's offset 9 (#750); `/Prev null` is no entry since #558),
   `newest_trailer_with_encrypt_decides` (`/Encrypt` in the older and in the newer of two
   trailers, a newer `/Encrypt` over an older null and a newer null over an older `/Encrypt`;
   three-trailer chains with each trailer absent, a lone null, a reference, a duplicate key or
@@ -682,7 +717,7 @@ holds at most one uncached parsed object.
   cross-reference stream with `/Root`, `/Size`, `/W` and an entry for each object) exit 3, the nesting depth limit and a kid with `/Type /Foo` exit 2, each with its
   exact stderr line, and a kid `<< /Type /Page /Type /Pages >>` counts as one page) and
   `dpi_and_color_bounds_are_exact` (`--dpi` 1 and 2400 accepted, 0 and 2401 refused; `--color`
-  `0,0,0` and `255,255,255` accepted, two components, four, a trailing comma, and `-1` or
+  `0,0,0`, `255,255,255` and `1,2,3` (#750) accepted, two components, four, a trailing comma, and `-1` or
   `256` in each of the three positions refused).
 - Deterministic property test (seeded xorshift; the workspace has no admitted `proptest` yet,
   see #16): thousands of random byte strings and mutated/truncated valid files never panic.

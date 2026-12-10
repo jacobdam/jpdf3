@@ -5,11 +5,13 @@ usage:
   verdict.py --tier smoke --ref REFDIR --results RESDIR --probes PROBEDIR --corpus CORPUS
              --baseline-status found|none-ever|missing [--baseline FILE]
              --journeys DIR [--base-journeys DIR] [--e2e FILE ...] [--junit FILE]
-             --out OUTDIR
+             [--test-drop FILE] --out OUTDIR
   verdict.py --tier exam --ref REFDIR --results RESDIR --corpus CORPUS --out OUTDIR   (aggregates only)
 
 Writes OUTDIR/report.json, OUTDIR/summary.md and, for smoke, OUTDIR/baseline.json
 (the merged best-ever baseline, uploaded only by CI on main). Exit 0 = pass, 1 = fail.
+--test-drop is test_drop.py's output: the owner-approved drop of the passing test count. A drop
+within it is no regression, and the baseline then takes the new count (not the best-ever one).
 """
 from __future__ import annotations
 
@@ -330,7 +332,7 @@ def parse_junit(path: Path | None) -> dict:
 
 
 # ------------------------------------------------------------------ ratchet
-def ratchet(cur: dict, base: dict) -> list[str]:
+def ratchet(cur: dict, base: dict, allowed_drop: int = 0) -> list[str]:
     reg = []
     for b, v in base.get("files", {}).items():
         if v and not cur["files"].get(b, False):
@@ -347,9 +349,19 @@ def ratchet(cur: dict, base: dict) -> list[str]:
     for k, v in base.get("journeys", {}).items():
         if v and cur["journeys"].get(k, False) is False:
             reg.append(f"journey regressed: {k}")
-    if cur["tests_passed"] < base.get("tests_passed", 0):
-        reg.append(f"passing test count dropped: {base['tests_passed']} -> {cur['tests_passed']}")
+    drop = base.get("tests_passed", 0) - cur["tests_passed"]
+    if drop > allowed_drop:
+        why = f" (owner approved at most {allowed_drop})" if allowed_drop else " (owner can approve: /allow-test-drop N on the PR)"
+        reg.append(f"passing test count dropped: {base['tests_passed']} -> {cur['tests_passed']}{why}")
     return reg
+
+
+def approved_drop(cur: dict, base: dict | None, allowed_drop: int) -> int:
+    """The test-count drop the owner's approval covers: 0 when there is none or it is not covered."""
+    if not base:
+        return 0
+    drop = base.get("tests_passed", 0) - cur["tests_passed"]
+    return drop if 0 < drop <= allowed_drop else 0
 
 
 def snapshot(corpus: dict, probes: dict, journeys: dict, tests: dict) -> dict:
@@ -362,7 +374,7 @@ def snapshot(corpus: dict, probes: dict, journeys: dict, tests: dict) -> dict:
     }
 
 
-def merge_best(base: dict, cur: dict) -> dict:
+def merge_best(base: dict, cur: dict, reset_tests: bool = False) -> dict:
     out = json.loads(json.dumps(cur))
     for sect in ("files", "probes", "journeys"):
         for k, v in base.get(sect, {}).items():
@@ -373,7 +385,8 @@ def merge_best(base: dict, cur: dict) -> dict:
             o["match"] = True
         if "text_f1" in v:
             o["text_f1"] = max(v["text_f1"], o.get("text_f1", 0.0))
-    out["tests_passed"] = max(base.get("tests_passed", 0), cur["tests_passed"])
+    # An owner-approved drop resets the count: keeping the best-ever one would fail every later run.
+    out["tests_passed"] = cur["tests_passed"] if reset_tests else max(base.get("tests_passed", 0), cur["tests_passed"])
     out["fuzz_clean_nights"] = base.get("fuzz_clean_nights", 0)
     return out
 
@@ -392,6 +405,7 @@ def main() -> None:
     ap.add_argument("--base-journeys", type=Path)
     ap.add_argument("--e2e", type=Path, nargs="*", default=[])
     ap.add_argument("--junit", type=Path)
+    ap.add_argument("--test-drop", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -438,7 +452,14 @@ def main() -> None:
         base = C.load(a.baseline) if a.baseline else None
         if base is None:
             failures.append("ratchet baseline unreadable (judge alarm)")
-    regressions = ratchet(cur, base) if base else []
+    td = (C.load(a.test_drop, {}) or {}) if a.test_drop else {}
+    allowed = td.get("allowed", 0)
+    allowed = allowed if isinstance(allowed, int) and not isinstance(allowed, bool) and allowed > 0 else 0
+    regressions = ratchet(cur, base, allowed) if base else []
+    approved = approved_drop(cur, base, allowed)
+    notes = [f"passing test count dropped {base['tests_passed']} -> {cur['tests_passed']}, approved by the owner: "
+             + ", ".join(f"PR #{s.get('pr')} /allow-test-drop {s.get('allowed')} ({s.get('comment')})" for s in td.get("sources", []))] if approved else []
+    notes += [f"test-drop approval lookup error (counted as no approval): {e}" for e in td.get("errors", [])]
     if regressions:
         failures.append(f"{len(regressions)} ratchet regression(s)")
 
@@ -447,13 +468,13 @@ def main() -> None:
                "journeys": len(journeys), "journeys_passing": sum(j["pass"] is True for j in journeys.values()),
                "binary": res.get("binary", "missing")}
     report = {"tier": "smoke", "pass": not failures, "failures": failures, "metrics": metrics,
-              "regressions": regressions, "crashes": crashes,
+              "regressions": regressions, "notes": notes, "crashes": crashes,
               "probes_failed": {k: v["why"] for k, v in probes.items() if not v["ok"]},
               "journeys": journeys}
     C.dump(a.out / "report.json", report)
-    C.dump(a.out / "baseline.json", merge_best(base or {}, cur))
+    C.dump(a.out / "baseline.json", merge_best(base or {}, cur, reset_tests=approved > 0))
     lines = ["## Judge verdict: " + ("PASS" if not failures else "FAIL"), ""]
-    lines += [f"- {f}" for f in failures] + ["", table(metrics)]
+    lines += [f"- {f}" for f in failures] + [f"- note: {n}" for n in notes] + ["", table(metrics)]
     if regressions:
         lines += ["", "### Regressions (first 50)"] + [f"- {r}" for r in regressions[:50]]
     if crashes:

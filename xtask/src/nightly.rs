@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -536,28 +535,15 @@ fn diff_json(previous: &str, before: &Statuses, after: &Statuses) -> (String, St
     (s, line)
 }
 
-/// Reads a regular file of at most `cap` bytes; `Ok(None)` when nothing is at `path`.
+/// Reads a regular UTF-8 file of at most `cap` bytes ([`crate::bounded::read_regular`]);
+/// `Ok(None)` when nothing is at `path`.
 fn read_bounded(path: &Path, cap: u64) -> Result<Option<String>, String> {
-    match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
-        Ok(m) if !m.is_file() => return Err("not a regular file".into()),
-        Ok(_) => {}
+    match crate::bounded::read_regular(path, cap)? {
+        None => Ok(None),
+        Some(buf) => String::from_utf8(buf)
+            .map(Some)
+            .map_err(|_| "not UTF-8".to_string()),
     }
-    let f = jpdf_fsio::open_nonblocking(path).map_err(|e| e.to_string())?;
-    if !f.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("not a regular file".into());
-    }
-    let mut buf = Vec::new();
-    f.take(cap.saturating_add(1))
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
-    if u64::try_from(buf.len()).map_or(true, |n| n > cap) {
-        return Err(format!("larger than {cap} bytes"));
-    }
-    String::from_utf8(buf)
-        .map(Some)
-        .map_err(|_| "not UTF-8".to_string())
 }
 
 /// The previous night, loaded and checked before any run (spec item 9), so an invalid file
@@ -627,19 +613,7 @@ pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
 
 /// Builds `jpdf-cli` the judge's way; returns its path (spec item 2).
 pub(crate) fn build_cli(root: &Path) -> Result<PathBuf, String> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let status = Command::new(cargo)
-        .current_dir(root)
-        .args(["build", "--release", "--locked", "-p", "jpdf-cli"])
-        .status()
-        .map_err(|e| format!("cannot run cargo: {e}"))?;
-    if !status.success() {
-        return Err(format!("release build failed ({status})"));
-    }
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("target"));
-    Ok(root.join(target).join("release").join("jpdf-cli"))
+    Ok(crate::bench::release_build(root, &["jpdf-cli"])?.join("jpdf-cli"))
 }
 
 /// The corpus step's data for the fetch (spec item 3): the selected rows and the cache dir.

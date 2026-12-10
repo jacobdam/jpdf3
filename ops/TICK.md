@@ -109,14 +109,20 @@ ops/tick/worker.md step 2 and ops/tick/review.md).
   message, stop every background shell, Monitor and dev server with TaskStop.
 - **Keep the session small.** If the work won't fit comfortably (≈60% of your context), split it
   into issues and do only the first part. **Sizing rule** (retro 0001): one issue = one PR = at
-  most **one new trait family, tool or crate, plus its suite**, and an expected diff of
-  **≤ 1500 added lines** (generated data and lockfiles excluded; **≤ 3000** for a light-lane PR,
-  ops/tick/review.md and ADR 0012 §1). Size it before claiming; if bigger, split it into numbered
-  parts (`<area> 1/N`) first and claim part 1 (file the later parts without `ready`: the Planner
-  adds it, ops/tick/planner.md). Give every issue you write this size. Estimate a Rust tool as
-  its code × 2 (in-module tests come out about as long after rustfmt), plus a validator and a
-  Playwright suite for a React page; count a draft's lines after `cargo fmt`. Write table-driven
-  test inputs as one space-split string to keep rustfmt's arrays short.
+  most **one new trait family, tool or crate, plus its suite**, and an actual diff of
+  **≤ 1500 added lines** (generated data and lockfiles excluded; **≤ 3000** for a
+  light-lane PR, ops/tick/review.md and ADR 0012 §1). Size it before claiming, and give every
+  issue you write, and every task in a design ADR's table, its estimate: a Rust tool's code × 2
+  (in-module tests come out about as long after rustfmt), plus a validator and a Playwright
+  suite for a React page, plus the spec and docs it changes (about 30 lines for a fuzz target,
+  90 to 270 for a crate or tool in ADR task PRs) and its hand-written fixtures; a fuzz target is
+  a tool of its own. Count a draft's lines after `cargo fmt`. Estimates run short (9 ADR task
+  PRs came out 1.15 to 2.4 times their table's number, median 1.3, #663), so an estimate over
+  **1100** lines (**2200** light lane) is split up front into numbered parts (`<area> 1/N`), each
+  estimated under it, and you claim part 1 (file the later parts without `ready`: the Planner
+  adds it, ops/tick/planner.md). A new tool goes apart from its first use (#662's runner, then
+  its gate checks and the tests it moves) only when the estimate needs a split. Write
+  table-driven test inputs as one space-split string to keep rustfmt's arrays short.
 - **A part is a GitHub sub-issue of its parent** (owner, #398): file it with
   `gh issue create --parent <parent> ...` or link it with `gh issue edit <part> --parent
   <parent>`, each its own CLI write. Parts: a sizing split's parts (above, and

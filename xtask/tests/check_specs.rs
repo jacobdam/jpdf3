@@ -81,10 +81,10 @@ fn ci_linux_runs_the_check_after_writing_e2e() {
         err.contains("xtask: web: ./apps/web/package.json not found"),
         "{err}"
     );
-    // The short fuzz run, the Arlington check, the protected-tests step and the limits harness
-    // come last; the fixture has neither fuzz/, tools/arlington, ops/judge/protected.txt nor
-    // tools/jpdf-cli, so all four fail fast (before installing, building, running or writing
-    // anything) and the exit code stays 1.
+    // The short fuzz run, the Arlington check, the protected-tests step, the memory lint and
+    // the limits harness come last; the fixture has neither fuzz/, tools/arlington,
+    // ops/judge/protected.txt, xtask/mem-lint nor tools/jpdf-cli, so all five fail fast (before
+    // installing, building, running or writing anything) and the exit code stays 1.
     // The instruction lint runs right after check-specs (ADR 0028 Enforcement 2): the fixture
     // has no instruction files, so its fixed checks fail (6 Lessons: lines, no areas.toml), and
     // no decision records (ADR 0029: two ADR indexes and two principles files missing).
@@ -102,6 +102,7 @@ fn ci_linux_runs_the_check_after_writing_e2e() {
              xtask: fuzz: ./fuzz/Cargo.toml not found (run from the repository root)\n\
              xtask: arlington: ./tools/arlington/Cargo.toml not found (run from the repository root)\n\
              xtask: protected-tests: ops/judge/protected.txt: cannot read: No such file or directory (os error 2)\n\
+             xtask: mem-lint: xtask/mem-lint: No such file or directory (os error 2)\n\
              xtask: limits: ./tools/jpdf-cli/Cargo.toml not found (run from the repository root)\n"
         ),
         "{err}"

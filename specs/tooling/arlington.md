@@ -192,16 +192,102 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     - no scanned file contains "arlington" in any case or has the git blob id of a vendored
       TSV (a renamed copy); the scan follows no symlink and reports every symlink or other
       non-regular entry it meets, and every directory or file it can't read. Files are opened
-      non-blocking (where `OPEN_FLAGS` is set, specs/tooling/fsio.md; the scan assumes a stable
-      checkout: a file swapped for a symlink after the walk is followed), the opened handle
+      non-blocking (where `OPEN_FLAGS` is set, specs/tooling/fsio.md; the scans assume a stable
+      checkout: a file swapped for a symlink after the walk is followed, and no fixture
+      builds that case, since the swap must land between the walk and the open inside
+      one call of the scan, which gives a test no point to place it), the opened handle
       must be a regular file, and a
       file over 64 MiB is a finding, read no further than one byte past the cap.
+    - compiled (#225, `tools/arlington/tests/shipped_reads.rs`): `cargo check --offline
+      --locked --message-format=json` of every workspace member in the shipped set (from
+      `cargo metadata --no-deps`, classified as the graph check above classifies it, by the
+      same lists in `tools/arlington/tests/shipped_set/`; positive controls require every
+      `crates/*` and `bindings/*` directory with a `Cargo.toml`, and each `SHIPPED_TOOLS`
+      directory, among them), into its
+      own target directory under `CARGO_TARGET_TMPDIR`, in 12 configuration cells (the
+      test's `Cell` type, ADR 0024): each of the dev and the release profile, with each of
+      `--all-features`, the default features and `--no-default-features`, and each of two
+      package sets, all the packages together in one run, or each package alone, one run per
+      package (cargo unifies a package's features over its dependents, so a package built on
+      its own can compile code the joint build doesn't). For every unit cargo reports (the
+      shipped packages and every package they depend on, lib and bin targets), the dep-info
+      file rustc wrote next to its artifact lists each file the compiler read: modules,
+      `#[path]` modules,
+      `include_str!`/`include_bytes!` and `#[doc = include_str!(…)]`, however the path was
+      built (`concat!`, `env!("CARGO_MANIFEST_DIR")`). Each input, resolved against the
+      workspace root and canonicalized (a symlink counts where it points), must lie inside
+      that unit's own package directory, by path components. Findings, too: an input that
+      doesn't resolve; a dep-info file that doesn't list the unit's crate root (an empty or
+      stale one); a build script (its compile or its run) or a proc-macro anywhere in the
+      graph, since what they read when they run is in no dep-info; a dep-info file that is
+      missing, not a regular file (opened non-blocking where `OPEN_FLAGS` is set, so a FIFO
+      doesn't wait for a writer, and the opened handle is checked, so a swap after the name
+      was built is refused too: `a_fifo_swapped_in_before_the_open_is_refused`), unreadable,
+      over 16 MiB (read no further than one byte past it), not UTF-8, or not in plain
+      `target: inputs` lines (inputs split at ASCII spaces only; a `\` escape or a line with
+      no target `:` fails closed). A failing
+      `cargo check` fails the test, and so does one still running after 240 s: rustc writes
+      a unit's dep-info into the test's target directory before this read, so a FIFO planted
+      there in place of a dirty unit's cached file blocks rustc, and the check then kills
+      the process group it started cargo in (cargo and its rustc; a kill of cargo alone
+      leaves that rustc blocked; the compiled check's fixture
+      `a_cargo_run_that_hangs_is_killed_with_its_group` plants the FIFO and runs it with a
+      5 s limit). The limit is per run, not for the whole test: a run that hangs after
+      starting within the test's first 60 s is killed before the 300 s after which CI's
+      nextest profile ends a test, but a hang in a later run reaches nextest's limit first,
+      and nextest kills only the test's own process group, which cargo was moved out of, so
+      that cargo and its blocked rustc keep running (compiled check; no fixture builds this
+      case, since it needs nextest's own timeout). The limit also bounds a run where no
+      runner ends the test. Positive controls require
+      every shipped package to have a unit that read a file in its directory, and
+      jpdf-engine's lib unit to list its `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
-    comments. Not seen: an edited or embedded copy of a TSV (only whole files are compared),
-    and a path to the data that the word match misses (`include_str!(concat!(…))` reaching
-    `tools/` from a shipped crate); #225 tracks a check on what the compiler actually reads.
-    Changing that needs the owner.
+    comments. Not seen (ADR 0024 invariant 2): the cases below, each naming the checks that
+    don't see it. All of them are in one fixture tree of `shipped_reads.rs` (`coverage_tree`:
+    shipped `crates/a` and `crates/b`, and outside the shipped set `tools/arlington`, package
+    `jpdf-arlington` with the fixture's vendored TSV, and `tools/helper`, which `a` depends
+    on), on which `coverage_not_seen_cases_give_no_finding` runs all four checks and gets no
+    finding. Each named `coverage_seen_*` test changes one case and gets exactly the findings
+    it names, so it is the case's nearest seen neighbour:
+    - an edited copy of a TSV, and one embedded in a longer file, in a shipped crate's
+      directory and read by that crate (all four: only whole files are compared, and a read
+      inside the reading unit's own package is allowed); the whole copy at the same path is a
+      blob-id finding (`coverage_seen_edited_copy_whole`, `coverage_seen_embedded_copy_whole`);
+    - a whole copy in a directory the scans don't walk, read only by the package whose
+      directory holds it, when that package is not `jpdf-arlington` (all four): the copy in
+      `crates/a/tests`, the top-level `tests` of a `crates/*` directory itself, read by `a`,
+      and the copy in `tools/helper/data`, read by `helper`. Seen: the copy one level deeper,
+      in `crates/a/sub/tests`, which the scans walk (blob-id scan,
+      `coverage_seen_nested_tests_copy`); the copy in `crates/a/tests` read by `b` too
+      (compiled check, `coverage_seen_own_tests_copy_read_by_another`); and `helper`
+      depending on `jpdf-arlington` (graph check, which names `a`,
+      `coverage_seen_helper_depends_on_arlington`);
+    - code that none of the checked builds compiles, reading the vendored TSV by a path the
+      word scan doesn't match (the word split across `concat!` arguments) (all four): a read
+      under `cfg(target_os = "redox")`, another target than the host (seen under
+      `not(target_os = "redox")`, `coverage_seen_host_target`); under `cfg(all(feature =
+      "f2", not(feature = "f1")))`, a feature combination none of the three modes turns on,
+      with `f1` a default feature (seen under `feature = "f2"`, which `--all-features` turns
+      on, `coverage_seen_feature_in_a_mode`); in `helper` under its feature `extra`, which no
+      shipped package enables (seen once `a` enables it,
+      `coverage_seen_helper_feature_enabled`); under `cfg(panic = "abort")`, another profile
+      setting (seen under `panic = "unwind"`, `coverage_seen_panic_unwind`); under
+      `cfg(test)` (seen under `not(test)`, `coverage_seen_not_test`); and in an example,
+      a target other than lib and bin (seen as `src/bin/e.rs`, `coverage_seen_example_as_bin`);
+    - a hard link inside a shipped crate's directory to a file of another package, read by
+      that crate (all four: the compiled check has no link target to resolve, and the scans
+      read the link's content like any file's, here neither the word nor a TSV); a symlink in
+      its place is a scan finding and a compiled one (`coverage_seen_symlink_for_hard_link`);
+    - what the linker reads (compiled check): no fixture builds it, since `cargo check`
+      doesn't link.
+
+    A build script or proc-macro anywhere in the graph is a compiled finding whatever it
+    reads (`coverage_seen_helper_build_script`: `helper` with a build script gives its two
+    findings, while the not-seen tree's `helper` without one gives none). The check doesn't
+    look at where a package comes from, so the first registry dependency with either fails
+    the check until it is extended for it (the fixtures use path packages only: they run
+    offline). Changing the rule itself needs the owner.
 
 11. **Typed value columns** (`values.rs`, #61). `values::interpret(&KeyDef)` reads a row's
     `DefaultValue`, `PossibleValues` and `SpecialCase` into typed form for the object generator
@@ -631,13 +717,67 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   size: none), and an endless source read through the cap stops with the cap error after exactly
   cap + 1 bytes
   (`scan_reads_stop_one_byte_past_the_cap`, which also pins the 64 MiB value), and the
-  scan's own read of a 5000-byte file at a 1000-byte cap takes exactly 1001 bytes from the
-  opened handle before the cap error (a file of exactly the cap reads whole;
-  `scanned_files_are_read_through_the_cap`), while the same word,
+  scan's own read (the whole scan, on a tree whose one scanned file has 5000 bytes) at a
+  1000-byte cap reports the cap error and moves that file's handle offset by exactly 1001
+  bytes, which counts what the OS handed out, so a read ahead through a buffer shows (a file
+  of exactly the cap reads whole; `scanned_files_are_read_through_the_cap`), the word under
+  `apps/web/Playwright-Report` and `apps/web/TEST-RESULTS` is found (the two skipped paths
+  match by exact case; the tree has no directory of the skipped spelling, so this holds on a
+  case-insensitive volume too; `playwright_skips_match_the_exact_case`), while the same word,
   copy and link inside skipped directories give none; files below the app roots
   (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding with the
   NotFound OS error. On the real tree, `apps/web/src/main.tsx` and
   `apps/macos/JPDF/StartView.swift` must be scanned.
+- `tools/arlington/tests/shipped_reads.rs` (item 10, compiled): the real shipped packages
+  (`tools/jpdf-cli` among them) read only their own files; on a fixture workspace, the
+  package's own data through a `concat!` path is clean and listed by one lib unit per cell
+  (12), while each of
+  `include_str!(concat!(…))`, `include_bytes!`, `#[doc = include_str!(…)]` and an
+  `env!("CARGO_MANIFEST_DIR")` path to a file outside the package, a `#[path]`
+  module outside it, a symlink inside it to a file outside it, a bin target's read and an
+  ordinary path dependency's read gives exactly one finding; a build script gives two
+  (compile, run) and a proc-macro dependency one; a compile error is an error; per unit, a
+  missing, non-UTF-8, empty or root-less dep-info file, one over 16 MiB (while one of
+  exactly 16 MiB is read), a FIFO in its place (where `OPEN_FLAGS` is set; where the flags
+  are known, `OPEN_FLAGS` must be set), an input that
+  doesn't resolve and a package directory that doesn't resolve each give one finding;
+  dep-info parsing refuses a `\` escape, a line without a target and `target:input`, and
+  keeps a name with U+00A0 whole; the dep-info file is found next to each artifact kind
+  (`lib…rmeta`, `liblib…rlib`, `lib…dylib`, a bare executable, an executable named `lib…`)
+  and its absence is an error; on the real read path with a 1000-byte cap, a 5000-byte
+  file moves the handle's offset exactly 1001 bytes (cap + 1) and fails, while a file of
+  exactly 1000 bytes is read whole (`depinfo_reads_stop_one_byte_past_the_cap`); an endless
+  source given to the capped read alone is read exactly cap + 1 bytes, and the cap is pinned
+  at 16 MiB; a FIFO renamed over a regular dep-info file inside the open (after a check of
+  the name would have passed) is refused as not a regular file, while the same open with no
+  swap reads it (`a_fifo_swapped_in_before_the_open_is_refused`, where `OPEN_FLAGS` is set);
+  a FIFO in place of a dirty unit's cached dep-info file makes the next `cargo check` time
+  out with a 5 s limit, the error names the killed process group, and no process is left in
+  that group or naming the fixture's own path
+  (`a_cargo_run_that_hangs_is_killed_with_its_group`, which also pins the real limit at
+  240 s); the member control passes nested members (`bindings/native/demo`) and names each
+  `crates/*` or `bindings/*` manifest directory that isn't one. The cells
+  (`each_cell_compiles_only_its_own_read`, ADR 0024 Verification): `Cell::all()` has 12
+  cells, an exhaustive match with no wildcard arm maps each to its own read, and the 12 read
+  files are distinct; on a workspace of shipped `a` and `l` and their dependencies `j` (the
+  joint reads: only a joint build has both `j/a` and `j/l`) and `z` (the standalone reads:
+  every build with `a` in it turns on `z/zf`), each cell run alone reports exactly its own
+  read, and the whole check reports all 12.
+- `tools/arlington/tests/shipped_reads.rs` (item 10, coverage text, ADR 0024 invariant 2):
+  the graph check and the scans run from `tools/arlington/tests/not_shipped/`, the module
+  `model.rs` shares, on a fixture root; on `coverage_tree`, which holds every "Not seen"
+  case of item 10 at once, the four checks find nothing, while `a`'s lib reads each copy and
+  the hard link and `helper`'s lib its own copy
+  (`coverage_not_seen_cases_give_no_finding`); each of the 13 `coverage_seen_*` tests changes
+  one case and gets exactly its findings, prefixed with the check that made them: a blob-id
+  finding for the edited and the embedded copy made whole and for the `tests` copy moved
+  to `crates/a/sub/tests`, a compiled one for `b` reading `a`'s `tests` copy, for the TSV read under
+  `not(target_os = "redox")`, `feature = "f2"`, `panic = "unwind"` and `not(test)`, for
+  `helper`'s `extra` turned on and for the example moved to `src/bin/`, a graph one naming
+  `a` once `helper` depends on `jpdf-arlington`, a scan and a compiled one for a symlink in
+  place of the hard link, and two compiled ones for a build script in `helper`
+  (`seen_findings`, an exhaustive match with no wildcard arm; `seen_cases!` defines `Seen`
+  and each case's test from one list, so a case can't exist without its test).
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is

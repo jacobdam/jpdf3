@@ -93,7 +93,6 @@ const K: [usize; 64] = [
 ];
 
 /// The MD5 chaining value.
-#[derive(Debug, Clone)]
 pub(super) struct Md5 {
     h: [u32; 4],
 }

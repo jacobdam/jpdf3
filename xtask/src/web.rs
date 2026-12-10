@@ -272,33 +272,14 @@ pub fn ci(repo: &Path, out: &Path) -> Result<(), String> {
     errors.into_iter().next().map_or(Ok(()), Err)
 }
 
-/// Reads at most `MAX_RESULTS_BYTES` (+1 to detect overflow) in one pass; a missing file
-/// means no tests reported anything. The open never waits for a FIFO writer where [`jpdf_fsio::OPEN_FLAGS`] is
-/// set,
-/// and anything but a regular file (a FIFO, a directory) is refused from the opened handle.
+/// Reads at most `MAX_RESULTS_BYTES` through [`crate::bounded::read_regular`] (a FIFO, a
+/// directory or anything but a regular file is refused); a missing file means no tests
+/// reported anything.
 fn read_results(tsv: &Path) -> Result<BTreeMap<String, Status>, String> {
-    use std::io::Read as _;
-    let file = match jpdf_fsio::open_nonblocking(tsv) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(e) => return Err(format!("open {}: {e}", tsv.display())),
+    let shown = |e: String| format!("{}: {e}", tsv.display());
+    let Some(bytes) = crate::bounded::read_regular(tsv, MAX_RESULTS_BYTES).map_err(shown)? else {
+        return Ok(BTreeMap::new());
     };
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("open {}: {e}", tsv.display()))?;
-    if !meta.is_file() {
-        return Err(format!("{}: not a regular file", tsv.display()));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_RESULTS_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("read {}: {e}", tsv.display()))?;
-    if u64::try_from(bytes.len()).map_or(true, |n| n > MAX_RESULTS_BYTES) {
-        return Err(format!(
-            "{}: larger than {MAX_RESULTS_BYTES} bytes",
-            tsv.display()
-        ));
-    }
     let text = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", tsv.display()))?;
     parse_results(&text).map_err(|e| format!("{}: {e}", tsv.display()))
 }
@@ -515,7 +496,10 @@ mod tests {
         assert!(fs::create_dir_all(&dir).is_ok());
         let mut refused = vec![dir];
         // Only where the open is non-blocking (jpdf_fsio::OPEN_FLAGS); a plain open of a FIFO
-        // blocks by design on the other targets.
+        // blocks by design on the other targets. Where the flags are known, a `None` fails.
+        if jpdf_fsio::OPEN_FLAGS.is_none() && jpdf_fsio::OPEN_FLAGS_KNOWN {
+            panic!("OPEN_FLAGS is None on a target whose flags are known");
+        }
         if jpdf_fsio::OPEN_FLAGS.is_some() {
             let fifo = base.join("fifo.tsv");
             let made = std::process::Command::new("mkfifo").arg(&fifo).status();

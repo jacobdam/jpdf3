@@ -361,6 +361,7 @@ eleven cases before #588. Disk: one file of ≤ 512 MiB at a time.
 ## Tests
 `xtask/src/limits/tests.rs`: `parses_flags_and_defaults`, `usage_errors`,
 `every_case_ends_as_expected_on_the_engine`, `the_valid_classes_have_their_page_counts`,
+`dense_kids_opens_at_the_page_limit`, `entry_bytes_matches_the_formatted_entries`,
 `default_size_parameters_sit_where_the_spec_says`, `max_per_object_fits_at_every_size`,
 `every_case_reaches_its_size_at_the_bounds`,
 `the_size_check_is_exact_at_both_ends`, `verdicts_follow_the_spec`,

@@ -6,6 +6,7 @@
 // Input-derived arithmetic is checked; overflow panics in every profile (#77).
 #![deny(clippy::arithmetic_side_effects)]
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Write as _};
 use std::fs::{self, Metadata};
@@ -84,35 +85,60 @@ const COMMANDS: &[Command] = &[
 
 const USAGE: &str = "usage: jpdf-cli <info|render|text|annotate|rewrite|encrypt|fill|redact|sign|verify-signatures> FILE [--flag VALUE]... (see ops/judge/CONTRACT.md)";
 
-/// A failed run: exit code plus one line for stderr.
+/// A failed run: exit code plus one line for stderr. A fixed text is borrowed, so the memory
+/// failure (`mem::MEMORY`) needs no allocation; a text built from values is formatted through
+/// the meter (`Failure::formatted`, `usage!`).
 #[derive(Debug)]
 struct Failure {
     code: u8,
-    message: String,
+    message: Cow<'static, str>,
 }
 
 impl Failure {
-    fn usage(message: impl Into<String>) -> Self {
+    /// A fixed text, exit 2.
+    fn usage(message: &'static str) -> Self {
         Self {
             code: EXIT_ERROR,
-            message: message.into(),
+            message: Cow::Borrowed(message),
+        }
+    }
+
+    /// A text built from `args` through the meter (`mem::text`), with exit `code`. A refused
+    /// charge while it is built is the memory failure instead (exit 2,
+    /// specs/core/runtime-memory.md item 4).
+    fn formatted(code: u8, args: fmt::Arguments<'_>) -> Self {
+        match mem::text(args) {
+            Ok(text) => Self {
+                code,
+                message: Cow::Owned(text),
+            },
+            Err(refused) => refused,
         }
     }
 }
+
+/// A usage failure (exit 2) whose text is formatted through the meter: `format!`'s syntax,
+/// `Failure::formatted`'s charge.
+macro_rules! usage {
+    ($($arg:tt)*) => {
+        $crate::Failure::formatted($crate::EXIT_ERROR, format_args!($($arg)*))
+    };
+}
+pub(crate) use usage;
 
 impl From<EngineError> for Failure {
     fn from(e: EngineError) -> Self {
         let code = match e {
             EngineError::Unsupported(_) => EXIT_NOT_IMPLEMENTED,
             // `Cancelled` can't happen: the CLI opens with no signal (specs/core/cancel.md).
+            // Nor can `NeedData`: the CLI supplies the file whole (specs/core/supply-loop.md;
+            // #1260 answers it by ranges).
             EngineError::Malformed { .. }
             | EngineError::LimitExceeded(_)
-            | EngineError::Cancelled => EXIT_ERROR,
+            | EngineError::Cancelled
+            | EngineError::NeedData(_) => EXIT_ERROR,
         };
-        Self {
-            code,
-            message: e.to_string(),
-        }
+        Self::formatted(code, format_args!("{e}"))
     }
 }
 
@@ -158,8 +184,10 @@ fn main() -> ExitCode {
         Ok(settings) => {
             // `start` charges the argument list to the process's meter
             // (specs/core/runtime-memory.md item 4); std copies each argument itself.
+            let mut out = io::stdout().lock();
             let code = finish(
-                mem::install(&ALLOC, settings).and_then(|()| start(std::env::args_os().skip(1))),
+                mem::install(&ALLOC, settings)
+                    .and_then(|()| start(std::env::args_os().skip(1), &mut out)),
                 &mut err,
             );
             if settings.report {
@@ -184,9 +212,10 @@ fn finish(result: Result<(), Failure>, err: &mut impl Write) -> u8 {
     }
 }
 
-/// Collects the arguments through the meter, then runs the command.
-fn start(args: impl IntoIterator<Item = OsString>) -> Result<(), Failure> {
-    mem::collect(args).and_then(|args| run(&args))
+/// Collects the arguments through the meter, then runs the command, writing its result to
+/// `out` (stdout in `main`).
+fn start(args: impl IntoIterator<Item = OsString>, out: &mut impl Write) -> Result<(), Failure> {
+    mem::collect(args).and_then(|args| run(&args, out))
 }
 
 /// Writes a failure's one stderr line (specs/cli/jpdf-cli.md, Errors).
@@ -216,46 +245,132 @@ impl fmt::Display for OneLine<'_> {
 }
 
 /// How a flag argument is named in a message: up to its first `=`, so a `--name=value` form
-/// never shows the value, which may be a password (P12). Only the name is formatted (the value
-/// is not copied), the way `{:?}` shows it (`\xFF` for a byte that is not UTF-8).
-fn flag_shown(arg: &OsStr) -> String {
-    let bytes = arg.as_encoded_bytes();
-    match bytes
-        .iter()
-        .position(|&b| b == b'=')
-        .and_then(|i| bytes.get(..i))
-    {
-        Some(name) => {
-            let mut shown = debug_bytes(name);
-            shown.pop(); // the closing quote
-            shown.push_str("=…\"");
-            shown
+/// never shows the value, which may be a password (P12). Only the name is formatted, the way
+/// `{:?}` shows it (`\xFF` for a byte that is not UTF-8 on Unix, `\u{d800}` for an unpaired
+/// surrogate on Windows), straight into the message being built: nothing is copied first.
+struct FlagShown<'a>(&'a OsStr);
+
+impl fmt::Display for FlagShown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut open = OpenQuote {
+            out: f,
+            held: false,
+        };
+        match write_name(self.0, &mut open) {
+            None => write!(f, "{:?}", self.0),
+            Some(name) => {
+                name?;
+                f.write_str("=…\"")
+            }
         }
-        None => format!("{arg:?}"),
     }
 }
 
-/// `{:?}` of a byte prefix of an argument.
+/// Passes `{:?}` text through but its closing quote: a `"` at the end of a write is held back
+/// and written only if more text follows, so the quote that ends the text is never written.
+/// Inside `{:?}` text a `"` is escaped (`\"`), so only the closing one is dropped.
+struct OpenQuote<'a, W: fmt::Write> {
+    out: &'a mut W,
+    held: bool,
+}
+
+impl<W: fmt::Write> fmt::Write for OpenQuote<'_, W> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if self.held && !s.is_empty() {
+            self.out.write_char('"')?;
+            self.held = false;
+        }
+        match s.strip_suffix('"') {
+            Some(head) => {
+                self.out.write_str(head)?;
+                self.held = true;
+            }
+            None => self.out.write_str(s)?,
+        }
+        Ok(())
+    }
+}
+
+/// Writes `{:?}` of the part of an argument before its first `=` to `out`, or `None` without
+/// one.
 #[cfg(unix)]
-fn debug_bytes(bytes: &[u8]) -> String {
+fn write_name(arg: &OsStr, out: &mut impl fmt::Write) -> Option<fmt::Result> {
     use std::os::unix::ffi::OsStrExt;
-    format!("{:?}", OsStr::from_bytes(bytes))
+    let bytes = arg.as_bytes();
+    let name = bytes.get(..bytes.iter().position(|&b| b == b'=')?)?;
+    Some(write!(out, "{:?}", OsStr::from_bytes(name)))
 }
 
-/// `{:?}` of a byte prefix of an argument (bad bytes replaced where `OsStr` can't be rebuilt).
-#[cfg(not(unix))]
-fn debug_bytes(bytes: &[u8]) -> String {
-    format!("{:?}", String::from_utf8_lossy(bytes))
+/// Writes `{:?}` of the part of an argument before its first `=` to `out`, or `None` without
+/// one: [`write_wide`] over the UTF-16 units before it, so an unpaired surrogate keeps its
+/// escape. Nothing is collected or copied, so the name needs no charge of its own and the
+/// value is never read past the `=`.
+#[cfg(windows)]
+fn write_name(arg: &OsStr, out: &mut impl fmt::Write) -> Option<fmt::Result> {
+    use std::os::windows::ffi::OsStrExt;
+    let end = arg.encode_wide().position(|unit| unit == u16::from(b'='))?;
+    Some(write_wide(arg.encode_wide().take(end), out))
 }
 
-fn run(args: &[OsString]) -> Result<(), Failure> {
+/// Writes `{:?}` of the part of an argument before its first `=` to `out`, or `None` without
+/// one (elsewhere an `OsStr` can't be rebuilt from a prefix): [`write_lossy`].
+#[cfg(not(any(unix, windows)))]
+fn write_name(arg: &OsStr, out: &mut impl fmt::Write) -> Option<fmt::Result> {
+    let bytes = arg.as_encoded_bytes();
+    let name = bytes.get(..bytes.iter().position(|&b| b == b'=')?)?;
+    Some(write_lossy(name, out))
+}
+
+/// One character as a `str`'s `{:?}` shows it: `char::escape_debug`, but `'` unescaped.
+#[cfg(any(not(unix), test))]
+fn write_debug_char(c: char, out: &mut impl fmt::Write) -> fmt::Result {
+    if c == '\'' {
+        out.write_char(c)
+    } else {
+        write!(out, "{}", c.escape_debug())
+    }
+}
+
+/// Writes what `{:?}` of a Windows `OsString` of these UTF-16 units shows, without building
+/// it: each character as [`write_debug_char`] writes it, and an unpaired surrogate as
+/// `\u{d800}` (lowercase hex), as std's `{:?}` writes one.
+#[cfg(any(windows, test))]
+fn write_wide(units: impl Iterator<Item = u16>, out: &mut impl fmt::Write) -> fmt::Result {
+    out.write_char('"')?;
+    for c in char::decode_utf16(units) {
+        match c {
+            Ok(c) => write_debug_char(c, out)?,
+            Err(e) => write!(out, "\\u{{{:x}}}", e.unpaired_surrogate())?,
+        }
+    }
+    out.write_char('"')
+}
+
+/// Writes what `{:?}` of `String::from_utf8_lossy(bytes)` shows (each sequence that is not
+/// UTF-8 as one U+FFFD) without making the lossy copy: each character as
+/// [`write_debug_char`] writes it.
+#[cfg(any(not(any(unix, windows)), test))]
+fn write_lossy(bytes: &[u8], out: &mut impl fmt::Write) -> fmt::Result {
+    out.write_char('"')?;
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            write_debug_char(c, out)?;
+        }
+        if !chunk.invalid().is_empty() {
+            out.write_char('\u{FFFD}')?;
+        }
+    }
+    out.write_char('"')
+}
+
+fn run(args: &[OsString], out: &mut impl Write) -> Result<(), Failure> {
     let inv = parse_args(args)?;
     match inv.command {
-        "info" => info(&inv),
-        other => Err(Failure {
-            code: EXIT_NOT_IMPLEMENTED,
-            message: format!("not implemented: {other}"),
-        }),
+        "info" => info(&inv, out),
+        other => Err(Failure::formatted(
+            EXIT_NOT_IMPLEMENTED,
+            format_args!("not implemented: {other}"),
+        )),
     }
 }
 
@@ -264,12 +379,11 @@ fn parse_args(args: &[OsString]) -> Result<Invocation<'_>, Failure> {
     let name = first.to_str().unwrap_or_default();
     let cmd = COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
         // A `--name=value` given before the command is named like an unknown flag (P12).
-        let shown = if first.as_encoded_bytes().starts_with(b"--") {
-            flag_shown(first)
+        if first.as_encoded_bytes().starts_with(b"--") {
+            usage!("unknown command {}; {USAGE}", FlagShown(first))
         } else {
-            format!("{first:?}")
-        };
-        Failure::usage(format!("unknown command {shown}; {USAGE}"))
+            usage!("unknown command {first:?}; {USAGE}")
+        }
     })?;
 
     let mut file: Option<&Path> = None;
@@ -278,10 +392,7 @@ fn parse_args(args: &[OsString]) -> Result<Invocation<'_>, Failure> {
     while let Some(arg) = iter.next() {
         let looks_like_flag = arg.as_encoded_bytes().starts_with(b"--");
         if looks_like_flag && arg.to_str().is_none() {
-            return Err(Failure::usage(format!(
-                "flag {} is not valid UTF-8",
-                flag_shown(arg)
-            )));
+            return Err(usage!("flag {} is not valid UTF-8", FlagShown(arg)));
         }
         let text = arg.to_str().unwrap_or_default();
         if let Some(flag) = text.strip_prefix("--").filter(|_| looks_like_flag) {
@@ -291,31 +402,29 @@ fn parse_args(args: &[OsString]) -> Result<Invocation<'_>, Failure> {
                 .chain(cmd.optional)
                 .enumerate()
                 .find(|(_, f)| **f == flag)
-                .ok_or_else(|| {
-                    Failure::usage(format!("{}: unknown flag {}", cmd.name, flag_shown(arg)))
-                })?;
+                .ok_or_else(|| usage!("{}: unknown flag {}", cmd.name, FlagShown(arg)))?;
             if seen & flag_bit(i) != 0 {
-                return Err(Failure::usage(format!("--{known} given twice")));
+                return Err(usage!("--{known} given twice"));
             }
             let value = iter
                 .next()
-                .ok_or_else(|| Failure::usage(format!("--{known} needs a value")))?;
+                .ok_or_else(|| usage!("--{known} needs a value"))?;
             validate_flag(known, value)?;
             seen |= flag_bit(i);
         } else if file.is_some() {
-            return Err(Failure::usage(format!("unexpected argument {arg:?}")));
+            return Err(usage!("unexpected argument {arg:?}"));
         } else {
             file = Some(Path::new(arg));
         }
     }
-    let file = file.ok_or_else(|| Failure::usage(format!("{}: missing FILE", cmd.name)))?;
+    let file = file.ok_or_else(|| usage!("{}: missing FILE", cmd.name))?;
     if let Some((_, missing)) = cmd
         .required
         .iter()
         .enumerate()
         .find(|(i, _)| seen & flag_bit(*i) == 0)
     {
-        return Err(Failure::usage(format!("{}: missing --{missing}", cmd.name)));
+        return Err(usage!("{}: missing --{missing}", cmd.name));
     }
     Ok(Invocation {
         command: cmd.name,
@@ -324,30 +433,32 @@ fn parse_args(args: &[OsString]) -> Result<Invocation<'_>, Failure> {
 }
 
 /// Syntactic checks for flag values (CONTRACT §1). Paths, passwords and names are free text.
+/// A list (`rect`, `color`) is checked part by part as it is split: nothing is collected.
 fn validate_flag(flag: &str, value: &OsStr) -> Result<(), Failure> {
-    let bad = |why: &str| Failure::usage(format!("--{flag}: {why}"));
-    let text = || value.to_str().ok_or_else(|| bad("not valid UTF-8"));
+    let bad = |why: &dyn fmt::Display| usage!("--{flag}: {why}");
+    let text = || value.to_str().ok_or_else(|| bad(&"not valid UTF-8"));
     match flag {
         "page" => match text()?.parse::<u32>() {
             Ok(n) if n >= 1 => Ok(()),
-            _ => Err(bad("expected a page number >= 1")),
+            _ => Err(bad(&"expected a page number >= 1")),
         },
         "dpi" => match text()?.parse::<u32>() {
             Ok(n) if (1..=2400).contains(&n) => Ok(()),
-            _ => Err(bad("expected an integer in 1..=2400")),
+            _ => Err(bad(&"expected an integer in 1..=2400")),
         },
         "rect" => {
-            let parts: Result<Vec<f64>, _> = text()?.split(',').map(str::parse::<f64>).collect();
-            match parts {
-                Ok(p) if p.len() == 4 && p.iter().all(|v| v.is_finite()) => Ok(()),
-                _ => Err(bad("expected x0,y0,x1,y1")),
+            let finite = |p: &str| p.parse::<f64>().is_ok_and(f64::is_finite);
+            if exactly(text()?, 4, finite) {
+                Ok(())
+            } else {
+                Err(bad(&"expected x0,y0,x1,y1"))
             }
         }
         "color" => {
-            let parts: Result<Vec<u8>, _> = text()?.split(',').map(str::parse::<u8>).collect();
-            match parts {
-                Ok(p) if p.len() == 3 => Ok(()),
-                _ => Err(bad("expected R,G,B with each in 0..=255")),
+            if exactly(text()?, 3, |p| p.parse::<u8>().is_ok()) {
+                Ok(())
+            } else {
+                Err(bad(&"expected R,G,B with each in 0..=255"))
             }
         }
         "kind" => expect_word(text()?, "highlight", bad),
@@ -357,34 +468,40 @@ fn validate_flag(flag: &str, value: &OsStr) -> Result<(), Failure> {
     }
 }
 
+/// Whether `text` splits at `,` into exactly `n` parts, each of which passes `ok`: the parts
+/// are taken one at a time, and a part past the `n`th fails it.
+fn exactly(text: &str, n: usize, ok: impl Fn(&str) -> bool) -> bool {
+    let mut parts = text.split(',');
+    (0..n).all(|_| parts.next().is_some_and(&ok)) && parts.next().is_none()
+}
+
 fn expect_word(
     got: &str,
     want: &'static str,
-    bad: impl Fn(&str) -> Failure,
+    bad: impl Fn(&dyn fmt::Display) -> Failure,
 ) -> Result<(), Failure> {
     if got == want {
         Ok(())
     } else {
-        Err(bad(&format!("only `{want}` is supported")))
+        Err(bad(&format_args!("only `{want}` is supported")))
     }
 }
 
-/// `info FILE [--password PW]` → `{"pages": N}`. The password is unused until encryption lands.
-fn info(inv: &Invocation) -> Result<(), Failure> {
+/// `info FILE [--password PW]` → `{"pages": N}` on `out`. The password is unused until
+/// encryption lands.
+fn info(inv: &Invocation, out: &mut impl Write) -> Result<(), Failure> {
     let limits = Limits::default();
     let bytes = read_limited(inv.file, limits.max_file_size)?;
     let doc = Document::open_vec(bytes, &limits)?;
-    writeln!(io::stdout().lock(), "{{\"pages\": {}}}", doc.page_count())
-        .map_err(|e| Failure::usage(format!("cannot write output: {e}")))
+    writeln!(out, "{{\"pages\": {}}}", doc.page_count())
+        .map_err(|e| usage!("cannot write output: {e}"))
 }
 
 /// Accepts only a regular file of at most `max` bytes, judged from metadata alone, and
 /// returns its length.
 fn check_metadata(path: &Path, meta: &Metadata, max: usize) -> Result<usize, Failure> {
     if !meta.is_file() {
-        return Err(Failure::usage(format!(
-            "cannot read {path:?}: not a regular file"
-        )));
+        return Err(usage!("cannot read {path:?}: not a regular file"));
     }
     match usize::try_from(meta.len()) {
         Ok(len) if len <= max => Ok(len),
@@ -398,7 +515,7 @@ fn check_metadata(path: &Path, meta: &Metadata, max: usize) -> Result<usize, Fai
 /// checked again (the path may have been swapped), and the
 /// read stops after `max + 1` bytes in case the file grows while we read it.
 fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>, Failure> {
-    let cannot = |e: io::Error| Failure::usage(format!("cannot read {path:?}: {e}"));
+    let cannot = |e: io::Error| usage!("cannot read {path:?}: {e}");
     check_metadata(path, &fs::metadata(path).map_err(cannot)?, max)?;
     let file = jpdf_fsio::open_nonblocking(path).map_err(cannot)?;
     let expected = check_metadata(path, &file.metadata().map_err(cannot)?, max)?;
@@ -465,6 +582,14 @@ fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>
 mod tests {
     use super::*;
 
+    /// A failure (exit 2) with any text, as a formatted one would have.
+    fn owned(message: &str) -> Failure {
+        Failure {
+            code: EXIT_ERROR,
+            message: Cow::Owned(message.to_owned()),
+        }
+    }
+
     /// `report` writes exactly one line whatever the message holds (#557): line breaks and
     /// other control characters come out escaped, other text (non-ASCII included) unchanged.
     #[test]
@@ -490,19 +615,84 @@ mod tests {
         assert_eq!(controls.len(), 65);
         for (message, shown) in controls.iter().map(|(m, s)| (m.as_str(), s.as_str())) {
             let mut out = Vec::new();
-            report(&mut out, &Failure::usage(message)).unwrap();
+            report(&mut out, &owned(message)).unwrap();
             let out = String::from_utf8(out).unwrap();
             assert_eq!(out, format!("jpdf-cli: {shown}\n"), "{message:?}");
             assert!(out.trim_end_matches('\n').chars().all(|c| !c.is_control()));
         }
         for (message, shown) in cases {
             let mut out = Vec::new();
-            report(&mut out, &Failure::usage(message)).unwrap();
+            report(&mut out, &owned(message)).unwrap();
             assert_eq!(
                 String::from_utf8(out).unwrap(),
                 format!("jpdf-cli: {shown}\n"),
                 "{message:?}"
             );
+        }
+    }
+
+    /// `write_lossy` (the flag name where an `OsStr` can't be rebuilt from a prefix) shows what
+    /// `{:?}` of the lossy UTF-8 reading shows: quotes, backslashes, control characters, a
+    /// combining mark first and alone, and bytes that are not UTF-8 at each position.
+    #[test]
+    fn write_lossy_is_debug_of_the_lossy_text() {
+        let cases: [&[u8]; 12] = [
+            b"",
+            b"--name",
+            b"it's \"x\" \\ y",
+            b"a\nb\tc\0",
+            b"\xff",
+            b"--b\xffd",
+            b"\xe2\x82",
+            b"x\xe2\x82\xffy",
+            "\u{301}a\u{301}".as_bytes(),
+            "\u{202e}\u{85}é✓".as_bytes(),
+            b"\x7f\x1b[2J",
+            b"\xf0\x9f\x98\x80\xf0",
+        ];
+        for bytes in cases {
+            let mut got = String::new();
+            write_lossy(bytes, &mut got).unwrap();
+            assert_eq!(
+                got,
+                format!("{:?}", String::from_utf8_lossy(bytes)),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    /// `write_wide` (the flag name on Windows) shows what `{:?}` of the text shows for valid
+    /// UTF-16, the same cases as `write_lossy`'s, and an unpaired surrogate (high or low, alone,
+    /// first, last, or between characters) as the `\u{d800}` form std writes, which
+    /// `tests/cli.rs` pins on Windows (`"--bad\u{d800}=…"`).
+    #[test]
+    fn write_wide_is_debug_of_the_text() {
+        let wide = |units: &[u16]| {
+            let mut got = String::new();
+            write_wide(units.iter().copied(), &mut got).unwrap();
+            got
+        };
+        for text in [
+            "",
+            "--name",
+            "it's \"x\" \\ y",
+            "a\nb\tc\0",
+            "\u{301}a\u{301}",
+            "\u{202e}\u{85}é✓😀",
+        ] {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            assert_eq!(wide(&units), format!("{text:?}"), "{text:?}");
+        }
+        let b = u16::from(b'b');
+        let cases: [(&[u16], &str); 5] = [
+            (&[0xd800], r#""\u{d800}""#),
+            (&[0xdc00, b], r#""\u{dc00}b""#),
+            (&[b, 0xdbff], r#""b\u{dbff}""#),
+            (&[b, 0xd800, b], r#""b\u{d800}b""#),
+            (&[0xd83d, 0xde00, 0xde00], "\"😀\\u{de00}\""),
+        ];
+        for (units, want) in cases {
+            assert_eq!(wide(units), want, "{units:x?}");
         }
     }
 
@@ -540,12 +730,16 @@ mod tests {
     /// The `stat` check refuses FIFOs before opening, but the path can be swapped between the
     /// two calls; the open itself must then not block, and the check on the opened file must
     /// refuse it (#77). Opening a FIFO with no writer blocks without `O_NONBLOCK`, so a wrong
-    /// flag value hangs here and fails the timeout.
+    /// flag value hangs here and fails the timeout. Skipped where the flags are unknown, but
+    /// a `None` where `jpdf_fsio::OPEN_FLAGS_KNOWN` holds fails it.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn open_never_blocks_on_a_fifo() {
         // A plain open of a FIFO blocks by design where the flags are unknown.
         if jpdf_fsio::OPEN_FLAGS.is_none() {
+            if jpdf_fsio::OPEN_FLAGS_KNOWN {
+                panic!("OPEN_FLAGS is None on a target whose flags are known");
+            }
             return;
         }
         use std::process::Command;
@@ -568,7 +762,7 @@ mod tests {
             let checked = jpdf_fsio::open_nonblocking(&path)
                 .map(|f| f.metadata().map(|m| check_metadata(&path, &m, 1 << 20)));
             let _ = tx.send(match checked {
-                Ok(Ok(Err(f))) => f.message,
+                Ok(Ok(Err(f))) => f.message.into_owned(),
                 other => format!("unexpected: {other:?}"),
             });
         });

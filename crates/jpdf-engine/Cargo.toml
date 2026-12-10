@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 jpdf-syntax = { path = "../jpdf-syntax" }
 jpdf-cos = { path = "../jpdf-cos" }
+jpdf-mem = { path = "../jpdf-mem" }
 
 [dev-dependencies]
 jpdf-testgen = { path = "../../tools/jpdf-testgen" }
