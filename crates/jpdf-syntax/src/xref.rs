@@ -392,7 +392,9 @@ impl XrefDocument {
             limits: limits.clone(),
             entries: chain.entries,
             trailer: chain.trailer,
-            tolerances: chain.seen,
+            // What the chain read's lexer and stream reads noted (a name escape, a repeated key,
+            // a cross-reference stream's body) goes with the view, so a new job keeps it.
+            tolerances: chain.seen.union(budget.noted()),
             rebuilt: None,
             state: DocState::new(budget, chain.spans, None),
             decryptor: None,

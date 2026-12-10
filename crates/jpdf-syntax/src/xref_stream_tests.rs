@@ -1035,3 +1035,65 @@ fn the_entries_read_notes_the_keys_it_reads_repeated() {
         assert_eq!(budget.noted(), want, "{dict}");
     }
 }
+
+/// #980 (PR #1320 R1.1, S1.3): what the chain read noted while it read a cross-reference
+/// stream (the start of its data, a repeated key of its dictionary) goes with the view, so a new
+/// job keeps it, as it keeps the chain read's own kinds. The control notes nothing.
+#[test]
+fn the_chain_reads_stream_kinds_stay_with_the_view() {
+    use crate::Recovery;
+    use crate::doc_state::Operation;
+    let plain = usual(&[CATALOG], "/Size 3 /W [1 4 1]");
+    let at = plain
+        .windows(9)
+        .position(|w| w == b">>\nstream")
+        .expect("the stream");
+    let mut cr = plain.clone();
+    // `>>\nstream\n` → `>>\nstream\r`: a lone CR, and no offset moves.
+    if let Some(b) = cr.get_mut(at.saturating_add(9)) {
+        *b = b'\r';
+    }
+    let repeated = usual(&[CATALOG], "/Size 3 /Size 3 /W [1 4 1]");
+    for (name, data, want) in [
+        ("plain", plain, NONE),
+        ("cr", cr, Tolerances::of(&[Tolerance::StreamDataStart])),
+        (
+            "repeated",
+            repeated,
+            Tolerances::of(&[Tolerance::RepeatedKey]),
+        ),
+    ] {
+        let mut doc = parse(&data).expect(name);
+        assert_eq!(doc.recovery(), Recovery::with_tolerances(want), "{name}");
+        doc.begin(Operation::new(1)).expect(name);
+        assert_eq!(doc.recovery(), Recovery::with_tolerances(want), "{name}");
+    }
+}
+
+/// PR #1320 R1.3: an `/XRefStm` stream read and then ignored (`long`: it fails after its body
+/// is read) takes back the stream kinds its body noted, as it takes back `NameEscape`: with a
+/// lone CR after `stream`, the table is read alone with `XRefStmIgnored` only. The control: the
+/// same start on a readable stream (`ok`) reports `StreamDataStart`.
+#[test]
+fn an_ignored_xrefstm_takes_back_its_stream_kinds() {
+    let cr = |data: &str| {
+        let mut file = hybrid("", "/XRefStm {at}", data);
+        let at = file
+            .windows(9)
+            .position(|w| w == b">>\nstream")
+            .expect("the stream");
+        if let Some(b) = file.get_mut(at.saturating_add(9)) {
+            *b = b'\r';
+        }
+        let doc = parse(&file).expect("opens");
+        (value(&doc, 4), doc.recovery().tolerances())
+    };
+    assert_eq!(
+        cr("long"),
+        (Ok(Object::Null), NONE.with(Tolerance::XRefStmIgnored))
+    );
+    assert_eq!(
+        cr("ok"),
+        (string("stream"), NONE.with(Tolerance::StreamDataStart))
+    );
+}

@@ -5,8 +5,9 @@ use std::ops::Range;
 
 use crate::error::SyntaxError;
 use crate::input::Input;
-use crate::lexer::{LexBudget, Lexer, ParseError, Resume};
+use crate::lexer::{LexBudget, Lexer, ParseError, Resume, StreamEol};
 use crate::object::{Dict, Object};
+use crate::recovery::Tolerance;
 
 const ENDSTREAM: &[u8] = b"endstream";
 
@@ -51,6 +52,14 @@ pub(crate) fn length_of(
 ///    by `endstream`), the data runs to the first `endstream` after its start, minus one
 ///    end-of-line marker before it (CRLF, LF or CR). The search is charged to the document's
 ///    lexing budget, which bounds it. No `endstream` before the end of the file is `Malformed`.
+///
+/// Each reading step 3 makes, and each of steps 1 and 2 makes outside ISO 32000-2, is noted in
+/// the lexer's budget (specs/core/recovery.md): a start other than CR LF or LF right after
+/// `stream` ([`Tolerance::StreamDataStart`]), a regular byte right after the `endstream` of
+/// step 2 ([`Tolerance::EndstreamGlued`]), and step 3 itself
+/// ([`Tolerance::StreamLengthRecovered`]). They are noted only for a body read; a resolve that
+/// then fails takes them back with its other notes. With a `gap` (the rebuild scan) the glued
+/// check is not made.
 pub(crate) fn read_body(
     lexer: &mut Lexer<'_, '_>,
     length: impl FnOnce() -> Result<Length, SyntaxError>,
@@ -73,7 +82,8 @@ pub(crate) fn read_body_within(
     length: impl FnOnce() -> Result<Length, SyntaxError>,
     gap: Option<usize>,
 ) -> Result<Range<usize>, ParseError> {
-    if !lexer.skip_stream_eol()? {
+    let eol = lexer.skip_stream_eol()?;
+    if eol == StreamEol::Missing {
         let at = lexer.pos();
         return Err(ParseError::Malformed {
             what: "no end-of-line marker after stream",
@@ -82,6 +92,14 @@ pub(crate) fn read_body_within(
         });
     }
     let start = lexer.pos();
+    let note = |lexer: &Lexer<'_, '_>, kind: Option<Tolerance>| {
+        if eol == StreamEol::Tolerated {
+            lexer.budget().note(Tolerance::StreamDataStart);
+        }
+        if let Some(kind) = kind {
+            lexer.budget().note(kind);
+        }
+    };
     // Read only now, so a stream with no marker is refused before its length object is read.
     if let Length::Value(n) = length()?
         && let Some(end) = usize::try_from(n)
@@ -95,6 +113,12 @@ pub(crate) fn read_body_within(
             Some(gap) => lexer.skip_whitespace_at_most(gap)?,
         }
         if lexer.eat_literal(ENDSTREAM)? {
+            // §7.2.3: a token ends at white space or a delimiter; `endstreamendobj` is one
+            // token, which this step reads as `endstream` (ADR 0025 point 3's exception). The
+            // rebuild scan (`gap`) doesn't look: its check reads at most `gap` + 9 bytes, and
+            // its kinds are dropped with the chain's view (specs/core/rebuild.md item 6).
+            let glued = gap.is_none() && lexer.at_regular()?;
+            note(lexer, glued.then_some(Tolerance::EndstreamGlued));
             return Ok(start..end);
         }
         if gap.is_some() {
@@ -111,7 +135,9 @@ pub(crate) fn read_body_within(
             resume: Resume::stream_body(start),
         });
     };
-    Ok(start..strip_eol(lexer.input(), start, keyword)?)
+    let end = strip_eol(lexer.input(), start, keyword)?;
+    note(lexer, Some(Tolerance::StreamLengthRecovered));
+    Ok(start..end)
 }
 
 /// The rebuild scan's refusal of a stream after an earlier one had no `endstream`

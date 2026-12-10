@@ -1111,7 +1111,8 @@ fn compressed_tree(kid: &str, broken: bool) -> Vec<u8> {
 /// streams nor a `/Root` from a cross-reference stream (#578), finds no root: the walk's 1 page
 /// with no rebuild, or, with a kid that is not a dictionary, the walk's error (PR #1142 R1.1).
 /// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 print 1 page for all four files (the root's
-/// `/Count`, also where jpdf refuses the kid that is not a dictionary).
+/// `/Count`, also where jpdf refuses the kid that is not a dictionary). The first walk's report
+/// has the search's kind, `StreamLengthRecovered` (#980).
 #[test]
 fn a_rebuild_with_no_root_answers_the_first_walk() {
     let page = "<< /Type /Page /Parent 2 0 R >>";
@@ -1121,9 +1122,14 @@ fn a_rebuild_with_no_root_answers_the_first_walk() {
         } else {
             "no-root-ok-intact"
         };
+        let kinds: &[Tolerance] = if broken {
+            &[Tolerance::StreamLengthRecovered]
+        } else {
+            &[]
+        };
         assert_eq!(
             open_bytes(name, &compressed_tree(page, broken), &Limits::default()),
-            Ok((1, Recovery::default())),
+            Ok((1, Recovery::with_tolerances(Tolerances::of(kinds)))),
             "{name}"
         );
         let name = if broken {
@@ -1147,7 +1153,8 @@ fn a_rebuild_with_no_root_answers_the_first_walk() {
 /// uncompressed catalog 8 after `%%EOF`, which the scan takes as its root while the page tree
 /// it names is compressed, so null in the scan's view (#578). With a kid that is not a
 /// dictionary, the first walk ended `Malformed`, so the rebuilt view's error is the answer. The
-/// bytes after `%%EOF` set `StartxrefLayout` in the first walk's report.
+/// bytes after `%%EOF` set `StartxrefLayout` in the first walk's report, and the object stream's
+/// search `StreamLengthRecovered` (#980).
 /// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 print 1 page for both damaged files.
 #[test]
 fn a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first() {
@@ -1161,7 +1168,10 @@ fn a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first() {
         open_bytes("fallback-root-ok", &with_catalog(page), &Limits::default()),
         Ok((
             1,
-            Recovery::with_tolerances(Tolerances::of(&[Tolerance::StartxrefLayout]))
+            Recovery::with_tolerances(Tolerances::of(&[
+                Tolerance::StartxrefLayout,
+                Tolerance::StreamLengthRecovered
+            ]))
         ))
     );
     assert_eq!(

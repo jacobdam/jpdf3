@@ -387,3 +387,54 @@ fn a_failed_read_gives_the_store_back() {
     assert_eq!(held(&doc.into_bytes()), [0, 2, 3, 4]);
     assert!(need(&f.into_error(), &[1]));
 }
+
+/// PR #1320 S1.6: the glued `endstream` check looks at the byte after the keyword, which may be
+/// the first byte of a missing chunk: object 2's `endstream` ends chunk 0 and its glued `x`
+/// starts chunk 1. The resolve is `NeedData` for chunk 1 (never a body read as not glued), with
+/// the state back at the operation's begin; after the supply, the rerun matches the run with
+/// every chunk held, `EndstreamGlued` included. The table is in chunk 3, past a comment that
+/// fills chunks 1 and 2, so the chain read never reads chunk 1.
+#[test]
+fn a_glued_check_into_a_missing_chunk_is_need_data() {
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let one = put(&mut data, 1, b"<< /Type /Catalog /Pages 1 0 R >>");
+    let two = data.len();
+    let head_len = format!("2 0 obj\n<< /Length {} >>\nstream\n", 0).len();
+    // A 5-digit length: the header is 4 bytes longer than with `0`.
+    let len = CHUNK
+        .saturating_sub(two)
+        .saturating_sub(head_len.saturating_add(4))
+        .saturating_sub(b"\nendstream".len());
+    data.extend(format!("2 0 obj\n<< /Length {len} >>\nstream\n").as_bytes());
+    data.resize(data.len().saturating_add(len), b'a');
+    data.extend(b"\nendstream");
+    assert_eq!(data.len(), CHUNK, "`endstream` ends chunk 0");
+    data.extend(b"xendobj\n");
+    pad(&mut data);
+    pad(&mut data);
+    table(&mut data, &[one, two], "/Size 3 /Root 1 0 R");
+    let run = |doc: &mut XrefDocument| {
+        doc.begin(OP).expect("begins");
+        let got = doc.resolve(obj(2)).map(|o| (*o).clone());
+        (got, seen(doc))
+    };
+    let whole = run(&mut parse(&data, &[]).expect("opens"));
+    assert!(whole.0.is_ok(), "{:?}", whole.0);
+    assert!(
+        whole
+            .1
+            .recovery
+            .tolerances()
+            .contains(Tolerance::EndstreamGlued)
+    );
+    let mut doc = parse(&data, &[1]).expect("the chain read is in chunks 2 and 3");
+    doc.begin(OP).expect("begins");
+    let start = seen(&doc);
+    let e = doc
+        .resolve(obj(2))
+        .expect_err("the byte after endstream is in chunk 1");
+    assert!(need(&e, &[1]), "{e:?}");
+    assert_eq!(seen(&doc), start);
+    supply(&mut doc, &data, 1);
+    assert_eq!(run(&mut doc), whole);
+}

@@ -8,7 +8,9 @@ use std::sync::Arc;
 use crate::encrypted::Decryptor;
 use crate::objstm::{ENCRYPTED, FILTERED, WIDE};
 use crate::xref::retained_cost;
-use crate::{Limits, ObjRef, Object, Opened, SyntaxError, Tolerances, XrefDocument};
+use crate::{
+    Limits, ObjRef, Object, Opened, Recovery, SyntaxError, Tolerance, Tolerances, XrefDocument,
+};
 
 /// Where object 1, the object stream of every fixture, starts: after `%PDF-1.7\n`.
 const AT: usize = 9;
@@ -651,9 +653,10 @@ fn an_object_inside_the_object_stream_overlaps_it_in_either_order() {
 }
 
 /// R2.2 of PR #1036: a compressed `/Length` that is not an integer is unusable, and what its
-/// read noted (the object stream's escaped name here) is taken back with the table.
+/// read noted (the object stream's escaped name here) is taken back with the table. The stream
+/// is then read by searching for `endstream`, which is its own kind (#980).
 #[test]
-fn an_unusable_compressed_length_notes_nothing() {
+fn an_unusable_compressed_length_notes_only_the_search() {
     let (dict, data) = objstm(&[(4, "(x)")]);
     let stream = "<< /Length 4 0 R >>\nstream\nabc\nendstream";
     let data = file(&format!("{dict} /Foo#zz 1"), &data, stream, &[(4, 1, 0)]);
@@ -662,6 +665,9 @@ fn an_unusable_compressed_length_notes_nothing() {
         panic!("a stream")
     };
     assert_eq!((&*doc.stream_data(s).expect("data")), b"abc");
-    assert_eq!(doc.recovery(), parse(&data).recovery());
-    assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
+    assert!(parse(&data).recovery().is_intact());
+    assert_eq!(
+        doc.recovery(),
+        Recovery::with_tolerances(Tolerances::of(&[Tolerance::StreamLengthRecovered]))
+    );
 }

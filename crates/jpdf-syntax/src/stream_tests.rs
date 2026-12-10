@@ -569,11 +569,43 @@ fn spaces_after_the_stream_keyword_are_charged() {
 /// pinned here on the lexer itself: at a VT with no space before it, nothing is skipped.
 #[test]
 fn a_vertical_tab_needs_a_space_before_it() {
+    use crate::lexer::StreamEol::{Missing, Tolerated};
     let limits = Limits::default();
     for (data, found, pos) in [
-        ("\x0ba", false, 0),
-        (" \x0ba", true, 2),
-        ("\x0b a", false, 0),
+        ("\x0ba", Missing, 0),
+        (" \x0ba", Tolerated, 2),
+        ("\x0b a", Missing, 0),
+    ] {
+        let budget = crate::lexer::LexBudget::new(data.len(), &limits);
+        let mut p = crate::lexer::Parser::new(data.as_bytes(), 0, &limits, &budget);
+        assert_eq!(p.lexer.skip_stream_eol(), Ok(found), "{data:?}");
+        assert_eq!(p.lexer.pos(), pos, "{data:?}");
+    }
+}
+
+/// #980: each start `skip_stream_eol` accepts, by branch, and what it answers. Only CR LF or LF
+/// right after `stream` is §7.3.8.1's marker; every other accepted start is
+/// `Tolerance::StreamDataStart`'s (a lone CR, a tab, a form feed, a VT after a space, and any of
+/// them after spaces). The near misses: a tab before white space, and a regular byte.
+#[test]
+fn only_crlf_or_lf_right_after_stream_is_the_marker() {
+    use crate::lexer::StreamEol::{Marker, Missing, Tolerated};
+    let limits = Limits::default();
+    for (data, found, pos) in [
+        ("\na", Marker, 1),
+        ("\r\na", Marker, 2),
+        ("\ra", Tolerated, 1),
+        ("\r\ra", Tolerated, 1),
+        ("\ta", Tolerated, 1),
+        ("\x0ca", Tolerated, 1),
+        (" \na", Tolerated, 2),
+        ("  \r\na", Tolerated, 4),
+        (" \ra", Tolerated, 2),
+        (" \ta", Tolerated, 2),
+        (" \x0ca", Tolerated, 2),
+        ("\t a", Missing, 0),
+        (" a", Missing, 1),
+        ("a", Missing, 0),
     ] {
         let budget = crate::lexer::LexBudget::new(data.len(), &limits);
         let mut p = crate::lexer::Parser::new(data.as_bytes(), 0, &limits, &budget);
@@ -641,7 +673,12 @@ fn a_repeated_length_is_reported_by_a_resolve_that_succeeds() {
     for (body, resolves, want) in [
         (ok(&format!("/Length {n}")), true, Tolerances::NONE),
         (ok(&format!("/Length {n} /Length {n}")), true, repeated),
-        (ok(&format!("/Length {n} /Length 1")), true, repeated),
+        // The last entry, 1, is not followed by `endstream`: the data is searched for (#980).
+        (
+            ok(&format!("/Length {n} /Length 1")),
+            true,
+            repeated.with(Tolerance::StreamLengthRecovered),
+        ),
         (
             ok(&format!("/Length {n} /Filter [] /Filter []")),
             true,
@@ -658,5 +695,234 @@ fn a_repeated_length_is_reported_by_a_resolve_that_succeeds() {
         assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
         assert_eq!(doc.resolve(obj(1)).is_ok(), resolves);
         assert_eq!(doc.recovery().tolerances(), want);
+    }
+}
+
+/// #980 (specs/core/recovery.md, the three stream rows): each reading of `stream::read_body`
+/// that ISO 32000-2 doesn't give notes its kind on a resolve that succeeds, and its near misses
+/// note nothing. The start: every branch of `skip_stream_eol` that is not CR LF or LF right
+/// after `stream`. The glued `endstream`: a regular byte after it, with a usable `/Length`; a
+/// delimiter, white space (NUL included, Table 1) or `endobj` after a line break is no glue,
+/// and a recovered length's search covers what follows its `endstream`. The recovered length:
+/// missing, a real, too short, too long, negative.
+#[test]
+fn each_stream_reading_notes_its_kind() {
+    use crate::{Tolerance, Tolerances};
+    use Tolerance::StreamLengthRecovered as Recovered;
+    use Tolerance::{EndstreamGlued as Glued, StreamDataStart as Start};
+    let n = len();
+    let usable = format!("/Length {n}");
+    let body = |dict: &str, eol: &str, after: &str| {
+        let mut b = stream_body(dict, eol, "\n");
+        b.extend(after.as_bytes());
+        b
+    };
+    let cases: Vec<(&str, Vec<u8>, Vec<Tolerance>)> = vec![
+        ("lf", body(&usable, "\n", ""), vec![]),
+        ("crlf", body(&usable, "\r\n", ""), vec![]),
+        ("cr", body(&usable, "\r", ""), vec![Start]),
+        ("space lf", body(&usable, " \n", ""), vec![Start]),
+        ("spaces crlf", body(&usable, "  \r\n", ""), vec![Start]),
+        ("tab", body(&usable, "\t", ""), vec![Start]),
+        ("form feed", body(&usable, "\x0c", ""), vec![Start]),
+        ("space vt", body(&usable, " \x0b", ""), vec![Start]),
+        ("glued endobj", body(&usable, "\n", "endobj"), vec![Glued]),
+        ("glued x", body(&usable, "\n", "x"), vec![Glued]),
+        ("glued digit", body(&usable, "\n", "1"), vec![Glued]),
+        ("delimiter", body(&usable, "\n", "%"), vec![]),
+        ("paren", body(&usable, "\n", "()"), vec![]),
+        ("nul", body(&usable, "\n", "\0"), vec![]),
+        ("space", body(&usable, "\n", " "), vec![]),
+        ("no length", body("", "\n", ""), vec![Recovered]),
+        (
+            "real",
+            body(&format!("/Length {n}.0"), "\n", ""),
+            vec![Recovered],
+        ),
+        ("short", body("/Length 3", "\n", ""), vec![Recovered]),
+        (
+            "long",
+            body(&format!("/Length {}", n + 5), "\n", ""),
+            vec![Recovered],
+        ),
+        (
+            "past the end",
+            body("/Length 100000", "\n", ""),
+            vec![Recovered],
+        ),
+        ("negative", body("/Length -1", "\n", ""), vec![Recovered]),
+        ("recovered glued", body("", "\n", "endobj"), vec![Recovered]),
+        (
+            "start, search, glued",
+            body("", " \n", "x"),
+            vec![Start, Recovered],
+        ),
+        ("start glued", body(&usable, "\r", "x"), vec![Start, Glued]),
+    ];
+    for (name, body, kinds) in cases {
+        let f = file(&[&body]);
+        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        assert_eq!(doc.recovery().tolerances(), Tolerances::NONE, "{name}");
+        let got = doc.resolve(obj(1)).expect(name);
+        let stream = got.as_stream().expect(name);
+        assert_eq!(&*doc.stream_data(stream).expect("data"), DATA, "{name}");
+        assert_eq!(
+            doc.recovery().tolerances(),
+            Tolerances::of(&kinds),
+            "{name}"
+        );
+    }
+}
+
+/// #980: a resolve that fails after its body was read (an object listed inside the data,
+/// resolved first) takes back the kinds the body noted, as it takes back `OffsetBeforeToken`;
+/// so does one that fails in the body (no `endstream` after a tolerated start).
+#[test]
+fn a_failed_stream_resolve_notes_no_stream_kind() {
+    use crate::{Recovery, Tolerance, Tolerances};
+    use Tolerance::{EndstreamGlued, StreamDataStart, StreamLengthRecovered};
+    for (dict, eol, end, kinds) in [
+        (
+            "<< /Length 25 >>",
+            " \n",
+            "\nendstreamx",
+            [StreamDataStart, EndstreamGlued],
+        ),
+        (
+            "<< >>",
+            "\r",
+            "\nendstream",
+            [StreamDataStart, StreamLengthRecovered],
+        ),
+    ] {
+        let mut f = b"%PDF-1.7\n".to_vec();
+        let one = f.len();
+        f.extend(format!("1 0 obj\n{dict}\nstream{eol}").as_bytes());
+        let two = f.len();
+        f.extend(b"2 0 obj\n<< /K 1 >>\nendobj\n");
+        f.extend(end.as_bytes());
+        f.extend(b"\nendobj\n");
+        let xref_at = f.len();
+        f.extend(
+            format!(
+                "xref\n0 3\n0000000000 65535 f\r\n{one:010} 00000 n\r\n{two:010} 00000 n\r\n\
+                 trailer\n<< /Size 3 >>\nstartxref\n{xref_at}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let whole = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        // The control: resolved alone, the stream notes exactly its kinds.
+        whole.resolve(obj(1)).expect("resolves");
+        assert_eq!(
+            whole.recovery(),
+            Recovery::with_tolerances(Tolerances::of(&kinds)),
+            "{dict}"
+        );
+        doc.resolve(obj(2)).expect("resolves");
+        assert_eq!(
+            doc.resolve(obj(1)).map(|_| ()),
+            Err(SyntaxError::Malformed {
+                what: "indirect objects overlap",
+                offset: one,
+            }),
+            "{dict}"
+        );
+        assert_eq!(doc.recovery(), Recovery::default(), "{dict}");
+    }
+    let mut no_end = stream_body("", " \n", "\n");
+    no_end.truncate(no_end.len() - b"endstream".len());
+    let f = file(&[&no_end]);
+    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let start = f
+        .windows(8)
+        .position(|w| w == b"stream \n")
+        .expect("the keyword")
+        .saturating_add(8);
+    assert_eq!(
+        doc.resolve(obj(1)).map(|_| ()),
+        Err(SyntaxError::Malformed {
+            what: "stream without endstream",
+            offset: start,
+        })
+    );
+    assert_eq!(doc.recovery(), Recovery::default());
+}
+
+/// PR #1320 S1.1, R2.1, S2.1: the rebuild scan's check at a usable length's end (`gap`) reads
+/// at most `gap` + 9 bytes and makes no glued check. The read itself is pinned: `endstream`
+/// ends chunk 0 and the byte after it, `x`, starts chunk 1, which the store doesn't hold. With
+/// gap 4 the body reads without asking for chunk 1 (the marker, 4 spaces and `endstream`
+/// charged, 14 bytes, no `EndstreamGlued`); with no gap the same body is `NeedData` for chunk 1,
+/// and with every chunk held it notes `EndstreamGlued` for the same charge.
+#[test]
+fn the_scans_length_check_makes_no_glued_check() {
+    use crate::lexer::{LexBudget, Parser};
+    use crate::stream::{Length, read_body_within};
+    use crate::{CHUNK, FileBytes, Tolerance};
+    let limits = Limits::default();
+    let body = b"\nabc    endstream";
+    let start = CHUNK.saturating_sub(body.len());
+    let mut data = vec![b'z'; start];
+    data.extend(body);
+    data.extend(b"x more");
+    let store = |held: &[usize]| {
+        let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        let mut s = FileBytes::new(len, &limits).expect("within the limit");
+        for (i, chunk) in data.chunks(CHUNK).enumerate() {
+            if held.contains(&i) {
+                s.supply(i, chunk).expect("a new chunk");
+            }
+        }
+        s
+    };
+    let range = start.saturating_add(1)..start.saturating_add(4);
+    for (gap, held, glued) in [
+        (Some(4), &[0][..], Some(false)),
+        (None, &[0][..], None),
+        (None, &[0, 1][..], Some(true)),
+    ] {
+        let bytes = store(held);
+        let budget = LexBudget::new(data.len(), &limits);
+        let mut p = Parser::new(crate::input::Input::from(&bytes), start, &limits, &budget);
+        let got =
+            read_body_within(&mut p.lexer, || Ok(Length::Value(3)), gap).map_err(SyntaxError::from);
+        match glued {
+            Some(glued) => {
+                assert_eq!(got, Ok(range.clone()), "{gap:?} {held:?}");
+                assert_eq!(budget.used(), 14, "{gap:?} {held:?}");
+                assert_eq!(
+                    budget.noted().contains(Tolerance::EndstreamGlued),
+                    glued,
+                    "{gap:?} {held:?}"
+                );
+            }
+            None => assert!(
+                matches!(&got, Err(SyntaxError::NeedData(set)) if set.as_slice() == [1]),
+                "{gap:?} {held:?}: {got:?}"
+            ),
+        }
+    }
+}
+
+/// #980: the glued `endstream` check, on the lexer: a regular byte runs the keyword on; white
+/// space (NUL included), a delimiter or the end of the input don't. Nothing is charged.
+#[test]
+fn only_a_regular_byte_glues_to_endstream() {
+    let limits = Limits::default();
+    for (data, glued) in [
+        ("e", true),
+        ("1", true),
+        ("\x0b", true),
+        ("", false),
+        ("\0", false),
+        (" ", false),
+        ("%", false),
+        ("<", false),
+    ] {
+        let budget = crate::lexer::LexBudget::new(data.len(), &limits);
+        let mut p = crate::lexer::Parser::new(data.as_bytes(), 0, &limits, &budget);
+        assert_eq!(p.lexer.at_regular(), Ok(glued), "{data:?}");
+        assert_eq!((p.lexer.pos(), budget.used()), (0, 0), "{data:?}");
     }
 }
