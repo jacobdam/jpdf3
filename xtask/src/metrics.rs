@@ -427,9 +427,54 @@ pub(crate) fn parse_list(text: &str, what: &str) -> Result<Value, String> {
 
 const SEVERITIES: [&str; 4] = ["blocker", "major", "minor", "nit"];
 
+/// A PR's review lane (ADR 0012 §1; ops/tick/review.md, Lanes).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lane {
+    #[default]
+    Strict,
+    Light,
+}
+
+impl Lane {
+    /// The round cap: 4 strict (ops/tick/review.md step 6), 2 light (step 5). The final check
+    /// is the round after it, and a design final check comes after it too.
+    fn cap(self) -> u64 {
+        match self {
+            Lane::Strict => 4,
+            Lane::Light => 2,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Lane::Strict => "strict",
+            Lane::Light => "light",
+        }
+    }
+}
+
+/// The lane a PR's description declares: its first non-blank line after the tag is
+/// `Lane: light (ADR 0012)` or `Lane: strict` (ops/tick/review.md, Lanes). An untagged
+/// description, no `Lane:` line, or any other word is strict (ADR 0012 §1: every other PR).
+fn declared_lane(body: Option<&str>) -> Lane {
+    let first = body
+        .and_then(after_tag)
+        .and_then(|rest| rest.lines().map(str::trim).find(|l| !l.is_empty()));
+    let word = first
+        .and_then(|l| l.strip_prefix("Lane: "))
+        .map(|rest| rest.split([' ', '(']).next().unwrap_or_default());
+    if word == Some("light") {
+        Lane::Light
+    } else {
+        Lane::Strict
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Review {
     pr: u64,
+    /// Light only when the description declares it and no review answered `lane: strict`.
+    lane: Lane,
     pub(crate) rounds: u64,
     final_check: bool,
     /// A design final check ran (ops/tick/design-technical.md output 3), counted apart from `final_check`.
@@ -440,12 +485,16 @@ pub(crate) struct Review {
     regrades: u64,
 }
 
+/// What a round header names after `round K`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    None,
+    Final,
+    Design,
+}
+
 enum Header {
-    Review {
-        k: u64,
-        final_check: bool,
-        design_final_check: bool,
-    },
+    Review { k: u64, check: Check },
     Second,
     Triage,
 }
@@ -463,16 +512,14 @@ fn header(body: &str) -> Option<Header> {
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let k = digits.parse().ok()?;
     let after = rest.get(digits.len()..).unwrap_or_default();
-    // ops/tick/review.md step 6: the final check is round 5.
-    let final_check = k == 5 && after.starts_with(" (final check)");
-    // ops/tick/design-technical.md output 3: `round K (design final check)`, K as ops/tick/review.md counts. A design
-    // session runs only after round 4 (ops/tick/review.md step 6), so its check is round 5 or later.
-    let design_final_check = k >= 5 && after.starts_with(" (design final check)");
-    Some(Header::Review {
-        k,
-        final_check,
-        design_final_check,
-    })
+    let check = if after.starts_with(" (final check)") {
+        Check::Final
+    } else if after.starts_with(" (design final check)") {
+        Check::Design
+    } else {
+        Check::None
+    };
+    Some(Header::Review { k, check })
 }
 
 /// `<R|S><K>.<n>` at the start of `line`; returns (ID, rest of the line).
@@ -498,12 +545,28 @@ fn finding(line: &str) -> Option<(&str, usize)> {
     Some((id, SEVERITIES.iter().position(|s| *s == sev)?))
 }
 
+/// The review of a PR whose description isn't read (the dashboard's rounds): strict.
 pub(crate) fn review_of(pr: u64, comments: &[Value]) -> Option<Review> {
+    review_of_pr(pr, None, comments)
+}
+
+/// The review of a PR from its description (`body`, for its `Lane:` line) and conversation.
+/// ops/tick/review.md, Lanes: the first round's reviewer answers `lane: strict, because <file
+/// or term>`, and that answer is final. The second reviewer gets the same brief, so its answer
+/// counts too.
+fn strict_answer(body: &str) -> bool {
+    body.lines()
+        .any(|l| l.trim_start().starts_with("lane: strict"))
+}
+
+pub(crate) fn review_of_pr(pr: u64, body: Option<&str>, comments: &[Value]) -> Option<Review> {
     let mut rev = Review {
         pr,
         ..Review::default()
     };
     let mut seen_review = false;
+    let mut checks: Vec<(u64, Check)> = Vec::new();
+    let mut answered_strict = false;
     let mut ids: BTreeMap<String, usize> = BTreeMap::new();
     let mut regraded: BTreeSet<String> = BTreeSet::new();
     for body in comments
@@ -511,19 +574,16 @@ pub(crate) fn review_of(pr: u64, comments: &[Value]) -> Option<Review> {
         .filter_map(|c| c.get("body").and_then(Value::as_str))
     {
         let scan_findings = match header(body) {
-            Some(Header::Review {
-                k,
-                final_check,
-                design_final_check,
-            }) => {
+            Some(Header::Review { k, check }) => {
                 seen_review = true;
                 rev.rounds = rev.rounds.max(k);
-                rev.final_check |= final_check;
-                rev.design_final_check |= design_final_check;
+                checks.push((k, check));
+                answered_strict |= strict_answer(body);
                 true
             }
             Some(Header::Second) => {
                 seen_review = true;
+                answered_strict |= strict_answer(body);
                 true
             }
             Some(Header::Triage) => {
@@ -547,6 +607,19 @@ pub(crate) fn review_of(pr: u64, comments: &[Value]) -> Option<Review> {
     if !seen_review {
         return None;
     }
+    rev.lane = if answered_strict {
+        Lane::Strict
+    } else {
+        declared_lane(body)
+    };
+    // The final check is the round after the cap (round 5 strict, ops/tick/review.md step 6;
+    // round 3 light, step 5). A design session runs only after the cap round
+    // (ops/tick/design-technical.md output 3), so its check is that round or later.
+    let after_cap = rev.lane.cap().saturating_add(1);
+    rev.final_check = checks.contains(&(after_cap, Check::Final));
+    rev.design_final_check = checks
+        .iter()
+        .any(|&(k, c)| c == Check::Design && k >= after_cap);
     for (id, sev) in &ids {
         let slot = if id.starts_with('S') {
             &mut rev.s
@@ -790,7 +863,8 @@ fn compute(inp: &Inputs, commits: &[Commit], since: i64, until: i64) -> Result<R
         if comments.len() >= COMMENT_LIMIT {
             rep.comments_truncated.push(number);
         }
-        rep.reviews.extend(review_of(number, comments));
+        let body = pr.get("body").and_then(Value::as_str);
+        rep.reviews.extend(review_of_pr(number, body, comments));
     }
     rep.reviews.sort_unstable_by_key(|r| r.pr);
     rep.comments_truncated.sort_unstable();
@@ -896,20 +970,22 @@ struct ReviewSummary {
     regrades: u64,
 }
 
-fn review_summary(reviews: &[Review]) -> ReviewSummary {
+fn review_summary<'a>(reviews: impl IntoIterator<Item = &'a Review>) -> ReviewSummary {
+    let reviews: Vec<&Review> = reviews.into_iter().collect();
     let count = |c: usize| u64::try_from(c).unwrap_or(u64::MAX);
     let mut rounds: Vec<u64> = reviews.iter().map(|r| r.rounds).collect();
     let mut sum = ReviewSummary {
         prs: count(reviews.len()),
         median_rounds: median(&mut rounds),
-        at_cap: count(reviews.iter().filter(|r| r.rounds >= 4).count()),
+        // ADR 0012 §1: each PR against its own lane's cap.
+        at_cap: count(reviews.iter().filter(|r| r.rounds >= r.lane.cap()).count()),
         final_checks: count(reviews.iter().filter(|r| r.final_check).count()),
         design_final_checks: count(reviews.iter().filter(|r| r.design_final_check).count()),
         r: [0; 4],
         s: [0; 4],
         regrades: 0,
     };
-    for rev in reviews {
+    for rev in &reviews {
         for (t, v) in sum.r.iter_mut().zip(rev.r) {
             *t = t.saturating_add(v);
         }
@@ -919,6 +995,16 @@ fn review_summary(reviews: &[Review]) -> ReviewSummary {
         sum.regrades = sum.regrades.saturating_add(rev.regrades);
     }
     sum
+}
+
+/// The per-lane summaries (ADR 0012), strict first.
+fn lane_summaries(reviews: &[Review]) -> [(Lane, ReviewSummary); 2] {
+    [Lane::Strict, Lane::Light].map(|lane| {
+        (
+            lane,
+            review_summary(reviews.iter().filter(|r| r.lane == lane)),
+        )
+    })
 }
 
 fn render_ci_md(o: &mut String, ci: &Ci) {
@@ -1054,14 +1140,29 @@ fn render_json(rep: &Report) -> String {
         .iter()
         .map(|r| {
             format!(
-                "{{\"pr\":{},\"rounds\":{},\"final_check\":{},\"design_final_check\":{},\"subagent\":{},\"second\":{},\"regrades\":{}}}",
+                "{{\"pr\":{},\"lane\":\"{}\",\"rounds\":{},\"final_check\":{},\"design_final_check\":{},\"subagent\":{},\"second\":{},\"regrades\":{}}}",
                 r.pr,
+                r.lane.name(),
                 r.rounds,
                 r.final_check,
                 r.design_final_check,
                 json_sev(&r.r),
                 json_sev(&r.s),
                 r.regrades
+            )
+        })
+        .collect();
+    let lanes: Vec<String> = lane_summaries(&rep.reviews)
+        .iter()
+        .map(|(lane, l)| {
+            format!(
+                "\"{}\":{{\"prs\":{},\"median_rounds\":{},\"at_cap\":{},\"final_checks\":{},\"design_final_checks\":{}}}",
+                lane.name(),
+                l.prs,
+                json_opt(l.median_rounds),
+                l.at_cap,
+                l.final_checks,
+                l.design_final_checks
             )
         })
         .collect();
@@ -1085,7 +1186,7 @@ fn render_json(rep: &Report) -> String {
     );
     let _ = write!(
         o,
-        "\"review\":{{\"prs\":{},\"median_rounds\":{},\"at_cap\":{},\"final_checks\":{},\"design_final_checks\":{},\"regrades\":{},\"subagent\":{},\"second\":{},\"per_pr\":[{}]}},",
+        "\"review\":{{\"prs\":{},\"median_rounds\":{},\"at_cap\":{},\"final_checks\":{},\"design_final_checks\":{},\"regrades\":{},\"subagent\":{},\"second\":{},\"lanes\":{{{}}},\"per_pr\":[{}]}},",
         sum.prs,
         json_opt(sum.median_rounds),
         sum.at_cap,
@@ -1094,6 +1195,7 @@ fn render_json(rep: &Report) -> String {
         sum.regrades,
         json_sev(&sum.r),
         json_sev(&sum.s),
+        lanes.join(","),
         per_pr.join(",")
     );
     let _ = write!(
@@ -1206,7 +1308,7 @@ fn render_md(rep: &Report) -> String {
         .map_or_else(|| "n/a".to_owned(), |m| m.to_string());
     let _ = writeln!(
         o,
-        "PRs reviewed: {}; median rounds: {median}; at 4+ rounds: {}; with a final check: {}; with a design final check: {}.",
+        "PRs reviewed: {}; median rounds: {median}; at the lane's cap (4 rounds strict, 2 light): {}; with a final check: {}; with a design final check: {}.",
         sum.prs,
         share(sum.at_cap, sum.prs),
         share(sum.final_checks, sum.prs),
@@ -1220,12 +1322,29 @@ fn render_md(rep: &Report) -> String {
         sum.regrades
     );
     if !rep.reviews.is_empty() {
-        o.push_str("| PR | Rounds | Final check | Design final check | Subagent B/M/m/n | Second B/M/m/n | Regrades |\n|---|---|---|---|---|---|---|\n");
+        o.push_str("By lane (ADR 0012; a PR is light when its description's `Lane:` line says so and no review answered `lane: strict`):\n\n| Lane | PRs | Median rounds | At the cap | Final check | Design final check |\n|---|---|---|---|---|---|\n");
+        for (lane, l) in lane_summaries(&rep.reviews) {
+            let _ = writeln!(
+                o,
+                "| {} (cap {}, final check round {}) | {} | {} | {} | {} | {} |",
+                lane.name(),
+                lane.cap(),
+                lane.cap().saturating_add(1),
+                l.prs,
+                l.median_rounds
+                    .map_or_else(|| "n/a".to_owned(), |m| m.to_string()),
+                share(l.at_cap, l.prs),
+                share(l.final_checks, l.prs),
+                share(l.design_final_checks, l.prs)
+            );
+        }
+        o.push_str("\n| PR | Lane | Rounds | Final check | Design final check | Subagent B/M/m/n | Second B/M/m/n | Regrades |\n|---|---|---|---|---|---|---|---|\n");
         for rev in &rep.reviews {
             let _ = writeln!(
                 o,
-                "| #{} | {} | {} | {} | {} | {} | {} |",
+                "| #{} | {} | {} | {} | {} | {} | {} | {} |",
                 rev.pr,
+                rev.lane.name(),
                 rev.rounds,
                 if rev.final_check { "yes" } else { "no" },
                 if rev.design_final_check { "yes" } else { "no" },
@@ -1379,7 +1498,7 @@ pub fn run(repo: &Path, opts: &Options) -> Result<String, String> {
         (
             "prs.json",
             format!(
-                "pr list --state merged --search merged:{range} --limit {LIST_LIMIT} --json number,title,mergedAt,comments"
+                "pr list --state merged --search merged:{range} --limit {LIST_LIMIT} --json number,title,mergedAt,body,comments"
             ),
         ),
         (
@@ -2303,11 +2422,27 @@ mod tests {
             "{md}"
         );
         assert!(
-            md.contains("| #3 | 6 | yes | yes | 0/0/0/0 | 0/0/0/0 | 0 |\n"),
+            md.contains("| #3 | strict | 6 | yes | yes | 0/0/0/0 | 0/0/0/0 | 0 |\n"),
             "{md}"
         );
-        assert!(md.contains("| #1 | 6 | no | yes |"), "{md}");
-        assert!(md.contains("| #1 | 2 | no | no |"), "{md}");
+        assert!(md.contains("| #1 | strict | 6 | no | yes |"), "{md}");
+        assert!(md.contains("| #1 | strict | 2 | no | no |"), "{md}");
+        // No light PR: its row has no median and empty shares, its JSON median is null.
+        assert!(
+            md.contains("| light (cap 2, final check round 3) | 0 | n/a | 0/0 | 0/0 | 0/0 |\n"),
+            "{md}"
+        );
+        let light_lane = json::parse(&render_json(&rep))
+            .ok()
+            .and_then(|v| v.get("review")?.get("lanes")?.get("light").cloned());
+        assert_eq!(
+            light_lane.as_ref().and_then(|l| l.get("median_rounds")),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            light_lane.as_ref().and_then(|l| l.get("prs")),
+            Some(&Value::Number("0".into()))
+        );
         let v = json::parse(&render_json(&rep)).unwrap();
         let review = v.get("review").unwrap();
         let n = |key: &str| match review.get(key) {
@@ -2332,6 +2467,155 @@ mod tests {
                 (Some(&f), Some(&f))
             ]
         );
+    }
+
+    #[test]
+    fn the_lane_line_is_the_first_line_after_the_tag() {
+        for body in [
+            "🤖 jpdf-agent Lane: light (ADR 0012)\n\nCloses #1",
+            "  🤖 jpdf-agent\n\n  Lane: light (ADR 0012)\nCloses #1",
+            "🤖 jpdf-agent Lane: light",
+        ] {
+            assert_eq!(declared_lane(Some(body)), Lane::Light, "{body:?}");
+        }
+        // Near misses: strict, another word, wrong case, no space, untagged, not the first
+        // line, no description.
+        for body in [
+            "🤖 jpdf-agent Lane: strict",
+            "🤖 jpdf-agent Lane: lightweight",
+            "🤖 jpdf-agent lane: light (ADR 0012)",
+            "🤖 jpdf-agent Lane:light",
+            "Lane: light (ADR 0012)",
+            "🤖 jpdf-agent Closes #1\nLane: light (ADR 0012)",
+            "🤖 jpdf-agent",
+        ] {
+            assert_eq!(declared_lane(Some(body)), Lane::Strict, "{body:?}");
+        }
+        assert_eq!(declared_lane(None), Lane::Strict);
+    }
+
+    #[test]
+    fn light_lane_reviews_cap_at_two_rounds_with_the_final_check_at_three() {
+        const LIGHT: Option<&str> = Some("🤖 jpdf-agent Lane: light (ADR 0012)\nCloses #1");
+        let light = |bodies: &[&str]| {
+            let comments: Vec<Value> = bodies.iter().map(|b| comment(b)).collect();
+            review_of_pr(1, LIGHT, &comments).unwrap()
+        };
+        let r1 =
+            "🤖 jpdf-agent **AI review, round 1** of a\n\nlane: light accepted\nR1.1 [major] x";
+        let r = light(&[r1]);
+        assert_eq!((r.lane, r.rounds), (Lane::Light, 1));
+        // ops/tick/review.md step 5: the final check is round 3 in the light lane, only.
+        for (k, want) in [(3, true), (2, false), (4, false), (5, false)] {
+            let r = light(&[
+                r1,
+                &format!("🤖 jpdf-agent **AI review, round {k} (final check)** of b"),
+            ]);
+            assert_eq!(r.final_check, want, "round {k}");
+        }
+        // A design final check from round 3 on (after the cap round 2).
+        for (k, want) in [(3, true), (4, true), (2, false)] {
+            let r = light(&[
+                r1,
+                &format!("🤖 jpdf-agent **AI review, round {k} (design final check)** of b"),
+            ]);
+            assert_eq!(r.design_final_check, want, "round {k}");
+        }
+        // The reviewer's strict answer is final: strict cap, round 3 is no final check.
+        let moved = light(&[
+            "🤖 jpdf-agent **AI review, round 1** of a\n\nlane: strict, because ops/proposals/x.md",
+            "🤖 jpdf-agent **AI review, round 3 (final check)** of b",
+        ]);
+        assert_eq!(moved.lane, Lane::Strict);
+        assert!(!moved.final_check);
+        // An indented answer and the second reviewer's answer count too.
+        for other in [
+            "🤖 jpdf-agent **AI review, round 1** of a\n  lane: strict, because x",
+            "🤖 jpdf-agent **AI review (second reviewer), round 1**\nlane: strict, because x",
+        ] {
+            assert_eq!(light(&[r1, other]).lane, Lane::Strict, "{other:?}");
+        }
+        // Near misses: the answer in a triage or an untagged comment, the phrase mid-line.
+        for other in [
+            "🤖 jpdf-agent **AI review triage, round 1**\nlane: strict, because x",
+            "**AI review, round 1** of a\nlane: strict, because x",
+            "🤖 jpdf-agent **AI review, round 2** of a\nR2.1 [nit] x: lane: strict, because y",
+        ] {
+            assert_eq!(light(&[r1, other]).lane, Lane::Light, "{other:?}");
+        }
+        // A strict PR keeps round 5 as its final check.
+        let strict = review_of_pr(
+            2,
+            Some("🤖 jpdf-agent Lane: strict"),
+            &[comment(
+                "🤖 jpdf-agent **AI review, round 3 (final check)** x",
+            )],
+        )
+        .unwrap();
+        assert!(strict.lane == Lane::Strict && !strict.final_check);
+
+        // The summary counts each PR against its lane's cap and reports each lane.
+        let at = |lane: Option<&str>, pr: u64, k: u64| {
+            review_of_pr(
+                pr,
+                lane,
+                &[comment(&format!(
+                    "🤖 jpdf-agent **AI review, round {k}** x"
+                ))],
+            )
+            .unwrap()
+        };
+        let rep = Report {
+            reviews: vec![
+                at(LIGHT, 1, 2),
+                at(LIGHT, 2, 1),
+                at(None, 3, 2),
+                at(Some("🤖 jpdf-agent Lane: strict"), 4, 4),
+                light(&[
+                    r1,
+                    "🤖 jpdf-agent **AI review, round 2** of b",
+                    "🤖 jpdf-agent **AI review, round 3 (final check)** of c",
+                ]),
+            ],
+            ..Report::default()
+        };
+        let sum = review_summary(&rep.reviews);
+        assert_eq!((sum.prs, sum.at_cap, sum.final_checks), (5, 3, 1));
+        let md = render_md(&rep);
+        for want in [
+            "at the lane's cap (4 rounds strict, 2 light): 3/5 (60%); with a final check: 1/5 (20%);",
+            "| strict (cap 4, final check round 5) | 2 | 4 | 1/2 (50%) | 0/2 (0%) | 0/2 (0%) |\n",
+            "| light (cap 2, final check round 3) | 3 | 2 | 2/3 (66%) | 1/3 (33%) | 0/3 (0%) |\n",
+            "| #2 | light | 1 | no | no |",
+            "| #3 | strict | 2 | no | no |",
+        ] {
+            assert!(md.contains(want), "missing {want:?} in\n{md}");
+        }
+        let v = json::parse(&render_json(&rep)).unwrap();
+        let review = v.get("review").unwrap();
+        let lanes = review.get("lanes").unwrap();
+        let n = |lane: &str, key: &str| match lanes.get(lane).and_then(|l| l.get(key)) {
+            Some(Value::Number(s)) => s.clone(),
+            other => panic!("{lane}.{key}: {other:?}"),
+        };
+        assert_eq!(
+            [
+                n("strict", "prs"),
+                n("strict", "at_cap"),
+                n("light", "prs"),
+                n("light", "median_rounds"),
+                n("light", "at_cap"),
+                n("light", "final_checks"),
+            ],
+            ["2", "1", "3", "2", "2", "1"].map(String::from)
+        );
+        let per_pr = review.get("per_pr").and_then(Value::as_array).unwrap();
+        let names: Vec<Option<&str>> = per_pr
+            .iter()
+            .map(|p| p.get("lane").and_then(Value::as_str))
+            .collect();
+        let want = ["light", "light", "strict", "strict", "light"].map(Some);
+        assert_eq!(names, want);
     }
 
     #[test]
