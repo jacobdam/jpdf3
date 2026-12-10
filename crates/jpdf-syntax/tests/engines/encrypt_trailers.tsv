@@ -13,6 +13,9 @@ absent	none	absent	int	551cf9c3ac3caa3a	x	x	u
 absent	none	absent	real	4347618f226369cd	x	x	u
 absent	none	absent	name	4535509b17f80419	x	x	u
 absent	none	absent	array	58d049b658c76868	x	x	u
+absent	none	absent	zero	3d9c500bd98511c9	x	x	u
+absent	none	absent	missing	03606f41ded8af99	x	x	u
+absent	none	absent	gen	d367ee73eb3f8841	x	u	u
 absent	none	null	ref	cc1ecc6cf2d7b97b	u	u	u
 absent	none	null	absent	8f81831e4f562c0f	x	x	u
 absent	none	null	null	449222c7dd722d75	x	x	u
@@ -26,6 +29,9 @@ absent	none	null	int	14545eea44778395	x	x	u
 absent	none	null	real	329a60d6765c60e4	x	x	u
 absent	none	null	name	8162dac597ff1ee8	x	x	u
 absent	none	null	array	2f0dc3f73e470ac3	x	x	u
+absent	none	null	zero	f97fd1d3efeb5398	x	x	u
+absent	none	null	missing	6d3fb401d067c168	x	x	u
+absent	none	null	gen	d3268732b23b7460	x	u	u
 absent	none	ref	ref	646c9b9a37d29bab	e	e	e
 absent	none	ref	absent	6cecf678e749b6d7	e	e	u
 absent	none	ref	null	b3a0fb51d88fdf69	e	e	u
@@ -39,6 +45,9 @@ absent	none	ref	int	8935e916275d41c9	e	e	u
 absent	none	ref	real	138ed0d331b05d5e	e	e	u
 absent	none	ref	name	d5e45ca39606e52a	e	e	u
 absent	none	ref	array	516946e4e5ab3da3	e	e	u
+absent	none	ref	zero	42541f0502cb4eba	e	e	u
+absent	none	ref	missing	06cbfdf76fd304aa	e	e	e
+absent	none	ref	gen	fb3d5f54276adb12	e	e	e
 absent	none	missing-ref	ref	32089e19cb39839e	u	u	u
 absent	none	missing-ref	absent	12569daf9f8d7432	x	x	u
 absent	none	missing-ref	null	cb01c81a6463e780	x	x	u
@@ -52,6 +61,9 @@ absent	none	missing-ref	int	3b6f1dc7feb75060	x	x	u
 absent	none	missing-ref	real	5eb6b86f8076dd65	x	x	u
 absent	none	missing-ref	name	12afd53a947cc159	x	x	u
 absent	none	missing-ref	array	18ea3c6496082ef6	x	x	u
+absent	none	missing-ref	zero	e7685b0ce516f769	x	x	u
+absent	none	missing-ref	missing	f86676b5aa5647d9	x	x	u
+absent	none	missing-ref	gen	d7f79a767b014941	x	u	u
 absent	none	bool	ref	b69f72b73a37aaf6	x	u	u
 absent	none	bool	absent	8a0730e938f2ec52	x	x	u
 absent	none	bool	null	a9fc909a98b7cf18	x	x	u
@@ -65,6 +77,9 @@ absent	none	bool	int	88393d09462c95b8	x	x	u
 absent	none	bool	real	daaec0a448968efd	x	x	u
 absent	none	bool	name	4deab141c53252a9	x	x	u
 absent	none	bool	array	0ae9e0d70ff91d6e	x	x	u
+absent	none	bool	zero	b72b5307143c2699	x	x	u
+absent	none	bool	missing	39c78a7dfd9af529	x	x	u
+absent	none	bool	gen	7e5785f15e9e8bd1	x	u	u
 absent	none	int	ref	d1055be7360daad9	x	u	u
 absent	none	int	absent	43bb8ccc76f1a24d	x	x	u
 absent	none	int	null	79379257c9e5fb3b	x	x	u
@@ -78,6 +93,9 @@ absent	none	int	int	d57e5a5ab90ed35b	x	x	u
 absent	none	int	real	9c6598e680dddee0	x	x	u
 absent	none	int	name	4056124adb7d0104	x	x	u
 absent	none	int	array	a665da50544a7041	x	x	u
+absent	none	int	zero	915dac8113cf13d4	x	x	u
+absent	none	int	missing	f4d496bb8054e884	x	x	u
+absent	none	int	gen	5ab481da84b63d3c	x	u	u
 absent	none	real	ref	aa03e98933de2b94	x	u	u
 absent	none	real	absent	db221f9b331db680	x	x	u
 absent	none	real	null	24df663b8c690e3a	x	x	u
@@ -91,6 +109,9 @@ absent	none	real	int	4162c8b34df2a0da	x	x	u
 absent	none	real	real	3512d7a46c4bccc1	x	x	u
 absent	none	real	name	a43338471c16684d	x	x	u
 absent	none	real	array	a89b6ec97a96a9ac	x	x	u
+absent	none	real	zero	974f0192544798fd	x	x	u
+absent	none	real	missing	81849a2cc3f0fbcd	x	x	u
+absent	none	real	gen	0625c69ecf5e79f5	x	u	u
 absent	none	string	ref	7a533f2be37926bd	x	u	u
 absent	none	string	absent	9677393f7f80f569	x	x	u
 absent	none	string	null	cb62034177777367	x	x	u
@@ -104,6 +125,9 @@ absent	none	string	int	c2e98bf964786e07	x	x	u
 absent	none	string	real	c3b2fa82119534fc	x	x	u
 absent	none	string	name	265edcd684fb76a8	x	x	u
 absent	none	string	array	fc0e6231ea08ee75	x	x	u
+absent	none	string	zero	bd3677ec48cc4d38	x	x	u
+absent	none	string	missing	03b03ebc2cd60a28	x	x	u
+absent	none	string	gen	f82ce6323e49e9b0	x	u	u
 absent	none	name	ref	c971764a82a80c73	x	u	u
 absent	none	name	absent	b16e55c77ed8dd67	x	x	u
 absent	none	name	null	c6ae94eac3a6a8a1	x	x	u
@@ -117,6 +141,9 @@ absent	none	name	int	c39e45e7f7b34b81	x	x	u
 absent	none	name	real	b4ca022501350140	x	x	u
 absent	none	name	name	50fd4d9895906224	x	x	u
 absent	none	name	array	914d8cc1b83c802b	x	x	u
+absent	none	name	zero	31fa93f2041f9634	x	x	u
+absent	none	name	missing	dbdfd900b06ec0a4	x	x	u
+absent	none	name	gen	e3d28273e830702c	x	u	u
 absent	none	array	ref	6e9849fdfc0bf5aa	x	u	u
 absent	none	array	absent	6ccd41cc10262836	x	x	u
 absent	none	array	null	e7f04411adf4b904	x	x	u
@@ -130,6 +157,9 @@ absent	none	array	int	a7754897346e8c24	x	x	u
 absent	none	array	real	b8c91b2c61ac64fd	x	x	u
 absent	none	array	name	fa9c563fa170a109	x	x	u
 absent	none	array	array	060fafc09532f602	x	x	u
+absent	none	array	zero	4c06da92893bcb99	x	x	u
+absent	none	array	missing	857ee1a7bc4eff89	x	x	u
+absent	none	array	gen	011c78bfb151de51	x	u	u
 absent	none	dict	ref	6f2dda22b8d2ef0a	x	x	x
 absent	none	dict	absent	2d8c89a1f29579f6	x	x	u
 absent	none	dict	null	526557b3481e5444	x	x	u
@@ -143,6 +173,9 @@ absent	none	dict	int	d0c42e72d9fec264	x	x	u
 absent	none	dict	real	a7cc9514dd590953	x	x	u
 absent	none	dict	name	8a9b1c1d68515c7f	x	x	u
 absent	none	dict	array	d6888e5515856d72	x	x	u
+absent	none	dict	zero	46859cda470545ef	x	x	u
+absent	none	dict	missing	bb82bd71421d7bff	x	x	x
+absent	none	dict	gen	7538b06b417016b7	x	x	x
 absent	none	null-null	ref	c074e87667f958cc	u	u	u
 absent	none	null-null	absent	678817e7b4c41e40	x	x	u
 absent	none	null-null	null	1671467f2e010eca	x	x	u
@@ -156,6 +189,9 @@ absent	none	null-null	int	28d20814f0ae1d2a	x	x	u
 absent	none	null-null	real	aaf1ed0012fd330f	x	x	u
 absent	none	null-null	name	4a079320959e9fb3	x	x	u
 absent	none	null-null	array	3e984e7873556d14	x	x	u
+absent	none	null-null	zero	29b8cc876a995103	x	x	u
+absent	none	null-null	missing	f2a1c45581709e33	x	x	u
+absent	none	null-null	gen	810ae123f03d588b	x	u	u
 absent	none	ref-null	ref	ff9f014aaf0b3e9c	u	u	u
 absent	none	ref-null	absent	424a31cf86cb9888	x	x	u
 absent	none	ref-null	null	188963df3eb0b6ce	x	x	u
@@ -169,6 +205,9 @@ absent	none	ref-null	int	6c70b4c71c2ea9ee	x	x	u
 absent	none	ref-null	real	16e1d6f7e48ed97d	x	x	u
 absent	none	ref-null	name	7ab0a700049e2b49	x	x	u
 absent	none	ref-null	array	297e58a67b346034	x	x	u
+absent	none	ref-null	zero	a5198f0c753da439	x	x	u
+absent	none	ref-null	missing	cab0c3ecba719ec9	x	x	u
+absent	none	ref-null	gen	91f5104b1f086af1	x	u	u
 absent	none	null-ref	ref	603a36409d7a4376	e	e	e
 absent	none	null-ref	absent	1333b919c2f34e32	e	e	u
 absent	none	null-ref	null	0bfa138025b20588	e	e	u
@@ -182,6 +221,9 @@ absent	none	null-ref	int	b054844421572128	e	e	u
 absent	none	null-ref	real	b3f7e1185c1a9bd7	e	e	u
 absent	none	null-ref	name	e617a15548a7d333	e	e	u
 absent	none	null-ref	array	16dbbbce7b05566e	e	e	u
+absent	none	null-ref	zero	11224516035d5ae3	e	e	u
+absent	none	null-ref	missing	3617be41fe7b46b3	e	e	e
+absent	none	null-ref	gen	50eb1ebdffa26a9b	e	e	e
 null	none	absent	ref	774998a6b0b4e38d	u	u	u
 null	none	absent	absent	e395ae2373b08597	x	x	u
 null	none	absent	null	862c5afbc0c0e021	x	x	u
@@ -195,6 +237,9 @@ null	none	absent	int	d40e6f0a1c3cc603	x	x	u
 null	none	absent	real	6d4d2031278d4918	x	x	u
 null	none	absent	name	1379f87509862e46	x	x	u
 null	none	absent	array	b671c5366b2d0ed5	x	x	u
+null	none	absent	zero	9fe3882bfd7172e8	x	x	u
+null	none	absent	missing	4a0140f0b8eb71a6	x	x	u
+null	none	absent	gen	6e9639cac975d3f0	x	u	u
 null	none	null	ref	fde17dd1e0c4b2c0	u	u	u
 null	none	null	absent	0d9b0e14b61fc8aa	x	x	u
 null	none	null	null	cc0f9580d632372c	x	x	u
@@ -208,6 +253,9 @@ null	none	null	int	170bd8069e6c44ae	x	x	u
 null	none	null	real	7bfd55f1dc4e1393	x	x	u
 null	none	null	name	ef438d31d86fd489	x	x	u
 null	none	null	array	2419242a93887ed8	x	x	u
+null	none	null	zero	1087ecee64bb1e23	x	x	u
+null	none	null	missing	287a3840be89b4a9	x	x	u
+null	none	null	gen	1f5df54c90da013b	x	u	u
 null	none	ref	ref	f4a01cb739ea8f36	e	e	e
 null	none	ref	absent	a5659bdde3049f4c	e	e	u
 null	none	ref	null	fc92d7a60fcd5e8a	e	e	u
@@ -221,6 +269,9 @@ null	none	ref	int	595a077e208def88	e	e	u
 null	none	ref	real	511131d05fcf68b3	e	e	u
 null	none	ref	name	cae70ccdc922257d	e	e	u
 null	none	ref	array	b27ec45d072fa41e	e	e	u
+null	none	ref	zero	51775764585f08a3	e	e	u
+null	none	ref	missing	08871866f81ceddd	e	e	e
+null	none	ref	gen	f6d4d1c112ff794b	e	e	e
 null	none	missing-ref	ref	4cf11c0e24614a6d	u	u	u
 null	none	missing-ref	absent	73d1860f49208247	x	x	u
 null	none	missing-ref	null	a40e682a073ebf79	x	x	u
@@ -234,6 +285,9 @@ null	none	missing-ref	int	9fde2cc35d92d72b	x	x	u
 null	none	missing-ref	real	ee7507a3f093faba	x	x	u
 null	none	missing-ref	name	b709cd4ba709b608	x	x	u
 null	none	missing-ref	array	19564abd8a4d7795	x	x	u
+null	none	missing-ref	zero	1a728c7e213b82aa	x	x	u
+null	none	missing-ref	missing	3331538ae2c3d9e8	x	x	u
+null	none	missing-ref	gen	6b387c03667704d2	x	u	u
 null	none	bool	ref	34da36cd7843c61d	x	u	u
 null	none	bool	absent	d1e0813f370847ff	x	x	u
 null	none	bool	null	c7f7967b33429211	x	x	u
@@ -247,6 +301,9 @@ null	none	bool	int	fe05e9e7bbf5343b	x	x	u
 null	none	bool	real	d70067cf8777f352	x	x	u
 null	none	bool	name	49b6a75314298c80	x	x	u
 null	none	bool	array	94ff88a3722e4be5	x	x	u
+null	none	bool	zero	ed3162a9cc728d62	x	x	u
+null	none	bool	missing	b6b652d77f6af7a0	x	x	u
+null	none	bool	gen	f5b70db3c8c44a2a	x	u	u
 null	none	int	ref	0a46fc41058683bc	x	u	u
 null	none	int	absent	621a4ec1fa8a2bc6	x	x	u
 null	none	int	null	b1d5ef686c36a328	x	x	u
@@ -260,6 +317,9 @@ null	none	int	int	0e5f1993a2daf0ea	x	x	u
 null	none	int	real	3ab4e17a2803609d	x	x	u
 null	none	int	name	ce54be63d6044553	x	x	u
 null	none	int	array	7e357f6d1b550fb4	x	x	u
+null	none	int	zero	d192e25fd4bfff8d	x	x	u
+null	none	int	missing	9ab3dda7ce7950f3	x	x	u
+null	none	int	gen	ffdae4120b929d25	x	u	u
 null	none	real	ref	f2caa6edf59b0a51	x	u	u
 null	none	real	absent	86ae3a1ecd9ddcc7	x	x	u
 null	none	real	null	2e4f75040bed09a5	x	x	u
@@ -273,6 +333,9 @@ null	none	real	int	3f0f644e0863aa93	x	x	u
 null	none	real	real	c735c200bf8373dc	x	x	u
 null	none	real	name	118f0d175241a9c6	x	x	u
 null	none	real	array	f608e0f155363619	x	x	u
+null	none	real	zero	857631659b7f91ac	x	x	u
+null	none	real	missing	44dcf830a49ea5e6	x	x	u
+null	none	real	gen	c7cde612d33206b4	x	u	u
 null	none	string	ref	5dc4b8d52a083eb0	x	u	u
 null	none	string	absent	c9996f7f079a3612	x	x	u
 null	none	string	null	31c41f2f4018b534	x	x	u
@@ -286,6 +349,9 @@ null	none	string	int	3875802f946d895e	x	x	u
 null	none	string	real	e855cf77c9e7fee1	x	x	u
 null	none	string	name	91401644f1e7f16f	x	x	u
 null	none	string	array	1f7d3db12d0dca18	x	x	u
+null	none	string	zero	9372bdbbae02c411	x	x	u
+null	none	string	missing	1426eaf3d4ef2e8f	x	x	u
+null	none	string	gen	c3f7d88db6dc5f99	x	u	u
 null	none	name	ref	e40cea4048a5d62c	x	u	u
 null	none	name	absent	3c265319f8a12732	x	x	u
 null	none	name	null	768041f7e44b8d78	x	x	u
@@ -299,6 +365,9 @@ null	none	name	int	f5cb58446ce24056	x	x	u
 null	none	name	real	352b76c887a632bb	x	x	u
 null	none	name	name	268ad28a8d905155	x	x	u
 null	none	name	array	c26b0f4c32995294	x	x	u
+null	none	name	zero	c6f6f7fbb60692eb	x	x	u
+null	none	name	missing	c4d2ade289e29e35	x	x	u
+null	none	name	gen	02447f87534864d3	x	u	u
 null	none	array	ref	c091fdfd4cc8507d	x	u	u
 null	none	array	absent	7c5a1c9b5c2cdc2f	x	x	u
 null	none	array	null	705300e29689c131	x	x	u
@@ -312,6 +381,9 @@ null	none	array	int	d72cc270bf6483fb	x	x	u
 null	none	array	real	a0aaf554920cb6d6	x	x	u
 null	none	array	name	70acddcad3a77c4c	x	x	u
 null	none	array	array	3c9840b48bc45645	x	x	u
+null	none	array	zero	6908a818adf76d86	x	x	u
+null	none	array	missing	669e772d0ad90dec	x	x	u
+null	none	array	gen	360a45e7d33bc3ae	x	u	u
 null	none	dict	ref	43b3086063821077	x	x	x
 null	none	dict	absent	ef1aed6aa89eb5a9	x	x	u
 null	none	dict	null	1937e3a7b532a6db	x	x	u
@@ -325,6 +397,9 @@ null	none	dict	int	4bc96142a3bd76a5	x	x	u
 null	none	dict	real	e9a3f27ab229f2c6	x	x	u
 null	none	dict	name	4efdf8f1b94c785c	x	x	u
 null	none	dict	array	6834d25c3da551cf	x	x	u
+null	none	dict	zero	eca00417374d0556	x	x	u
+null	none	dict	missing	7128ae0b366882fc	x	x	x
+null	none	dict	gen	8eb80420317fa52e	x	x	x
 null	none	null-null	ref	fb6271186de8d16b	u	u	u
 null	none	null-null	absent	924de2000684f4d1	x	x	u
 null	none	null-null	null	d27c122c362d6497	x	x	u
@@ -338,6 +413,9 @@ null	none	null-null	int	8a2923fd6668a9f5	x	x	u
 null	none	null-null	real	65a31115df2bfe84	x	x	u
 null	none	null-null	name	bc41b75d311d0e46	x	x	u
 null	none	null-null	array	32ec10939f33fd43	x	x	u
+null	none	null-null	zero	30579be789fed274	x	x	u
+null	none	null-null	missing	65f774925a2bfe26	x	x	u
+null	none	null-null	gen	99d72f13daf9c94c	x	u	u
 null	none	ref-null	ref	3b3670eb7cc1627d	u	u	u
 null	none	ref-null	absent	9e000899269d9cf7	x	x	u
 null	none	ref-null	null	39a3c943c73608f1	x	x	u
@@ -351,6 +429,9 @@ null	none	ref-null	int	f97aee806307d713	x	x	u
 null	none	ref-null	real	92b5a00b1f648964	x	x	u
 null	none	ref-null	name	b5f195964f2b92ea	x	x	u
 null	none	ref-null	array	11c700ee7dad8b85	x	x	u
+null	none	ref-null	zero	2a855d581c64d8f4	x	x	u
+null	none	ref-null	missing	9145e76b32760e8a	x	x	u
+null	none	ref-null	gen	e659e29671e0343c	x	u	u
 null	none	null-ref	ref	c3d14a70a2332f9b	e	e	e
 null	none	null-ref	absent	369241366fcc1a75	e	e	u
 null	none	null-ref	null	b2bdc2d7fe73868f	e	e	u
@@ -364,6 +445,9 @@ null	none	null-ref	int	1414fe2e3e128801	e	e	u
 null	none	null-ref	real	55294e8752526bd2	e	e	u
 null	none	null-ref	name	d7c7bf1460618eb0	e	e	u
 null	none	null-ref	array	8975d044d891b083	e	e	u
+null	none	null-ref	zero	fb714edea1ac54e2	e	e	u
+null	none	null-ref	missing	2158f29d50104350	e	e	e
+null	none	null-ref	gen	011744c02cc9056a	e	e	e
 ref	none	absent	ref	73fc7b58404d5d4f	u	u	u
 ref	none	absent	absent	297f86f37037929b	x	x	e
 ref	none	absent	null	d6d398604ed5ff31	x	x	e
@@ -377,6 +461,9 @@ ref	none	absent	int	a6736363513d14c9	x	x	e
 ref	none	absent	real	26d1d5ca8a08d8ce	x	x	e
 ref	none	absent	name	ef439314e6531a02	x	x	e
 ref	none	absent	array	29492114d96b085f	x	x	e
+ref	none	absent	zero	695d2973f131a492	x	x	e
+ref	none	absent	missing	20c1645d25c672ca	x	x	u
+ref	none	absent	gen	04240a4c7e0c39da	x	u	u
 ref	none	null	ref	afab8c0c8eda61cc	u	u	u
 ref	none	null	absent	b5b7d6e636b56f10	x	x	e
 ref	none	null	null	cb2f7de1ad71f666	x	x	e
@@ -390,6 +477,9 @@ ref	none	null	int	e165b216802ac9ee	x	x	e
 ref	none	null	real	fe7500bf47b0b273	x	x	e
 ref	none	null	name	6f9a40a6b550792f	x	x	e
 ref	none	null	array	49fcbb02a760761c	x	x	e
+ref	none	null	zero	888eaa7f11de113f	x	x	e
+ref	none	null	missing	731b1f48a55e1fc7	x	x	u
+ref	none	null	gen	21c6796846ca1157	x	u	u
 ref	none	ref	ref	008bff5a566b4004	e	e	e
 ref	none	ref	absent	63cfb998878bcca0	e	e	e
 ref	none	ref	null	89eaee733326a55a	e	e	e
@@ -403,6 +493,9 @@ ref	none	ref	int	7ce550f8d4f127f2	e	e	e
 ref	none	ref	real	33cc4f0076583be5	e	e	e
 ref	none	ref	name	33b79d94f1bc0a39	e	e	e
 ref	none	ref	array	bf023fc2332cdf34	e	e	e
+ref	none	ref	zero	e826b0fb33a9bda9	e	e	e
+ref	none	ref	missing	af375a1402d8a8c1	e	e	e
+ref	none	ref	gen	2dc2d21a180bb931	e	e	e
 ref	none	missing-ref	ref	58896dfd1f33bb7d	u	u	u
 ref	none	missing-ref	absent	f9d8149842656041	x	x	e
 ref	none	missing-ref	null	91f6bab30d3319cf	x	x	e
@@ -416,6 +509,9 @@ ref	none	missing-ref	int	1e37cbf15e100487	x	x	e
 ref	none	missing-ref	real	328372755858990e	x	x	e
 ref	none	missing-ref	name	db65e563c47ffdea	x	x	e
 ref	none	missing-ref	array	a4a58bc845a930ed	x	x	e
+ref	none	missing-ref	zero	1b4cdae243812c1a	x	x	e
+ref	none	missing-ref	missing	47cd457c85c100b2	x	x	u
+ref	none	missing-ref	gen	6b8a17f5e95afc62	x	u	u
 ref	none	bool	ref	30eb4712075b07dd	x	u	u
 ref	none	bool	absent	66a8d61e3bf16069	x	x	e
 ref	none	bool	null	4c9ad95cd892c4df	x	x	e
@@ -429,6 +525,9 @@ ref	none	bool	int	f30ce03f86b869d7	x	x	e
 ref	none	bool	real	dc7e98a70f14bf9e	x	x	e
 ref	none	bool	name	41ea6578d2bdf7b2	x	x	e
 ref	none	bool	array	587c60dd67cd256d	x	x	e
+ref	none	bool	zero	9a1f78e3c2a12f02	x	x	e
+ref	none	bool	missing	279195422adbe23a	x	x	u
+ref	none	bool	gen	8a833ff32745444a	x	u	u
 ref	none	int	ref	ca6812afe3bd45ba	x	u	u
 ref	none	int	absent	720f03a38431dcfe	x	x	e
 ref	none	int	null	6d16593db6342d24	x	x	e
@@ -442,6 +541,9 @@ ref	none	int	int	9d9b845ddfbd440c	x	x	e
 ref	none	int	real	f4d2144f1ea43c57	x	x	e
 ref	none	int	name	a7d0f5ecbd437413	x	x	e
 ref	none	int	array	dd38c5fb5361cfea	x	x	e
+ref	none	int	zero	eb779fd2490d5dc3	x	x	e
+ref	none	int	missing	a3f4df3abcb8a18b	x	x	u
+ref	none	int	gen	16da291fdb3aa17b	x	u	u
 ref	none	real	ref	3dfbc6fd57d2c7fb	x	u	u
 ref	none	real	absent	92a84c61cf1ad1f7	x	x	e
 ref	none	real	null	471db02db43832a1	x	x	e
@@ -455,6 +557,9 @@ ref	none	real	int	af6b2eda728313d9	x	x	e
 ref	none	real	real	c83b96e479d422ba	x	x	e
 ref	none	real	name	28731c2d9b611b0e	x	x	e
 ref	none	real	array	0a3b895af1bccb8b	x	x	e
+ref	none	real	zero	615f0142746c6d5e	x	x	e
+ref	none	real	missing	e40f979469096376	x	x	u
+ref	none	real	gen	c29174462fc6a506	x	u	u
 ref	none	string	ref	859d100ce345325e	x	u	u
 ref	none	string	absent	36576e53e970edda	x	x	e
 ref	none	string	null	d01757972bb0ed60	x	x	e
@@ -468,6 +573,9 @@ ref	none	string	int	b7dd05a04641e138	x	x	e
 ref	none	string	real	1b72222e5223a1b3	x	x	e
 ref	none	string	name	d207f4fc4c15d3e7	x	x	e
 ref	none	string	array	715f6a6ffa6c93ce	x	x	e
+ref	none	string	zero	85fa94d41fb0e5d7	x	x	e
+ref	none	string	missing	cd371231045be46f	x	x	u
+ref	none	string	gen	c3dd66fb4f7c55df	x	u	u
 ref	none	name	ref	0630072fba751014	x	u	u
 ref	none	name	absent	0e0d5d5158328598	x	x	e
 ref	none	name	null	e4f4ad148981734a	x	x	e
@@ -481,6 +589,9 @@ ref	none	name	int	b92777d3c47698a2	x	x	e
 ref	none	name	real	aa30bf19ff408537	x	x	e
 ref	none	name	name	d2c502906824efa3	x	x	e
 ref	none	name	array	1d23d0c54a88c384	x	x	e
+ref	none	name	zero	59bf802d3252f693	x	x	e
+ref	none	name	missing	163229cd097b956b	x	x	u
+ref	none	name	gen	ce0753755d7571db	x	u	u
 ref	none	array	ref	119d29819b980a99	x	u	u
 ref	none	array	absent	208ae9b928d00a55	x	x	e
 ref	none	array	null	b5c7e6f4ecdf4e83	x	x	e
@@ -494,6 +605,9 @@ ref	none	array	int	29a6f97e1efd731b	x	x	e
 ref	none	array	real	4a2081972e3ba17e	x	x	e
 ref	none	array	name	a91003c37772a0b2	x	x	e
 ref	none	array	array	06658ac39d3f0d89	x	x	e
+ref	none	array	zero	519e7fa3694e8fa2	x	x	e
+ref	none	array	missing	4cfbe8e38038281a	x	x	u
+ref	none	array	gen	e7175af594cab64a	x	u	u
 ref	none	dict	ref	ba5a9d4864dc2cd9	x	x	x
 ref	none	dict	absent	4e53358571809955	x	x	e
 ref	none	dict	null	209fb90eb1d55583	x	x	e
@@ -507,6 +621,9 @@ ref	none	dict	int	2cae164b7ab86d0b	x	x	e
 ref	none	dict	real	7416ec55428eed7c	x	x	e
 ref	none	dict	name	6b6cb437d7afd0c0	x	x	e
 ref	none	dict	array	8369b5ec0dd5d069	x	x	e
+ref	none	dict	zero	45732ffdc7f86a90	x	x	e
+ref	none	dict	missing	124b2840f54ff418	x	x	x
+ref	none	dict	gen	25a895814f9d18a8	x	x	x
 ref	none	null-null	ref	b0340707174d58fb	u	u	u
 ref	none	null-null	absent	bbad3c983412d53f	x	x	e
 ref	none	null-null	null	e01c83ebea5a27e9	x	x	e
@@ -520,6 +637,9 @@ ref	none	null-null	int	02f0128364670b71	x	x	e
 ref	none	null-null	real	1639520a0bc2a7a8	x	x	e
 ref	none	null-null	name	645397b9080fd244	x	x	e
 ref	none	null-null	array	31ba9851177d72ab	x	x	e
+ref	none	null-null	zero	e5710a421f4858f4	x	x	e
+ref	none	null-null	missing	9efe302f22642cfc	x	x	u
+ref	none	null-null	gen	0090d330a2c5196c	x	u	u
 ref	none	ref-null	ref	565c7f9306953513	u	u	u
 ref	none	ref-null	absent	0517143f6397f4af	x	x	e
 ref	none	ref-null	null	4083e7cd81ce790d	x	x	e
@@ -533,6 +653,9 @@ ref	none	ref-null	int	d9750366654615e5	x	x	e
 ref	none	ref-null	real	71c43181b6bcf93e	x	x	e
 ref	none	ref-null	name	b1c0c850091c0dd2	x	x	e
 ref	none	ref-null	array	3309fe2e90492063	x	x	e
+ref	none	ref-null	zero	492a8cd92cbcd6e2	x	x	e
+ref	none	ref-null	missing	59dc92b0d80bd5fa	x	x	u
+ref	none	ref-null	gen	a29ea4d341c6a84a	x	u	u
 ref	none	null-ref	ref	1291c4e932effabd	e	e	e
 ref	none	null-ref	absent	f9dcf1b05352c9a9	e	e	e
 ref	none	null-ref	null	bb6a0a415ece8ebf	e	e	e
@@ -546,6 +669,9 @@ ref	none	null-ref	int	7dab2023084b9a37	e	e	e
 ref	none	null-ref	real	0eac9fdf8ccb6de8	e	e	e
 ref	none	null-ref	name	b65da12cacc920ec	e	e	e
 ref	none	null-ref	array	8362bb32e4e6094d	e	e	e
+ref	none	null-ref	zero	d9b2ad2cd3dd80bc	e	e	e
+ref	none	null-ref	missing	06359cbd81cebcd4	e	e	e
+ref	none	null-ref	gen	7b8d46910a89fa64	e	e	e
 missing-ref	none	absent	ref	42de42d4b453659b	u	u	u
 missing-ref	none	absent	absent	969f01378d2ae3d1	x	x	u
 missing-ref	none	absent	null	71996e0f7be62267	x	x	u
@@ -559,6 +685,9 @@ missing-ref	none	absent	int	5bf7821b140e8e45	x	x	u
 missing-ref	none	absent	real	b0bcb13822f443ae	x	x	u
 missing-ref	none	absent	name	420dc75385bdf400	x	x	u
 missing-ref	none	absent	array	1662071fd371e8d3	x	x	u
+missing-ref	none	absent	zero	c6562e516608123e	x	x	u
+missing-ref	none	absent	missing	f06a6429856126e0	x	x	u
+missing-ref	none	absent	gen	bd7a623a9cf36ef6	x	u	u
 missing-ref	none	null	ref	ec83fe3c06c7a506	u	u	u
 missing-ref	none	null	absent	4936b051b751066c	x	x	u
 missing-ref	none	null	null	9bec921f772d036a	x	x	u
@@ -572,6 +701,9 @@ missing-ref	none	null	int	3f132e4cff12cc98	x	x	u
 missing-ref	none	null	real	299be963b58155d5	x	x	u
 missing-ref	none	null	name	7f77b9ea2b05a6bf	x	x	u
 missing-ref	none	null	array	553257ea3315a0ee	x	x	u
+missing-ref	none	null	zero	6a8cfdb5f4c370e5	x	x	u
+missing-ref	none	null	missing	baafbe4594af2ddf	x	x	u
+missing-ref	none	null	gen	2839a11b1ab647ad	x	u	u
 missing-ref	none	ref	ref	6f6b7b6a557ca770	e	e	e
 missing-ref	none	ref	absent	ad41ced95104b80a	e	e	u
 missing-ref	none	ref	null	14c04b2e6fa30fcc	e	e	u
@@ -585,6 +717,9 @@ missing-ref	none	ref	int	cb6b188e5a484a9e	e	e	u
 missing-ref	none	ref	real	2710443d878068b5	e	e	u
 missing-ref	none	ref	name	4cf91e3508d6f30b	e	e	u
 missing-ref	none	ref	array	f5e254fef0105608	e	e	u
+missing-ref	none	ref	zero	e40b3b3c7f4f1625	e	e	u
+missing-ref	none	ref	missing	92c54a5432d57d6b	e	e	e
+missing-ref	none	ref	gen	8579a14b1708befd	e	e	e
 missing-ref	none	missing-ref	ref	9c0576272d2945fb	u	u	u
 missing-ref	none	missing-ref	absent	05d0505613761901	x	x	u
 missing-ref	none	missing-ref	null	5a0be1c3ae00322f	x	x	u
@@ -598,6 +733,9 @@ missing-ref	none	missing-ref	int	5754f3023f4d641d	x	x	u
 missing-ref	none	missing-ref	real	8e86525eefd4cffc	x	x	u
 missing-ref	none	missing-ref	name	518b3ca38f8eed5e	x	x	u
 missing-ref	none	missing-ref	array	a7ed01a21d399213	x	x	u
+missing-ref	none	missing-ref	zero	1cb19e92f686062c	x	x	u
+missing-ref	none	missing-ref	missing	7329ce272c5eb9be	x	x	u
+missing-ref	none	missing-ref	gen	ca4465d2bdf67844	x	u	u
 missing-ref	none	bool	ref	222cc4e580f59a6b	x	u	u
 missing-ref	none	bool	absent	99d002c8c4bddd89	x	x	u
 missing-ref	none	bool	null	132d59e1d84be517	x	x	u
@@ -611,6 +749,9 @@ missing-ref	none	bool	int	ec94e96438830ded	x	x	u
 missing-ref	none	bool	real	b4462874fc200c44	x	x	u
 missing-ref	none	bool	name	4875dfda268e4ac6	x	x	u
 missing-ref	none	bool	array	161fc56150ec02e3	x	x	u
+missing-ref	none	bool	zero	328aa51220e79694	x	x	u
+missing-ref	none	bool	missing	80ea561342f3c2e6	x	x	u
+missing-ref	none	bool	gen	655aa29203fd6b6c	x	u	u
 missing-ref	none	int	ref	e58230d2100b06ba	x	u	u
 missing-ref	none	int	absent	9de16e5c287b9440	x	x	u
 missing-ref	none	int	null	f837d2414177cffe	x	x	u
@@ -624,6 +765,9 @@ missing-ref	none	int	int	f7bbfc86dac415ec	x	x	u
 missing-ref	none	int	real	c988d3acc664ef2b	x	x	u
 missing-ref	none	int	name	bd5fec3707bfe2d5	x	x	u
 missing-ref	none	int	array	1c1d687ca4309042	x	x	u
+missing-ref	none	int	zero	3e46ae548d59d15b	x	x	u
+missing-ref	none	int	missing	f1bce4bd998585f5	x	x	u
+missing-ref	none	int	gen	d0fb5d3cb6293723	x	u	u
 missing-ref	none	real	ref	5879900a1fa11097	x	u	u
 missing-ref	none	real	absent	385d8665b26b9bc1	x	x	u
 missing-ref	none	real	null	c9697ca18e1018e3	x	x	u
@@ -637,6 +781,9 @@ missing-ref	none	real	int	3f9a8c0cabbed6d5	x	x	u
 missing-ref	none	real	real	c1fd1d3479066a1a	x	x	u
 missing-ref	none	real	name	f4a442d4471b3c40	x	x	u
 missing-ref	none	real	array	65d2106aabfadccf	x	x	u
+missing-ref	none	real	zero	6889adb7fc54102a	x	x	u
+missing-ref	none	real	missing	aa452f9d54cc79e0	x	x	u
+missing-ref	none	real	gen	0aade5a6c2a958c2	x	u	u
 missing-ref	none	string	ref	fadd3cfab3735ef6	x	u	u
 missing-ref	none	string	absent	ded7241304017544	x	x	u
 missing-ref	none	string	null	a58df4ff0b31f902	x	x	u
@@ -650,6 +797,9 @@ missing-ref	none	string	int	f7f54d4e4825fac8	x	x	u
 missing-ref	none	string	real	57abd706f1083167	x	x	u
 missing-ref	none	string	name	f981d63a1d8a38f9	x	x	u
 missing-ref	none	string	array	7cca1653c8ddbeae	x	x	u
+missing-ref	none	string	zero	154576345a023657	x	x	u
+missing-ref	none	string	missing	4a6945129ab08499	x	x	u
+missing-ref	none	string	gen	bea4d8da0710b04f	x	u	u
 missing-ref	none	name	ref	b6164f77f0015b6a	x	u	u
 missing-ref	none	name	absent	a68fa98da0653024	x	x	u
 missing-ref	none	name	null	7a07be6074ceca8e	x	x	u
@@ -663,6 +813,9 @@ missing-ref	none	name	int	baab8e7e3db4f7d0	x	x	u
 missing-ref	none	name	real	27c2079112b27bad	x	x	u
 missing-ref	none	name	name	458b9d370a4f66d3	x	x	u
 missing-ref	none	name	array	d9b05d19f41a9b62	x	x	u
+missing-ref	none	name	zero	6db6a77e3ef8c91d	x	x	u
+missing-ref	none	name	missing	e38031b0300e23b3	x	x	u
+missing-ref	none	name	gen	a11849058ff67595	x	u	u
 missing-ref	none	array	ref	c857f8a551576bcb	x	u	u
 missing-ref	none	array	absent	f712008c9cc54739	x	x	u
 missing-ref	none	array	null	b5b8e134b507ac37	x	x	u
@@ -676,6 +829,9 @@ missing-ref	none	array	int	1168725ee033cd2d	x	x	u
 missing-ref	none	array	real	3316932a78b25f90	x	x	u
 missing-ref	none	array	name	dbdadbabed8af5ca	x	x	u
 missing-ref	none	array	array	0bb6858667d02243	x	x	u
+missing-ref	none	array	zero	5e1d52516bf6b800	x	x	u
+missing-ref	none	array	missing	d0dfde475ffe7f6a	x	x	u
+missing-ref	none	array	gen	68545711edc8bf58	x	u	u
 missing-ref	none	dict	ref	1f9d1d90ec4275f1	x	x	x
 missing-ref	none	dict	absent	9ef6889774bf00df	x	x	u
 missing-ref	none	dict	null	7902bf6de49ff28d	x	x	u
@@ -689,6 +845,9 @@ missing-ref	none	dict	int	b984a23a089afce3	x	x	u
 missing-ref	none	dict	real	b2607671bdd13580	x	x	u
 missing-ref	none	dict	name	f1bcb7b63c49efda	x	x	u
 missing-ref	none	dict	array	e7936be5965be959	x	x	u
+missing-ref	none	dict	zero	82691e98a1962dd0	x	x	u
+missing-ref	none	dict	missing	06329beaeac25dfa	x	x	x
+missing-ref	none	dict	gen	9ec4334098a7e1d8	x	x	x
 missing-ref	none	null-null	ref	75401eef0c33741d	u	u	u
 missing-ref	none	null-null	absent	ed1e4c275e1a3057	x	x	u
 missing-ref	none	null-null	null	7cb3b11a1d040211	x	x	u
@@ -702,6 +861,9 @@ missing-ref	none	null-null	int	b7c914ed42117ab3	x	x	u
 missing-ref	none	null-null	real	032c1e0291be1512	x	x	u
 missing-ref	none	null-null	name	c5aeb09a81919380	x	x	u
 missing-ref	none	null-null	array	b6e82915e761d645	x	x	u
+missing-ref	none	null-null	zero	872baed30925e4c2	x	x	u
+missing-ref	none	null-null	missing	9d0ecf8777838b60	x	x	u
+missing-ref	none	null-null	gen	5eecd04f8351c98a	x	u	u
 missing-ref	none	ref-null	ref	95e5e4e2bd53bf4b	u	u	u
 missing-ref	none	ref-null	absent	e8dd7fb1637b8f71	x	x	u
 missing-ref	none	ref-null	null	72d8ee547c5ded77	x	x	u
@@ -715,6 +877,9 @@ missing-ref	none	ref-null	int	e403101de8024355	x	x	u
 missing-ref	none	ref-null	real	b3fb2b7a79afff32	x	x	u
 missing-ref	none	ref-null	name	918df5e0e11d3cac	x	x	u
 missing-ref	none	ref-null	array	e0cec95c6e5d4183	x	x	u
+missing-ref	none	ref-null	zero	c46dc390371c1082	x	x	u
+missing-ref	none	ref-null	missing	995e45f1a90ec5cc	x	x	u
+missing-ref	none	ref-null	gen	134db29acd88caba	x	u	u
 missing-ref	none	null-ref	ref	ee74f3caf1eddc0d	e	e	e
 missing-ref	none	null-ref	absent	3756719f1a3a0633	e	e	u
 missing-ref	none	null-ref	null	7fc86f4b561aaad9	e	e	u
@@ -728,6 +893,9 @@ missing-ref	none	null-ref	int	ec05889f556efd07	e	e	u
 missing-ref	none	null-ref	real	f9b0852fb14e03c4	e	e	u
 missing-ref	none	null-ref	name	3df3d3c5e0ddc8f6	e	e	u
 missing-ref	none	null-ref	array	a83383ecd706fec5	e	e	u
+missing-ref	none	null-ref	zero	84b7fa8f291c7594	e	e	u
+missing-ref	none	null-ref	missing	796013a359e95916	e	e	e
+missing-ref	none	null-ref	gen	02cf4b7f9a55702c	e	e	e
 bool	none	absent	ref	a123e5a59ff43fe0	u	u	u
 bool	none	absent	absent	b8edf9b39a17b61c	x	x	u
 bool	none	absent	null	1a3c8bf114e738ae	x	x	u
@@ -741,6 +909,9 @@ bool	none	absent	int	b2e22394e461558e	x	x	u
 bool	none	absent	real	b8091dc4629217f9	x	x	u
 bool	none	absent	name	929db25bc7afb075	x	x	u
 bool	none	absent	array	be390d0483a22d38	x	x	u
+bool	none	absent	zero	99b5e4267e0a7c65	x	x	u
+bool	none	absent	missing	23f6b63c1ac30af5	x	x	u
+bool	none	absent	gen	eb0566a596c337fd	x	u	u
 bool	none	null	ref	2142391f2d0b2c2b	u	u	u
 bool	none	null	absent	cf6db67188c3c23f	x	x	u
 bool	none	null	null	b3544dbd529fc8c1	x	x	u
@@ -754,6 +925,9 @@ bool	none	null	int	303433b7cfd1ff61	x	x	u
 bool	none	null	real	f11306ef98a4e6f4	x	x	u
 bool	none	null	name	5045f33c7f6ced38	x	x	u
 bool	none	null	array	498fc8390fd56373	x	x	u
+bool	none	null	zero	19755d6835eb9668	x	x	u
+bool	none	null	missing	876fc83f99dcdcb8	x	x	u
+bool	none	null	gen	45c538930b06c1f0	x	u	u
 bool	none	ref	ref	f7ebf01efffb595b	e	e	e
 bool	none	ref	absent	c1b39c55f6625a47	e	e	u
 bool	none	ref	null	8a84e8a23850ba05	e	e	u
@@ -767,6 +941,9 @@ bool	none	ref	int	fe11f46fdc44bae5	e	e	u
 bool	none	ref	real	1ffcad8f85e12a62	e	e	u
 bool	none	ref	name	2000cb385bfdb4be	e	e	u
 bool	none	ref	array	d1225c082c1b3ad3	e	e	u
+bool	none	ref	zero	50407b0a498a9d8e	e	e	u
+bool	none	ref	missing	4c053f7e4831ab3e	e	e	e
+bool	none	ref	gen	f36a796ba8e16a46	e	e	e
 bool	none	missing-ref	ref	8f117c4d7e60dda2	u	u	u
 bool	none	missing-ref	absent	89442b11567d1666	x	x	u
 bool	none	missing-ref	null	0c638a8df2cbcc90	x	x	u
@@ -780,6 +957,9 @@ bool	none	missing-ref	int	b8085832ddc486f0	x	x	u
 bool	none	missing-ref	real	87a94f625b315f31	x	x	u
 bool	none	missing-ref	name	d166f621ea5ba035	x	x	u
 bool	none	missing-ref	array	28a6d0c8d0a7d55a	x	x	u
+bool	none	missing-ref	zero	585304f0ef16c885	x	x	u
+bool	none	missing-ref	missing	d0ef08f246a77bb5	x	x	u
+bool	none	missing-ref	gen	f400e6feac65997d	x	u	u
 bool	none	bool	ref	86f27176b3a158da	x	u	u
 bool	none	bool	absent	dc90e1892ac4d286	x	x	u
 bool	none	bool	null	dc85b48440e36ae8	x	x	u
@@ -793,6 +973,9 @@ bool	none	bool	int	3d4517d00ef57588	x	x	u
 bool	none	bool	real	21230cc6247a7e29	x	x	u
 bool	none	bool	name	d778ce7770550fc5	x	x	u
 bool	none	bool	array	c1f7815b378e1932	x	x	u
+bool	none	bool	zero	6160e0323c907d75	x	x	u
+bool	none	bool	missing	0ea2a37a8ac4ff45	x	x	u
+bool	none	bool	gen	3b6260faf2b12a4d	x	u	u
 bool	none	int	ref	f1d1186e5fd1bc35	x	u	u
 bool	none	int	absent	a9796e44aae75c79	x	x	u
 bool	none	int	null	8efd36e10017766b	x	x	u
@@ -806,6 +989,9 @@ bool	none	int	int	a3b3b1f264deeb0b	x	x	u
 bool	none	int	real	4e80d51ae4424d70	x	x	u
 bool	none	int	name	a4d985577cea0e14	x	x	u
 bool	none	int	array	ff4303c9d220947d	x	x	u
+bool	none	int	zero	009514684d90f364	x	x	u
+bool	none	int	missing	b6c0d8338773dc94	x	x	u
+bool	none	int	gen	ce176699bf27f84c	x	u	u
 bool	none	real	ref	0a882f7b1e0c9c24	x	u	u
 bool	none	real	absent	f73618aad3c8d290	x	x	u
 bool	none	real	null	97d1209ac1b1b48e	x	x	u
@@ -819,6 +1005,9 @@ bool	none	real	int	0b4f933c44df302e	x	x	u
 bool	none	real	real	5b1586bc9d10477d	x	x	u
 bool	none	real	name	267cbdaa6d24eff9	x	x	u
 bool	none	real	array	0fbf06c1846ddebc	x	x	u
+bool	none	real	zero	7132dcaff1d83b29	x	x	u
+bool	none	real	missing	1c813553ec528279	x	x	u
+bool	none	real	gen	20266d255ecbbcc1	x	u	u
 bool	none	string	ref	2d39aeabc7854669	x	u	u
 bool	none	string	absent	06376049957e1105	x	x	u
 bool	none	string	null	57fb8deedd83db57	x	x	u
@@ -832,6 +1021,9 @@ bool	none	string	int	fb68faa171bf0877	x	x	u
 bool	none	string	real	a4268279ba568d0c	x	x	u
 bool	none	string	name	d09efa6a220279f8	x	x	u
 bool	none	string	array	6dad214ab32f59c1	x	x	u
+bool	none	string	zero	34a67780eb936388	x	x	u
+bool	none	string	missing	c6a37213a1300c78	x	x	u
+bool	none	string	gen	8aef40b1a7df00c0	x	u	u
 bool	none	name	ref	afc7bbb94529bfa3	x	u	u
 bool	none	name	absent	8c8387e4f90b1cd7	x	x	u
 bool	none	name	null	2b9f0e31562d48dd	x	x	u
@@ -845,6 +1037,9 @@ bool	none	name	int	d1b5782fd6f4c43d	x	x	u
 bool	none	name	real	aa6a6e310047c5d0	x	x	u
 bool	none	name	name	2524e2cfbdf5e9b4	x	x	u
 bool	none	name	array	7ad0cddf0eb8765b	x	x	u
+bool	none	name	zero	d8a09bb7c2c50344	x	x	u
+bool	none	name	missing	1b052eb5a61fcd34	x	x	u
+bool	none	name	gen	204e7575f20c063c	x	u	u
 bool	none	array	ref	35b273ec7f8a32be	x	u	u
 bool	none	array	absent	ed33a4f24ea0c61a	x	x	u
 bool	none	array	null	37c08bba24c6de14	x	x	u
@@ -858,6 +1053,9 @@ bool	none	array	int	11017fdaa63edb34	x	x	u
 bool	none	array	real	9a5578261d37b829	x	x	u
 bool	none	array	name	9223349510119125	x	x	u
 bool	none	array	array	45e3eb4fc58f2bb6	x	x	u
+bool	none	array	zero	e34bba14bd6a9175	x	x	u
+bool	none	array	missing	8803807af83b74a5	x	x	u
+bool	none	array	gen	2f35009654f31bcd	x	u	u
 bool	none	dict	ref	495d882217995c1e	x	x	x
 bool	none	dict	absent	6da2d2bd7b9a485a	x	x	u
 bool	none	dict	null	1c30e6245c0765d4	x	x	u
@@ -871,6 +1069,9 @@ bool	none	dict	int	a4f8e6a65dba94f4	x	x	u
 bool	none	dict	real	151e3d10c939f483	x	x	u
 bool	none	dict	name	d27dfb996ce5bfaf	x	x	u
 bool	none	dict	array	8249be316c6446a6	x	x	u
+bool	none	dict	zero	729c114c1e64f91f	x	x	u
+bool	none	dict	missing	fe826fdf5919b62f	x	x	x
+bool	none	dict	gen	be79e1d9fa5db4a7	x	x	x
 bool	none	null-null	ref	045932be99d50b5c	u	u	u
 bool	none	null-null	absent	ac46d4910c639950	x	x	u
 bool	none	null-null	null	1bc8115c3a6035de	x	x	u
@@ -884,6 +1085,9 @@ bool	none	null-null	int	398cf7dfa672bf3e	x	x	u
 bool	none	null-null	real	638a5bdc5ac0743f	x	x	u
 bool	none	null-null	name	8018d8326f347a63	x	x	u
 bool	none	null-null	array	ce88f3a03338afa4	x	x	u
+bool	none	null-null	zero	e106757464e14333	x	x	u
+bool	none	null-null	missing	c8a40ea878ab3de3	x	x	u
+bool	none	null-null	gen	368552a8f4a81fbb	x	u	u
 bool	none	ref-null	ref	a125bb5725d8fb2c	u	u	u
 bool	none	ref-null	absent	440488901295fc58	x	x	u
 bool	none	ref-null	null	ac8156b6b5e29b12	x	x	u
@@ -897,6 +1101,9 @@ bool	none	ref-null	int	2f92f5d11d8eb5b2	x	x	u
 bool	none	ref-null	real	beb3b7a1e0a97029	x	x	u
 bool	none	ref-null	name	35a87f6e2fc390e5	x	x	u
 bool	none	ref-null	array	3110b8edfc769244	x	x	u
+bool	none	ref-null	zero	e4700aeb53ac4095	x	x	u
+bool	none	ref-null	missing	f0f98a004491c365	x	x	u
+bool	none	ref-null	gen	be8d1d0d289c52ed	x	u	u
 bool	none	null-ref	ref	3b7ec103270201da	e	e	e
 bool	none	null-ref	absent	310ee6d3932d0d66	e	e	u
 bool	none	null-ref	null	589d20bd40d20058	e	e	u
@@ -910,6 +1117,9 @@ bool	none	null-ref	int	d7169824c720f9f8	e	e	u
 bool	none	null-ref	real	6b12b0d8c6c4d047	e	e	u
 bool	none	null-ref	name	d64e5433b92931e3	e	e	u
 bool	none	null-ref	array	a9462bfd48b000b2	e	e	u
+bool	none	null-ref	zero	5daa575534db7c93	e	e	u
+bool	none	null-ref	missing	919f5ec5cdf76463	e	e	e
+bool	none	null-ref	gen	1cd6f5beaa3d4ccb	e	e	e
 int	none	absent	ref	7169b23a7a136911	u	u	u
 int	none	absent	absent	2225d50684b1bdfd	x	x	u
 int	none	absent	null	58117c8b54ecb0ff	x	x	u
@@ -923,6 +1133,9 @@ int	none	absent	int	45b2be6bbfa252bf	x	x	u
 int	none	absent	real	1a9bb89a5d93fd70	x	x	u
 int	none	absent	name	3a48042dd3699984	x	x	u
 int	none	absent	array	b1ec9b44fc5416b5	x	x	u
+int	none	absent	zero	11cc90747f29080c	x	x	u
+int	none	absent	missing	976d9c20c56211b8	x	x	u
+int	none	absent	gen	6c3dcb93de851464	x	u	u
 int	none	null	ref	b42c56c0c7db47be	u	u	u
 int	none	null	absent	53a17cc8e01a7122	x	x	u
 int	none	null	null	93f4b6d31ef431ac	x	x	u
@@ -936,6 +1149,9 @@ int	none	null	int	9f94c0a88e34856c	x	x	u
 int	none	null	real	4092faeae5bf1185	x	x	u
 int	none	null	name	7a6301eb74b136d1	x	x	u
 int	none	null	array	1b2cfb04c02dbd4a	x	x	u
+int	none	null	zero	3c383ad7b62d3049	x	x	u
+int	none	null	missing	01a4c17245c7985d	x	x	u
+int	none	null	gen	1073dee0307ed371	x	u	u
 int	none	ref	ref	c94cd9dc0445e532	e	e	e
 int	none	ref	absent	ffcfdb4cc0c95d7e	e	e	u
 int	none	ref	null	12ce2d9e17c51cbc	e	e	u
@@ -949,6 +1165,9 @@ int	none	ref	int	3d64291c0f3a6d7c	e	e	u
 int	none	ref	real	5bfb5ad97927d9c3	e	e	u
 int	none	ref	name	abf4ff36fd4eb267	e	e	u
 int	none	ref	array	492eb40ba2566376	e	e	u
+int	none	ref	zero	a89e733332f9000f	e	e	u
+int	none	ref	missing	c851a2ed8d05a26b	e	e	e
+int	none	ref	gen	062b9227a4074047	e	e	e
 int	none	missing-ref	ref	48a0584e8a86c2af	u	u	u
 int	none	missing-ref	absent	d15a5541359b3f03	x	x	u
 int	none	missing-ref	null	276483f65934d9f5	x	x	u
@@ -962,6 +1181,9 @@ int	none	missing-ref	int	7a0337ee5fa5ed35	x	x	u
 int	none	missing-ref	real	ca24cc536d324e60	x	x	u
 int	none	missing-ref	name	ec774234925f6f2c	x	x	u
 int	none	missing-ref	array	934fbb29c88b755b	x	x	u
+int	none	missing-ref	zero	053d91fbb4152194	x	x	u
+int	none	missing-ref	missing	a89582c565e04588	x	x	u
+int	none	missing-ref	gen	03a2869abdfec00c	x	u	u
 int	none	bool	ref	70e8920be94f68a7	x	u	u
 int	none	bool	absent	237ff050ae1ef0b3	x	x	u
 int	none	bool	null	97e7778362e068ed	x	x	u
@@ -975,6 +1197,9 @@ int	none	bool	int	e4b65d14572551ad	x	x	u
 int	none	bool	real	087ad1d970cffd78	x	x	u
 int	none	bool	name	7746c81a65211a1c	x	x	u
 int	none	bool	array	88e8bfa9562ea04b	x	x	u
+int	none	bool	zero	35ca9d378dc28044	x	x	u
+int	none	bool	missing	e98ac3bd3e5b7a60	x	x	u
+int	none	bool	gen	46e92e5c8c9bafbc	x	u	u
 int	none	int	ref	837351bc8d2f11ac	x	u	u
 int	none	int	absent	81fe72304edf3b80	x	x	u
 int	none	int	null	995f22328301c102	x	x	u
@@ -988,6 +1213,9 @@ int	none	int	int	3789221430a10042	x	x	u
 int	none	int	real	2d03251b6dcb70b1	x	x	u
 int	none	int	name	cc858e64e53cb93d	x	x	u
 int	none	int	array	9b281af9689cc948	x	x	u
+int	none	int	zero	f5484880f59e1ed5	x	x	u
+int	none	int	missing	0e4ddf7547238629	x	x	u
+int	none	int	gen	36ecfbd3460c1b5d	x	u	u
 int	none	real	ref	c65b554651927f71	x	u	u
 int	none	real	absent	e679fa1dae35c60d	x	x	u
 int	none	real	null	cebcf04297d05463	x	x	u
@@ -1001,6 +1229,9 @@ int	none	real	int	ac90244a45666ba3	x	x	u
 int	none	real	real	7c8564bd76d2c880	x	x	u
 int	none	real	name	5aad3698c8fedf14	x	x	u
 int	none	real	array	19efd10b14ebd8e5	x	x	u
+int	none	real	zero	725ec52b7721473c	x	x	u
+int	none	real	missing	a4354e14d0c440a8	x	x	u
+int	none	real	gen	7a23a7edbb2e5c34	x	u	u
 int	none	string	ref	0e3232d132771d18	x	u	u
 int	none	string	absent	174a7b58fe96f594	x	x	u
 int	none	string	null	8054cdeabbb69d06	x	x	u
@@ -1014,6 +1245,9 @@ int	none	string	int	7e163824f48638c6	x	x	u
 int	none	string	real	847f478554b960dd	x	x	u
 int	none	string	name	4beb69e8e1aa85a1	x	x	u
 int	none	string	array	a48bf74962205aac	x	x	u
+int	none	string	zero	f142d51170d81629	x	x	u
+int	none	string	missing	bd287667f8e359c5	x	x	u
+int	none	string	gen	1caff7f08c30f541	x	u	u
 int	none	name	ref	15300d4c1154692a	x	u	u
 int	none	name	absent	429dbdc10bc815ee	x	x	u
 int	none	name	null	8b94b040687250e4	x	x	u
@@ -1027,6 +1261,9 @@ int	none	name	int	5d1291b5f665c124	x	x	u
 int	none	name	real	41b60ebda77611dd	x	x	u
 int	none	name	name	366d89cf95538ff9	x	x	u
 int	none	name	array	11751c8415c9b7a6	x	x	u
+int	none	name	zero	fca968d26de668e1	x	x	u
+int	none	name	missing	f20ad9c551987c65	x	x	u
+int	none	name	gen	1b41401ffb23c6d9	x	u	u
 int	none	array	ref	fca08b5d8277ad13	x	u	u
 int	none	array	absent	7a398b1465b443cf	x	x	u
 int	none	array	null	e7f39862933283a1	x	x	u
@@ -1040,6 +1277,9 @@ int	none	array	int	0a0f61cf5dfc6361	x	x	u
 int	none	array	real	efc01bf00f794088	x	x	u
 int	none	array	name	b70a93200f3b1d3c	x	x	u
 int	none	array	array	6c5bdc171d32f047	x	x	u
+int	none	array	zero	40710104ca5e7684	x	x	u
+int	none	array	missing	94c3d4a4adbda6b0	x	x	u
+int	none	array	gen	5167284d29ed235c	x	u	u
 int	none	dict	ref	94b0e7b0ec00ebf3	x	x	x
 int	none	dict	absent	9d4658b9e545355f	x	x	u
 int	none	dict	null	257ecd4647af5da1	x	x	u
@@ -1053,6 +1293,9 @@ int	none	dict	int	20150570f18459e1	x	x	u
 int	none	dict	real	25091efb054a456e	x	x	u
 int	none	dict	name	9020f16c59365e72	x	x	u
 int	none	dict	array	c501ba4995fa95e7	x	x	u
+int	none	dict	zero	58d8332cc9f5896a	x	x	u
+int	none	dict	missing	b300c2b5e9130386	x	x	x
+int	none	dict	gen	28cda9ecaf211012	x	x	x
 int	none	null-null	ref	33b7602541904ce1	u	u	u
 int	none	null-null	absent	9ef38ade69504cf5	x	x	u
 int	none	null-null	null	f902817a5d99dbdb	x	x	u
@@ -1066,6 +1309,9 @@ int	none	null-null	int	f7d185078887711b	x	x	u
 int	none	null-null	real	05dbf279cda46ad6	x	x	u
 int	none	null-null	name	89cdc337e0750922	x	x	u
 int	none	null-null	array	04850cd82ec2615d	x	x	u
+int	none	null-null	zero	0399c33744fd0d7a	x	x	u
+int	none	null-null	missing	e793e1bc5d52db6e	x	x	u
+int	none	null-null	gen	85046ff95dfc0b82	x	u	u
 int	none	ref-null	ref	df343f33129c6fa5	u	u	u
 int	none	ref-null	absent	24f2e58137011b21	x	x	u
 int	none	ref-null	null	c863138f6145bdcb	x	x	u
@@ -1079,6 +1325,9 @@ int	none	ref-null	int	9aeb69c9ae12b90b	x	x	u
 int	none	ref-null	real	79caa0d999fe11d0	x	x	u
 int	none	ref-null	name	5d7c4efd178a0b94	x	x	u
 int	none	ref-null	array	6ea3f0b232761719	x	x	u
+int	none	ref-null	zero	ef9afbb4b4d52d1c	x	x	u
+int	none	ref-null	missing	67411cb23aa1e958	x	x	u
+int	none	ref-null	gen	e5a3aa406d2aed34	x	u	u
 int	none	null-ref	ref	3607f549de34c2d7	e	e	e
 int	none	null-ref	absent	bd9f7ad1ed9c5213	e	e	u
 int	none	null-ref	null	f7bf716b80daa42d	e	e	u
@@ -1092,6 +1341,9 @@ int	none	null-ref	int	991d934479ea936d	e	e	u
 int	none	null-ref	real	22692a18b37a7e5a	e	e	u
 int	none	null-ref	name	67a389ea5ab9a57e	e	e	u
 int	none	null-ref	array	a63ac1186f292d6b	e	e	u
+int	none	null-ref	zero	c3f104fbbc033ec6	e	e	u
+int	none	null-ref	missing	b4eae55aa66d1142	e	e	e
+int	none	null-ref	gen	70f740485b960f9e	e	e	e
 real	none	absent	ref	2894b9d87942cba8	u	u	u
 real	none	absent	absent	1ac848fd2c405b3a	x	x	u
 real	none	absent	null	f351ecd246039c7c	x	x	u
@@ -1105,6 +1357,9 @@ real	none	absent	int	04db91fa16db56b6	x	x	u
 real	none	absent	real	fe822ef2d626081d	x	x	u
 real	none	absent	name	c91e7664122949e3	x	x	u
 real	none	absent	array	13572265b8f0fc10	x	x	u
+real	none	absent	zero	611adb96684de63d	x	x	u
+real	none	absent	missing	8bb613a461587e93	x	x	u
+real	none	absent	gen	a2cf4c64546fd9c5	x	u	u
 real	none	null	ref	eca12b58fab0fba5	u	u	u
 real	none	null	absent	1cf520f5d3094e87	x	x	u
 real	none	null	null	4075a980139a30b1	x	x	u
@@ -1118,6 +1373,9 @@ real	none	null	int	2cc378da7a27efdb	x	x	u
 real	none	null	real	9d1ca5c33c118566	x	x	u
 real	none	null	name	f0f32e860c4ae514	x	x	u
 real	none	null	array	e6e9665b1cdfdffd	x	x	u
+real	none	null	zero	e3f8a40ac0fdeb46	x	x	u
+real	none	null	missing	54017712fee81004	x	x	u
+real	none	null	gen	e79ed33648e686de	x	u	u
 real	none	ref	ref	6bad8ebe1e61fa33	e	e	e
 real	none	ref	absent	2c626dc96be02321	e	e	u
 real	none	ref	null	9bc10172f83459d7	e	e	u
@@ -1131,6 +1389,9 @@ real	none	ref	int	5bee9746901fe29d	e	e	u
 real	none	ref	real	8b05e9de5cf58796	e	e	u
 real	none	ref	name	19b432c60474b738	e	e	u
 real	none	ref	array	67c957047072e8fb	e	e	u
+real	none	ref	zero	172019680dac7fb6	e	e	u
+real	none	ref	missing	4edd8aa6eb2f1888	e	e	e
+real	none	ref	gen	fe6c35c9a83d151e	e	e	e
 real	none	missing-ref	ref	5176eb451eb630c8	u	u	u
 real	none	missing-ref	absent	17a6e717301b3bca	x	x	u
 real	none	missing-ref	null	a65d80b2e7641774	x	x	u
@@ -1144,6 +1405,9 @@ real	none	missing-ref	int	3b7488b73d6a0d9e	x	x	u
 real	none	missing-ref	real	de3b44f4e0d3b237	x	x	u
 real	none	missing-ref	name	cb6b978d99f4eb5d	x	x	u
 real	none	missing-ref	array	3d263a328682ee70	x	x	u
+real	none	missing-ref	zero	92591272056c60d7	x	x	u
+real	none	missing-ref	missing	453e41eab9fc25ed	x	x	u
+real	none	missing-ref	gen	600f4124341446ff	x	u	u
 real	none	bool	ref	4ed064a4dbb50878	x	u	u
 real	none	bool	absent	7660e500a3403a02	x	x	u
 real	none	bool	null	eb54a2ab1993caec	x	x	u
@@ -1157,6 +1421,9 @@ real	none	bool	int	d15997cb129118ce	x	x	u
 real	none	bool	real	03115b83576edf6f	x	x	u
 real	none	bool	name	f2c6ac3806f06275	x	x	u
 real	none	bool	array	ef199886c7266320	x	x	u
+real	none	bool	zero	058f08d7c1cabe4f	x	x	u
+real	none	bool	missing	40d5fde20d95d4e5	x	x	u
+real	none	bool	gen	52f227bb83aad6f7	x	u	u
 real	none	int	ref	306cba28d8055961	x	u	u
 real	none	int	absent	6999be164d33bc33	x	x	u
 real	none	int	null	956262835f3f01cd	x	x	u
@@ -1170,6 +1437,9 @@ real	none	int	int	79f0d051584d6627	x	x	u
 real	none	int	real	bfb831651cf6b1d8	x	x	u
 real	none	int	name	fca81589be558c76	x	x	u
 real	none	int	array	dea5cc31cba6b5d9	x	x	u
+real	none	int	zero	c7dc390005c059b8	x	x	u
+real	none	int	missing	ae87bd10f44ddd46	x	x	u
+real	none	int	gen	acda7a0e939a3c50	x	u	u
 real	none	real	ref	0518abb3e7db62ac	x	u	u
 real	none	real	absent	e56eefc9304a354a	x	x	u
 real	none	real	null	7861680208ea3b60	x	x	u
@@ -1183,6 +1453,9 @@ real	none	real	int	0e1ecaa185cc32a6	x	x	u
 real	none	real	real	bb9cae4ee60a5f41	x	x	u
 real	none	real	name	c9436d00a9e177c3	x	x	u
 real	none	real	array	a9f8047976d79fb4	x	x	u
+real	none	real	zero	129aec51943d9021	x	x	u
+real	none	real	missing	d17c27debc34c8f3	x	x	u
+real	none	real	gen	15d6bd6e01b72f09	x	u	u
 real	none	string	ref	5a512b93268b2945	x	u	u
 real	none	string	absent	04a67d9a8c18bf1f	x	x	u
 real	none	string	null	ff70ee6eea37fec9	x	x	u
@@ -1196,6 +1469,9 @@ real	none	string	int	0a8a4858e15886bb	x	x	u
 real	none	string	real	58fd2ed15f6e6a8c	x	x	u
 real	none	string	name	4cea828d60b81d92	x	x	u
 real	none	string	array	0da21c381016b1ad	x	x	u
+real	none	string	zero	94fde95261eec46c	x	x	u
+real	none	string	missing	01869fcca46411e2	x	x	u
+real	none	string	gen	ff76b58064e3baf4	x	u	u
 real	none	name	ref	d952e4f8f761d2c1	x	u	u
 real	none	name	absent	b2c8d6be660f461f	x	x	u
 real	none	name	null	4c3ce9f098af7f2d	x	x	u
@@ -1209,6 +1485,9 @@ real	none	name	int	4b9b8c906af9a6d3	x	x	u
 real	none	name	real	742e65c7b7a58bde	x	x	u
 real	none	name	name	75a4dfb29beee170	x	x	u
 real	none	name	array	652d6a7f667e26c9	x	x	u
+real	none	name	zero	2542630011fb81fe	x	x	u
+real	none	name	missing	68f7726d5b18c6c0	x	x	u
+real	none	name	gen	9856ae86a712f526	x	u	u
 real	none	array	ref	a63987f2f8817d78	x	u	u
 real	none	array	absent	7edfa20abf769b72	x	x	u
 real	none	array	null	805d1a690edfbcec	x	x	u
@@ -1222,6 +1501,9 @@ real	none	array	int	c6f3219e0a79c98e	x	x	u
 real	none	array	real	871c3d670349e503	x	x	u
 real	none	array	name	f8620eaf8da29501	x	x	u
 real	none	array	array	2c5328f67a9d8b80	x	x	u
+real	none	array	zero	e16b59813b3b6863	x	x	u
+real	none	array	missing	5e4f941225be3dd1	x	x	u
+real	none	array	gen	032520b5ece12bcb	x	u	u
 real	none	dict	ref	90c01fb2db92edea	x	x	x
 real	none	dict	absent	b801ae264c080414	x	x	u
 real	none	dict	null	faa2ddaa30813b9e	x	x	u
@@ -1235,6 +1517,9 @@ real	none	dict	int	fa6d8aa1d6db26d0	x	x	u
 real	none	dict	real	3af0b5e6601c7563	x	x	u
 real	none	dict	name	1d9651ea783af7e1	x	x	u
 real	none	dict	array	db1fc1e16e773da2	x	x	u
+real	none	dict	zero	cc08b8f7b28aadc3	x	x	u
+real	none	dict	missing	9c5441a5b5a54291	x	x	x
+real	none	dict	gen	02d37cfbac3a06db	x	x	x
 real	none	null-null	ref	1f8a804e7016f18e	u	u	u
 real	none	null-null	absent	297df57c18bd92fc	x	x	u
 real	none	null-null	null	b1aee99f190af2ca	x	x	u
@@ -1248,6 +1533,9 @@ real	none	null-null	int	f5d5e62d21a0c3a0	x	x	u
 real	none	null-null	real	a43e88062e021bf9	x	x	u
 real	none	null-null	name	8306245c9e8da073	x	x	u
 real	none	null-null	array	632ccd322f2e67a6	x	x	u
+real	none	null-null	zero	ff9ba65259179499	x	x	u
+real	none	null-null	missing	15b65442ff0c9ac3	x	x	u
+real	none	null-null	gen	07ce48b1128a0111	x	u	u
 real	none	ref-null	ref	c5893521a39a3a18	u	u	u
 real	none	ref-null	absent	b704f7a00e49535a	x	x	u
 real	none	ref-null	null	850d845e3b3b8eec	x	x	u
@@ -1261,6 +1549,9 @@ real	none	ref-null	int	89d83788cf8f8f86	x	x	u
 real	none	ref-null	real	afdc5e0bba012d49	x	x	u
 real	none	ref-null	name	a3f355258b85a157	x	x	u
 real	none	ref-null	array	aecabb04372fc200	x	x	u
+real	none	ref-null	zero	f0823e6d8b53ce29	x	x	u
+real	none	ref-null	missing	292de5ef6bba1687	x	x	u
+real	none	ref-null	gen	ac5a75bfc634cdd1	x	u	u
 real	none	null-ref	ref	34ce84da8878326e	e	e	e
 real	none	null-ref	absent	de71db8965bf1f70	e	e	u
 real	none	null-ref	null	9b9f36648058b6d2	e	e	u
@@ -1274,6 +1565,9 @@ real	none	null-ref	int	f742782af55a421c	e	e	u
 real	none	null-ref	real	b7cb87c83f5a57ef	e	e	u
 real	none	null-ref	name	622064789f3daca5	e	e	u
 real	none	null-ref	array	13faf6cd1ca0b9d6	e	e	u
+real	none	null-ref	zero	6771b6aad6fd22cf	e	e	u
+real	none	null-ref	missing	9e6d9e1f7ab27595	e	e	e
+real	none	null-ref	gen	8ed84f5ad58711f7	e	e	e
 string	none	absent	ref	e17ac1e547844f0d	u	u	u
 string	none	absent	absent	88ca384c248b55e9	x	x	u
 string	none	absent	null	4f8166d98f62a0c3	x	x	u
@@ -1287,6 +1581,9 @@ string	none	absent	int	536fddbecb3fc143	x	x	u
 string	none	absent	real	6a4740bc190930ac	x	x	u
 string	none	absent	name	bad474bf026fca28	x	x	u
 string	none	absent	array	b968a4d3528f9085	x	x	u
+string	none	absent	zero	8a130a69862b5178	x	x	u
+string	none	absent	missing	7d9f7749c10519c8	x	x	u
+string	none	absent	gen	f735c2dc1cbdb7f0	x	u	u
 string	none	null	ref	fd93212e699b2596	u	u	u
 string	none	null	absent	5f312bf8986e695a	x	x	u
 string	none	null	null	556eeb3d8be16eb4	x	x	u
@@ -1300,6 +1597,9 @@ string	none	null	int	39159fb428fb3034	x	x	u
 string	none	null	real	9d481955341b4e61	x	x	u
 string	none	null	name	58189f259c78d725	x	x	u
 string	none	null	array	8a80e990d9a54f9e	x	x	u
+string	none	null	zero	3344b9d48779cbb5	x	x	u
+string	none	null	missing	08bb07f66c594e05	x	x	u
+string	none	null	gen	b94c9026e423ea9d	x	u	u
 string	none	ref	ref	219e5ad53ae00066	e	e	e
 string	none	ref	absent	0e2def3a4042b942	e	e	u
 string	none	ref	null	08019aa185a3f218	e	e	u
@@ -1313,6 +1613,9 @@ string	none	ref	int	f607c02e7867be98	e	e	u
 string	none	ref	real	28bc10b3cd9742a7	e	e	u
 string	none	ref	name	cf82d37504fbf4b3	e	e	u
 string	none	ref	array	306bfee2639c49de	e	e	u
+string	none	ref	zero	56448a958421b763	e	e	u
+string	none	ref	missing	a2819a4fe1ecc853	e	e	e
+string	none	ref	gen	8306706eaa1428db	e	e	e
 string	none	missing-ref	ref	684be250f3672c87	u	u	u
 string	none	missing-ref	absent	42d64d0eb39bd4bb	x	x	u
 string	none	missing-ref	null	e7a84fe6d5ee36bd	x	x	u
@@ -1326,6 +1629,9 @@ string	none	missing-ref	int	1fe69e6758a2b43d	x	x	u
 string	none	missing-ref	real	075a48c00d476984	x	x	u
 string	none	missing-ref	name	8ed52e0ef65ad848	x	x	u
 string	none	missing-ref	array	8a930f0a5015093f	x	x	u
+string	none	missing-ref	zero	70a1d535e9aac6b8	x	x	u
+string	none	missing-ref	missing	88f74fcd2a7b5868	x	x	u
+string	none	missing-ref	gen	d0a94aa2f7159d50	x	u	u
 string	none	bool	ref	0d71df79416649df	x	u	u
 string	none	bool	absent	caaae8a33f3119fb	x	x	u
 string	none	bool	null	dd1620b993505c15	x	x	u
@@ -1339,6 +1645,9 @@ string	none	bool	int	c0bcd530306a1d95	x	x	u
 string	none	bool	real	8944fe03f99ea09c	x	x	u
 string	none	bool	name	ba47d8717d7ce3f8	x	x	u
 string	none	bool	array	2dca6b94d9e68eb7	x	x	u
+string	none	bool	zero	a04c54cd067be988	x	x	u
+string	none	bool	missing	59556c7b3aa42558	x	x	u
+string	none	bool	gen	5c21d6e180d59dc0	x	u	u
 string	none	int	ref	76879dc183e40468	x	u	u
 string	none	int	absent	618546d81daf53ec	x	x	u
 string	none	int	null	9152fa85fa9a8396	x	x	u
@@ -1352,6 +1661,9 @@ string	none	int	int	f8aa121312f9c816	x	x	u
 string	none	int	real	5d57b9b9ba5cb89d	x	x	u
 string	none	int	name	2c7e03e8f7a6ebe1	x	x	u
 string	none	int	array	498e002638b95090	x	x	u
+string	none	int	zero	e9e8ee0ddb4ca491	x	x	u
+string	none	int	missing	adc0ab57f38308c1	x	x	u
+string	none	int	gen	e354db883e872e79	x	u	u
 string	none	real	ref	1dab77a9599491b1	x	u	u
 string	none	real	absent	8f7bd233b6d36cbd	x	x	u
 string	none	real	null	5f92a0b07f7fde63	x	x	u
@@ -1365,6 +1677,9 @@ string	none	real	int	184cb3a4697f56e3	x	x	u
 string	none	real	real	353c3d1a6d0cde10	x	x	u
 string	none	real	name	63a216c862a3592c	x	x	u
 string	none	real	array	5dc07a0c8627ca49	x	x	u
+string	none	real	zero	74b81e5dada1e23c	x	x	u
+string	none	real	missing	41340c0674e7820c	x	x	u
+string	none	real	gen	55afc73faa2630d4	x	u	u
 string	none	string	ref	142e1a11270173dc	x	u	u
 string	none	string	absent	a0a17eecc3794038	x	x	u
 string	none	string	null	b45d22e17a6961b2	x	x	u
@@ -1378,6 +1693,9 @@ string	none	string	int	6d1735d56468da32	x	x	u
 string	none	string	real	bbb538125d72b199	x	x	u
 string	none	string	name	b8da96a7a1531fc5	x	x	u
 string	none	string	array	ae48a9fbc1ee7ab4	x	x	u
+string	none	string	zero	fe54bfd4a1313275	x	x	u
+string	none	string	missing	bbc400875c232c25	x	x	u
+string	none	string	gen	2833912d18b7c9cd	x	u	u
 string	none	name	ref	da0fdd6d72ba832e	x	u	u
 string	none	name	absent	d487487a958e3392	x	x	u
 string	none	name	null	561205edaa45eb50	x	x	u
@@ -1391,6 +1709,9 @@ string	none	name	int	4e538aae142750d0	x	x	u
 string	none	name	real	935436511a31237d	x	x	u
 string	none	name	name	cc45b66eb6edc241	x	x	u
 string	none	name	array	ff6c1405d32f0766	x	x	u
+string	none	name	zero	970a2603c2819d31	x	x	u
+string	none	name	missing	e8dd677b8da11661	x	x	u
+string	none	name	gen	6d086b826c74dca9	x	u	u
 string	none	array	ref	a2fdf3c729dc3853	x	u	u
 string	none	array	absent	8e6c10c44988b57f	x	x	u
 string	none	array	null	001a715b4d2c2e21	x	x	u
@@ -1404,6 +1725,9 @@ string	none	array	int	f85bf61bb70d93a1	x	x	u
 string	none	array	real	49affd8de32e93fc	x	x	u
 string	none	array	name	992c5968b80d6cf8	x	x	u
 string	none	array	array	231965bfae22da8b	x	x	u
+string	none	array	zero	1d058aa7782d9f68	x	x	u
+string	none	array	missing	a975b1dc550629d8	x	x	u
+string	none	array	gen	33e5781558b57720	x	u	u
 string	none	dict	ref	fab31ddc42126c53	x	x	x
 string	none	dict	absent	0abbf33527e106df	x	x	u
 string	none	dict	null	f25a1d93da40aa81	x	x	u
@@ -1417,6 +1741,9 @@ string	none	dict	int	e0604320cd047701	x	x	u
 string	none	dict	real	682961b32d03464e	x	x	u
 string	none	dict	name	f4956469c22ce86a	x	x	u
 string	none	dict	array	ef480a49f784361b	x	x	u
+string	none	dict	zero	def19b10343e74ba	x	x	u
+string	none	dict	missing	53c5595a9cf4d4ca	x	x	x
+string	none	dict	gen	8ef73f2d12ecd5c2	x	x	x
 string	none	null-null	ref	4976e11a0ae71b49	u	u	u
 string	none	null-null	absent	3d39c41ba6d50a1d	x	x	u
 string	none	null-null	null	64470a11d5c6ad53	x	x	u
@@ -1430,6 +1757,9 @@ string	none	null-null	int	a76afedfad0572d3	x	x	u
 string	none	null-null	real	ba401f3c5d26f61a	x	x	u
 string	none	null-null	name	3fad6e6a5692c10e	x	x	u
 string	none	null-null	array	96923c0d900aa451	x	x	u
+string	none	null-null	zero	760fb0b900e9dabe	x	x	u
+string	none	null-null	missing	c0b3c8ed8c00362e	x	x	u
+string	none	null-null	gen	7bf0d94f912e5786	x	u	u
 string	none	ref-null	ref	13f8d65f0327def9	u	u	u
 string	none	ref-null	absent	ca06811461e33c65	x	x	u
 string	none	ref-null	null	c44ffecf1f767077	x	x	u
@@ -1443,6 +1773,9 @@ string	none	ref-null	int	192e7893df2008f7	x	x	u
 string	none	ref-null	real	73465820c65bf9dc	x	x	u
 string	none	ref-null	name	dcb34e8a47fbd098	x	x	u
 string	none	ref-null	array	66505d53de0fcc11	x	x	u
+string	none	ref-null	zero	df59c48f470acca8	x	x	u
+string	none	ref-null	missing	55bc8db4d649eaf8	x	x	u
+string	none	ref-null	gen	1c8cffa7fe4f94a0	x	u	u
 string	none	null-ref	ref	0cd66ec09e8ad19f	e	e	e
 string	none	null-ref	absent	603539557d0caf5b	e	e	u
 string	none	null-ref	null	080c2a02c096ccc5	e	e	u
@@ -1456,6 +1789,9 @@ string	none	null-ref	int	5ceaa3c780406545	e	e	u
 string	none	null-ref	real	ff47a3ee5a56e602	e	e	u
 string	none	null-ref	name	4bf89e432cd9c8ee	e	e	u
 string	none	null-ref	array	fdd79d52c2297137	e	e	u
+string	none	null-ref	zero	cd2e2b66c67a773e	e	e	u
+string	none	null-ref	missing	5c94a698096207ce	e	e	e
+string	none	null-ref	gen	92a4acb9e4189af6	e	e	e
 name	none	absent	ref	adc67bc3f9941945	u	u	u
 name	none	absent	absent	dfaa13498ea5458b	x	x	u
 name	none	absent	null	5f31239532f30a2d	x	x	u
@@ -1469,6 +1805,9 @@ name	none	absent	int	0c7f2d0907262fd3	x	x	u
 name	none	absent	real	3fed4ab549661b70	x	x	u
 name	none	absent	name	c371ec013f1f36fa	x	x	u
 name	none	absent	array	cac1188e790e9149	x	x	u
+name	none	absent	zero	47e6cc279dc47940	x	x	u
+name	none	absent	missing	edaf0833b3209666	x	x	u
+name	none	absent	gen	343c6654763b4308	x	u	u
 name	none	null	ref	76dd60989b7f4110	u	u	u
 name	none	null	absent	db216889e61ec97e	x	x	u
 name	none	null	null	da007425bceff7a8	x	x	u
@@ -1482,6 +1821,9 @@ name	none	null	int	fa36a66047ba6a56	x	x	u
 name	none	null	real	c606798ab6e8d427	x	x	u
 name	none	null	name	d76058699f8c10d9	x	x	u
 name	none	null	array	5922fcb4e9f2210c	x	x	u
+name	none	null	zero	cf7ec1bd3dc9fbb7	x	x	u
+name	none	null	missing	7d90219d8dae816d	x	x	u
+name	none	null	gen	ea560acb7e4ac44f	x	u	u
 name	none	ref	ref	6d0f197afd2d7a76	e	e	e
 name	none	ref	absent	2679a3743a7b9cc8	e	e	u
 name	none	ref	null	ef43b407fe01cd3e	e	e	u
@@ -1495,6 +1837,9 @@ name	none	ref	int	d4bf35d055e887f0	e	e	u
 name	none	ref	real	92380c0bf8c70513	e	e	u
 name	none	ref	name	8c35895236b0b3c9	e	e	u
 name	none	ref	array	677723e0a006ac5a	e	e	u
+name	none	ref	zero	b5c47b63dbde4dc3	e	e	u
+name	none	ref	missing	b98728c3886a7f95	e	e	e
+name	none	ref	gen	01c092a7cb5c84cb	e	e	e
 name	none	missing-ref	ref	5b45b4b36c500d75	u	u	u
 name	none	missing-ref	absent	882d2ecaf2d6c8a3	x	x	u
 name	none	missing-ref	null	51fab7cf496ae5dd	x	x	u
@@ -1508,6 +1853,9 @@ name	none	missing-ref	int	6616e794faf97a0b	x	x	u
 name	none	missing-ref	real	e3d3f2edb5ad7c4e	x	x	u
 name	none	missing-ref	name	5a4e17eecf3e6548	x	x	u
 name	none	missing-ref	array	95eee2bc8b1f5bd1	x	x	u
+name	none	missing-ref	zero	7161d59781d589fe	x	x	u
+name	none	missing-ref	missing	c6ebe6421474491c	x	x	u
+name	none	missing-ref	gen	746914c5331f71e6	x	u	u
 name	none	bool	ref	d30956056c48054d	x	u	u
 name	none	bool	absent	abeb03d160ef81fb	x	x	u
 name	none	bool	null	9c5523bbb51a50d5	x	x	u
@@ -1521,6 +1869,9 @@ name	none	bool	int	f4ba7dccfa64e2c3	x	x	u
 name	none	bool	real	05e9e6a5db9b58de	x	x	u
 name	none	bool	name	57e03887efd6e6c0	x	x	u
 name	none	bool	array	2cb86bbb5df32e81	x	x	u
+name	none	bool	zero	3508ffd193d1cf6e	x	x	u
+name	none	bool	missing	b555d60efbf7d83c	x	x	u
+name	none	bool	gen	e27d10abca57aef6	x	u	u
 name	none	int	ref	7be6d6cf764c3e1c	x	u	u
 name	none	int	absent	a59f25c3c235a18a	x	x	u
 name	none	int	null	6cb6f2c09062c614	x	x	u
@@ -1534,6 +1885,9 @@ name	none	int	int	e744a042772f7cc2	x	x	u
 name	none	int	real	c7ed2c00f647b2cd	x	x	u
 name	none	int	name	55ab1fc60fb13007	x	x	u
 name	none	int	array	f012f65784655018	x	x	u
+name	none	int	zero	e6328c32086a90bd	x	x	u
+name	none	int	missing	082e508582a7c36b	x	x	u
+name	none	int	gen	b91194ee9a869ff5	x	u	u
 name	none	real	ref	28d473ff3ea3bf35	x	u	u
 name	none	real	absent	5704ab61c0c10c2f	x	x	u
 name	none	real	null	bc4742bd8ad5693d	x	x	u
@@ -1547,6 +1901,9 @@ name	none	real	int	4f780be71c83a537	x	x	u
 name	none	real	real	f86f1edd6da2fdc0	x	x	u
 name	none	real	name	d2cbe25d60da942e	x	x	u
 name	none	real	array	827dcd422d345a39	x	x	u
+name	none	real	zero	0ea8241d9ced72d0	x	x	u
+name	none	real	missing	86591cb49d63194a	x	x	u
+name	none	real	gen	61060ce4c91e5b78	x	u	u
 name	none	string	ref	f238f782628db3b8	x	u	u
 name	none	string	absent	d42d04173eacf236	x	x	u
 name	none	string	null	958841ebfec33660	x	x	u
@@ -1560,6 +1917,9 @@ name	none	string	int	97b537ccb0ac673e	x	x	u
 name	none	string	real	c5dd98015f229441	x	x	u
 name	none	string	name	d6561ba0b319187b	x	x	u
 name	none	string	array	f412b067d17d046c	x	x	u
+name	none	string	zero	fbfee2f3e09c2271	x	x	u
+name	none	string	missing	3b5d1e1e7aa464b7	x	x	u
+name	none	string	gen	8fcab1ae6e3d87d9	x	u	u
 name	none	name	ref	9765039ed2fe8298	x	u	u
 name	none	name	absent	349f7d55cdd3a5aa	x	x	u
 name	none	name	null	1569ea1a47001b20	x	x	u
@@ -1573,6 +1933,9 @@ name	none	name	int	d77f0087b6726692	x	x	u
 name	none	name	real	3000fcc90da50d03	x	x	u
 name	none	name	name	e255bf6f03a994b1	x	x	u
 name	none	name	array	ef27bdcfc2906e24	x	x	u
+name	none	name	zero	6ef4a51946050db3	x	x	u
+name	none	name	missing	6e4941f389bc2c25	x	x	u
+name	none	name	gen	cf726d4ec5bd9d7b	x	u	u
 name	none	array	ref	8eb2e16cad7cd4fd	x	u	u
 name	none	array	absent	34fc437a91cb92fb	x	x	u
 name	none	array	null	7343195084b211a5	x	x	u
@@ -1586,6 +1949,9 @@ name	none	array	int	f9a21b0c4325f5e3	x	x	u
 name	none	array	real	888124fdf0d9788a	x	x	u
 name	none	array	name	047c4f6437c58134	x	x	u
 name	none	array	array	619b62b28ce323c1	x	x	u
+name	none	array	zero	6c70c2cadcb0b2ba	x	x	u
+name	none	array	missing	91a1c08a837d60e0	x	x	u
+name	none	array	gen	acf0ec38918ef402	x	u	u
 name	none	dict	ref	09260ae7476002bb	x	x	x
 name	none	dict	absent	95bc5e61e97bdd91	x	x	u
 name	none	dict	null	ccf21d64aea03af3	x	x	u
@@ -1599,6 +1965,9 @@ name	none	dict	int	fcfa362f8f8cbec9	x	x	u
 name	none	dict	real	ddfdef9080631dba	x	x	u
 name	none	dict	name	e1f5b4276ad91b94	x	x	u
 name	none	dict	array	ceea8b9b69dea0df	x	x	u
+name	none	dict	zero	e290fb786daae10a	x	x	u
+name	none	dict	missing	9eec2886b2ac36a0	x	x	x
+name	none	dict	gen	853b7ac34b315802	x	x	x
 name	none	null-null	ref	1fb5174b89b97c83	u	u	u
 name	none	null-null	absent	0bc26a7361cb720d	x	x	u
 name	none	null-null	null	0a8a421b1f3fd11b	x	x	u
@@ -1612,6 +1981,9 @@ name	none	null-null	int	1ca4896560f0d505	x	x	u
 name	none	null-null	real	f1570f53776f8028	x	x	u
 name	none	null-null	name	12007012ef3ded06	x	x	u
 name	none	null-null	array	493fdfa907841eaf	x	x	u
+name	none	null-null	zero	bde873bb2227f318	x	x	u
+name	none	null-null	missing	8ff2aac6e687b30a	x	x	u
+name	none	null-null	gen	e47ee7b0e246cfb0	x	u	u
 name	none	ref-null	ref	081cdbc8cb63a165	u	u	u
 name	none	ref-null	absent	422a281e12380d7b	x	x	u
 name	none	ref-null	null	d123c9847287bd4d	x	x	u
@@ -1625,6 +1997,9 @@ name	none	ref-null	int	ca689d7b03f12ca3	x	x	u
 name	none	ref-null	real	c691979d6c3f0d74	x	x	u
 name	none	ref-null	name	e93918d42746e616	x	x	u
 name	none	ref-null	array	ec21021635342e19	x	x	u
+name	none	ref-null	zero	53e3875339888284	x	x	u
+name	none	ref-null	missing	b848a5919c80aed2	x	x	u
+name	none	ref-null	gen	4fcf7aadda6480ac	x	u	u
 name	none	null-ref	ref	d543f685468ee847	e	e	e
 name	none	null-ref	absent	3130c6856b8d6475	e	e	u
 name	none	null-ref	null	b0401ddb6b2110af	e	e	u
@@ -1638,6 +2013,9 @@ name	none	null-ref	int	c5493b181d62ea1d	e	e	u
 name	none	null-ref	real	16f5e2bbe4b6bebe	e	e	u
 name	none	null-ref	name	41eca1d0dd68b640	e	e	u
 name	none	null-ref	array	3224c65e6589fd6b	e	e	u
+name	none	null-ref	zero	f82ac25e638d8fce	e	e	u
+name	none	null-ref	missing	6606b2d14c44d41c	e	e	e
+name	none	null-ref	gen	140d5d6db74f10d6	e	e	e
 array	none	absent	ref	14faf8c308965f5c	u	u	u
 array	none	absent	absent	2f62ef0c6941ac68	x	x	u
 array	none	absent	null	781e9deb0e89b3f2	x	x	u
@@ -1651,6 +2029,9 @@ array	none	absent	int	203942d19b718712	x	x	u
 array	none	absent	real	83897a0fc5a78f65	x	x	u
 array	none	absent	name	534f6dc7a38ef429	x	x	u
 array	none	absent	array	5a3bfd4cc8f47a80	x	x	u
+array	none	absent	zero	20961b60d20a5c31	x	x	u
+array	none	absent	missing	48ecfe268601ca2d	x	x	u
+array	none	absent	gen	f18ff22f54413b69	x	u	u
 array	none	null	ref	9002ad5ce737359b	u	u	u
 array	none	null	absent	8a9c41c730742bef	x	x	u
 array	none	null	null	fc922c9a620dd821	x	x	u
@@ -1664,6 +2045,9 @@ array	none	null	int	67bbd75043f80101	x	x	u
 array	none	null	real	81957a1cdec488f0	x	x	u
 array	none	null	name	811e9e9daa02dd2c	x	x	u
 array	none	null	array	7249185f364ae6f7	x	x	u
+array	none	null	zero	29d6cf44f482af44	x	x	u
+array	none	null	missing	b12be534582c37a8	x	x	u
+array	none	null	gen	79555bedb343fd6c	x	u	u
 array	none	ref	ref	7342dea23480d62f	e	e	e
 array	none	ref	absent	b22101aaf9c923ab	e	e	u
 array	none	ref	null	b7ccca71731d1201	e	e	u
@@ -1677,6 +2061,9 @@ array	none	ref	int	d1553cf64674e1a1	e	e	u
 array	none	ref	real	ba1c6279ea67f816	e	e	u
 array	none	ref	name	245c05946f44133a	e	e	u
 array	none	ref	array	4c49960e5819e903	e	e	u
+array	none	ref	zero	49dba8884dd7cbc2	e	e	u
+array	none	ref	missing	ca54cfd9c5628d3e	e	e	e
+array	none	ref	gen	842fe436535b967a	e	e	e
 array	none	missing-ref	ref	5fadbe7ee501b322	u	u	u
 array	none	missing-ref	absent	413af6569fc9e8c6	x	x	u
 array	none	missing-ref	null	48b8f5782f1bc8e0	x	x	u
@@ -1690,6 +2077,9 @@ array	none	missing-ref	int	69ccfbf958f12b80	x	x	u
 array	none	missing-ref	real	a98494aad2292015	x	x	u
 array	none	missing-ref	name	ded64b548f6ab9b1	x	x	u
 array	none	missing-ref	array	e6717d201fab3bbe	x	x	u
+array	none	missing-ref	zero	6cd5ca5d8cfacab9	x	x	u
+array	none	missing-ref	missing	f0ccfd4512d125dd	x	x	u
+array	none	missing-ref	gen	ae7660658b80e971	x	u	u
 array	none	bool	ref	f1ae537c805ee9da	x	u	u
 array	none	bool	absent	d3d2f92c41f01696	x	x	u
 array	none	bool	null	ffeff0595b844c78	x	x	u
@@ -1703,6 +2093,9 @@ array	none	bool	int	bfe85f03c6cba9d8	x	x	u
 array	none	bool	real	9b9a5a1b0138e92d	x	x	u
 array	none	bool	name	82e89434647777a1	x	x	u
 array	none	bool	array	0c4156bbc62196ae	x	x	u
+array	none	bool	zero	a9889b73d2349849	x	x	u
+array	none	bool	missing	738094ca505690d5	x	x	u
+array	none	bool	gen	1ebb3c001b22e8e1	x	u	u
 array	none	int	ref	200c6b2d449fa5e1	x	u	u
 array	none	int	absent	db20bc96855c6d15	x	x	u
 array	none	int	null	8df202ad678c520f	x	x	u
@@ -1716,6 +2109,9 @@ array	none	int	int	1e7c53d0feba53ef	x	x	u
 array	none	int	real	e82ac8e217c88bfc	x	x	u
 array	none	int	name	808e52ae55135a38	x	x	u
 array	none	int	array	b3db9a394fd9cf7d	x	x	u
+array	none	int	zero	bfb92070169f40b0	x	x	u
+array	none	int	missing	5126541535178614	x	x	u
+array	none	int	gen	3604c387175631f8	x	u	u
 array	none	real	ref	f2932ecf3016121c	x	u	u
 array	none	real	absent	7aa4d034956b8518	x	x	u
 array	none	real	null	6245271f1ac57746	x	x	u
@@ -1729,6 +2125,9 @@ array	none	real	int	ff23796b716a0da6	x	x	u
 array	none	real	real	01b83e42d00b2995	x	x	u
 array	none	real	name	f07ae8bac0da2059	x	x	u
 array	none	real	array	d3370e19cbfa3290	x	x	u
+array	none	real	zero	fe110e297789ec81	x	x	u
+array	none	real	missing	1c9530c1b208293d	x	x	u
+array	none	real	gen	df7e6c1a2669e019	x	u	u
 array	none	string	ref	38b64fdea30603bd	x	u	u
 array	none	string	absent	77287397d7caa0f9	x	x	u
 array	none	string	null	68ada0d3cd112a93	x	x	u
@@ -1742,6 +2141,9 @@ array	none	string	int	6981955885d16a73	x	x	u
 array	none	string	real	4b386d4453b75e98	x	x	u
 array	none	string	name	b4be05d3e922168c	x	x	u
 array	none	string	array	c46ff80748b8c6b1	x	x	u
+array	none	string	zero	7d375dfa57fb32b4	x	x	u
+array	none	string	missing	f5d62ff025f5f660	x	x	u
+array	none	string	gen	bcf8f7d6e8b9c0cc	x	u	u
 array	none	name	ref	c61e23ae094bdd67	x	u	u
 array	none	name	absent	9948a3f26a4fa55b	x	x	u
 array	none	name	null	54a5e97d0b8d7c29	x	x	u
@@ -1755,6 +2157,9 @@ array	none	name	int	9b391d298210f849	x	x	u
 array	none	name	real	c5bf592ec6fabc38	x	x	u
 array	none	name	name	82c077cf4d642184	x	x	u
 array	none	name	array	fe4248317906f573	x	x	u
+array	none	name	zero	db6615135fe8c88c	x	x	u
+array	none	name	missing	f36c4cee26225b20	x	x	u
+array	none	name	gen	0f3e2f6981cdfa44	x	u	u
 array	none	array	ref	85ff4d31d023a336	x	u	u
 array	none	array	absent	5ad67c072381a9a2	x	x	u
 array	none	array	null	de605b5e88710b2c	x	x	u
@@ -1768,6 +2173,9 @@ array	none	array	int	1267ec90a96aa88c	x	x	u
 array	none	array	real	144c7d1946b86ddd	x	x	u
 array	none	array	name	88d4269cd532b561	x	x	u
 array	none	array	array	b82e01d8d8ac44fa	x	x	u
+array	none	array	zero	5612d38d550af309	x	x	u
+array	none	array	missing	51457c2463d451a5	x	x	u
+array	none	array	gen	84ed3096671f03a1	x	u	u
 array	none	dict	ref	9f2dbc0b35615bc6	x	x	x
 array	none	dict	absent	5e38240907dd6da2	x	x	u
 array	none	dict	null	1f6154b7ec9c219c	x	x	u
@@ -1781,6 +2189,9 @@ array	none	dict	int	c0fc27e0f71672fc	x	x	u
 array	none	dict	real	2af0ee789b08e39b	x	x	u
 array	none	dict	name	e7d760721ee2157f	x	x	u
 array	none	dict	array	b1ce18e9bde94dca	x	x	u
+array	none	dict	zero	aa1839296de44bd7	x	x	u
+array	none	dict	missing	a80339367600faf3	x	x	x
+array	none	dict	gen	652774132cd99c3f	x	x	x
 array	none	null-null	ref	d3deae841daf6c5c	u	u	u
 array	none	null-null	absent	406601c807f5f510	x	x	u
 array	none	null-null	null	1e49cc0bcb0df2ce	x	x	u
@@ -1794,6 +2205,9 @@ array	none	null-null	int	8df08f48986348ee	x	x	u
 array	none	null-null	real	d7a7e9354a7485a3	x	x	u
 array	none	null-null	name	f4db276c0e70e18f	x	x	u
 array	none	null-null	array	e46a9970ece00bd8	x	x	u
+array	none	null-null	zero	423c87d0e6f010a7	x	x	u
+array	none	null-null	missing	195c0f613cf2111b	x	x	u
+array	none	null-null	gen	2ac3d9ef38d0c24f	x	u	u
 array	none	ref-null	ref	c2418c3a083589d0	u	u	u
 array	none	ref-null	absent	a8eb49d9203b6fcc	x	x	u
 array	none	ref-null	null	43490ea58dbd31ee	x	x	u
@@ -1807,6 +2221,9 @@ array	none	ref-null	int	f849dbc97922c04e	x	x	u
 array	none	ref-null	real	cc62673d1b6a6c45	x	x	u
 array	none	ref-null	name	5ae5ae301b4226b9	x	x	u
 array	none	ref-null	array	f6ceb14a840c1944	x	x	u
+array	none	ref-null	zero	19cbf7a15ed4fc01	x	x	u
+array	none	ref-null	missing	b1e397a8e86a7d4d	x	x	u
+array	none	ref-null	gen	0b4cf954a94c8d79	x	u	u
 array	none	null-ref	ref	cd8fdca462ff678a	e	e	e
 array	none	null-ref	absent	56ecfd104ae15676	e	e	u
 array	none	null-ref	null	e2ba08553ba2d0f8	e	e	u
@@ -1820,6 +2237,9 @@ array	none	null-ref	int	1b02f1a9c6a7d2d8	e	e	u
 array	none	null-ref	real	c2b23062f7044e27	e	e	u
 array	none	null-ref	name	d570d724d5b45c0b	e	e	u
 array	none	null-ref	array	86a0a6ad410c8e8e	e	e	u
+array	none	null-ref	zero	a94ecd4f9512d293	e	e	u
+array	none	null-ref	missing	90ffebffe103d0af	e	e	e
+array	none	null-ref	gen	02558c5dbd0b1ecb	e	e	e
 dict	none	absent	ref	4dd065f4d1cadc86	u	u	u
 dict	none	absent	absent	14dc592170a25f64	x	x	x
 dict	none	absent	null	92971586613cd822	x	x	x
@@ -1833,6 +2253,9 @@ dict	none	absent	int	186df7bc44adfe18	x	x	x
 dict	none	absent	real	2c836676db674403	x	x	x
 dict	none	absent	name	4a6d7a651763378d	x	x	x
 dict	none	absent	array	2ffbf445688d1ebe	x	x	x
+dict	none	absent	zero	87f19f3c3ba3c633	x	x	x
+dict	none	absent	missing	147547079c70924d	x	x	u
+dict	none	absent	gen	90a67117900b43ab	x	u	u
 dict	none	null	ref	7de54a91d18380fb	u	u	u
 dict	none	null	absent	1fae0efb8d812af9	x	x	x
 dict	none	null	null	4ea1a7651813ad8f	x	x	x
@@ -1846,6 +2269,9 @@ dict	none	null	int	8e847fa9219c33a5	x	x	x
 dict	none	null	real	17d243e947858808	x	x	x
 dict	none	null	name	501840d93250f13a	x	x	x
 dict	none	null	array	ca12fe6f636ffde3	x	x	x
+dict	none	null	zero	175e9f9c758e1f78	x	x	x
+dict	none	null	missing	20a46a4d00db99fa	x	x	u
+dict	none	null	gen	b3d42fba2d63c060	x	u	u
 dict	none	ref	ref	ccef89a39cf5f2bd	e	e	e
 dict	none	ref	absent	da7e8faa6349a12f	e	e	x
 dict	none	ref	null	9888364ae70e9659	e	e	x
@@ -1859,6 +2285,9 @@ dict	none	ref	int	b888dc61fdbab7f3	e	e	x
 dict	none	ref	real	c65bc561ba7af188	e	e	x
 dict	none	ref	name	46da9dea37711c36	e	e	x
 dict	none	ref	array	c2b06b3749d4cd35	e	e	x
+dict	none	ref	zero	979f977758dfab18	e	e	x
+dict	none	ref	missing	19ed729c4d646cf6	e	e	e
+dict	none	ref	gen	d77f839ca3198850	e	e	e
 dict	none	missing-ref	ref	fc5b6395bc321a06	u	u	u
 dict	none	missing-ref	absent	2db8caa80a70f9f4	x	x	x
 dict	none	missing-ref	null	078075cc17f8778a	x	x	x
@@ -1872,6 +2301,9 @@ dict	none	missing-ref	int	a1aa62cbabb9ecf0	x	x	x
 dict	none	missing-ref	real	15aef148e5172149	x	x	x
 dict	none	missing-ref	name	9a1b435bc4da4dd3	x	x	x
 dict	none	missing-ref	array	1181b34495ff025e	x	x	x
+dict	none	missing-ref	zero	9459795a15f5c619	x	x	x
+dict	none	missing-ref	missing	7863f08d53a86613	x	x	u
+dict	none	missing-ref	gen	bb70a0ed15da0c71	x	u	u
 dict	none	bool	ref	ea3b4d685afdf996	x	u	u
 dict	none	bool	absent	10abc60084fcbd1c	x	x	x
 dict	none	bool	null	4e9984c63e468e12	x	x	x
@@ -1885,6 +2317,9 @@ dict	none	bool	int	3868ce66abf5caa0	x	x	x
 dict	none	bool	real	48b3c858b676e571	x	x	x
 dict	none	bool	name	e3a920292c311c1b	x	x	x
 dict	none	bool	array	9aae61aa4c5d70ce	x	x	x
+dict	none	bool	zero	8e004b3853881d61	x	x	x
+dict	none	bool	missing	070f5034023ddddb	x	x	u
+dict	none	bool	gen	fae68ad0ab8d37f9	x	u	u
 dict	none	int	ref	dda83cfe7f82721f	x	u	u
 dict	none	int	absent	c3cd71ffcd1e944d	x	x	x
 dict	none	int	null	68325a5f39a8bef3	x	x	x
@@ -1898,6 +2333,9 @@ dict	none	int	int	4d459f26e418ecd9	x	x	x
 dict	none	int	real	fc345732fb157896	x	x	x
 dict	none	int	name	1210aef1ced913a8	x	x	x
 dict	none	int	array	0c2baf950f3a0767	x	x	x
+dict	none	int	zero	7ad14239939c6b66	x	x	x
+dict	none	int	missing	4287008c414457e8	x	x	u
+dict	none	int	gen	b6cb0cd385f4616e	x	u	u
 dict	none	real	ref	3b41284c9f2e91f2	x	u	u
 dict	none	real	absent	cb8b21af23e5e6d4	x	x	x
 dict	none	real	null	45ea28e5756b276e	x	x	x
@@ -1911,6 +2349,9 @@ dict	none	real	int	24d42c45d2a92028	x	x	x
 dict	none	real	real	8c89b7ee0a5cd33f	x	x	x
 dict	none	real	name	e6542b2d16ba90cd	x	x	x
 dict	none	real	array	28de21ba59940dea	x	x	x
+dict	none	real	zero	766d10b9ac61782f	x	x	x
+dict	none	real	missing	5d0e1c5c6dfb0d0d	x	x	u
+dict	none	real	gen	f463a93a0625fc07	x	u	u
 dict	none	string	ref	5d3bbfe07174338b	x	u	u
 dict	none	string	absent	691f3d6a80ff0d31	x	x	x
 dict	none	string	null	887bf01365cfcdc7	x	x	x
@@ -1924,6 +2365,9 @@ dict	none	string	int	abbb6f515f2714f5	x	x	x
 dict	none	string	real	29dd4b7c06003202	x	x	x
 dict	none	string	name	a7cff24920fc1c4c	x	x	x
 dict	none	string	array	8188efd8d7d29003	x	x	x
+dict	none	string	zero	26d2a4e0b2333c52	x	x	x
+dict	none	string	missing	c798e1e5aceb8f0c	x	x	u
+dict	none	string	gen	49b1ed4a1c3f618a	x	u	u
 dict	none	name	ref	03bac1b5493cc0cf	x	u	u
 dict	none	name	absent	e99565d7eb040e11	x	x	x
 dict	none	name	null	9f4cf315e2a8ba43	x	x	x
@@ -1937,6 +2381,9 @@ dict	none	name	int	bf3fa27581d1435d	x	x	x
 dict	none	name	real	2c1f3ae4d1c21be0	x	x	x
 dict	none	name	name	1dce8f2ac38227be	x	x	x
 dict	none	name	array	5ff13ecfa1269b07	x	x	x
+dict	none	name	zero	1d34cac53bb79370	x	x	x
+dict	none	name	missing	ad890b9458804cfe	x	x	u
+dict	none	name	gen	ded8378619e85f48	x	u	u
 dict	none	array	ref	b2c4cd89e6859b16	x	u	u
 dict	none	array	absent	be1326a1ba35286c	x	x	x
 dict	none	array	null	f3a11a2d5faae812	x	x	x
@@ -1950,6 +2397,9 @@ dict	none	array	int	695239a3fdf62140	x	x	x
 dict	none	array	real	60de82aadbb0063d	x	x	x
 dict	none	array	name	20adfd770a3a6ecf	x	x	x
 dict	none	array	array	3913157ca33b6d4e	x	x	x
+dict	none	array	zero	4e7b73a9085f63cd	x	x	x
+dict	none	array	missing	eecf5b22b533a88f	x	x	u
+dict	none	array	gen	32ff4ef5e38dfa45	x	u	u
 dict	none	dict	ref	a9383cabf128e144	x	x	x
 dict	none	dict	absent	c5f27216b255927a	x	x	x
 dict	none	dict	null	19b1ccb2a5b931a0	x	x	x
@@ -1963,6 +2413,9 @@ dict	none	dict	int	143bb5e6bcb5f2ce	x	x	x
 dict	none	dict	real	87048de663d596cd	x	x	x
 dict	none	dict	name	ab499295b989347f	x	x	x
 dict	none	dict	array	7f70b517a297ba6c	x	x	x
+dict	none	dict	zero	4b58d5179fe896fd	x	x	x
+dict	none	dict	missing	cc528a6dc3789cbf	x	x	x
+dict	none	dict	gen	8efa7f759c6d6525	x	x	x
 dict	none	null-null	ref	5439c060cb714eb0	u	u	u
 dict	none	null-null	absent	f50c54ab9740ed12	x	x	x
 dict	none	null-null	null	7b8adfbcb2615664	x	x	x
@@ -1976,6 +2429,9 @@ dict	none	null-null	int	242cbd3c5d0e567e	x	x	x
 dict	none	null-null	real	6f66ad51942d3597	x	x	x
 dict	none	null-null	name	bdc3aa70f8b3292d	x	x	x
 dict	none	null-null	array	b18fa5dbcb4484b8	x	x	x
+dict	none	null-null	zero	c2f74686d94945a7	x	x	x
+dict	none	null-null	missing	af0a0958cab9b36d	x	x	u
+dict	none	null-null	gen	c3d9e45f0a0668ef	x	u	u
 dict	none	ref-null	ref	335b81166d4fa8b6	u	u	u
 dict	none	ref-null	absent	839dfadb83c6ba44	x	x	x
 dict	none	ref-null	null	4b7e84735fcefc32	x	x	x
@@ -1989,6 +2445,9 @@ dict	none	ref-null	int	06acc28958651128	x	x	x
 dict	none	ref-null	real	3b4c7da7f6616317	x	x	x
 dict	none	ref-null	name	093c3be6a8fdee19	x	x	x
 dict	none	ref-null	array	69b7e3daec997c6e	x	x	x
+dict	none	ref-null	zero	e0d367bf0c606c07	x	x	x
+dict	none	ref-null	missing	43bfc489fa494059	x	x	u
+dict	none	ref-null	gen	4916bed0aa0babff	x	u	u
 dict	none	null-ref	ref	da8817a623d6d500	e	e	e
 dict	none	null-ref	absent	ec2362585db57a5e	e	e	x
 dict	none	null-ref	null	ceb42045eded944c	e	e	x
@@ -2002,6 +2461,9 @@ dict	none	null-ref	int	25bb6f7c0c6a33a2	e	e	x
 dict	none	null-ref	real	796724ed59aef571	e	e	x
 dict	none	null-ref	name	3f09e322a72ce14b	e	e	x
 dict	none	null-ref	array	df2d452b0cd22858	e	e	x
+dict	none	null-ref	zero	1c1609eb94953d61	e	e	x
+dict	none	null-ref	missing	901b77608afb968b	e	e	e
+dict	none	null-ref	gen	caec3cb7e11174f9	e	e	e
 null-null	none	absent	ref	9a4fc10b0d30364a	u	u	u
 null-null	none	absent	absent	859ed3909b60312e	x	x	u
 null-null	none	absent	null	3b2e22f6c1cc4884	x	x	u
@@ -2015,6 +2477,9 @@ null-null	none	absent	int	f24c4fe9e54558a4	x	x	u
 null-null	none	absent	real	41a71cc4a99b44d7	x	x	u
 null-null	none	absent	name	ee23d61938eac1b3	x	x	u
 null-null	none	absent	array	a34e07797a7b73a6	x	x	u
+null-null	none	absent	zero	a5b5968e37b4d49b	x	x	u
+null-null	none	absent	missing	93b52e7348f58f7f	x	x	u
+null-null	none	absent	gen	9d365604e1fb3173	x	u	u
 null-null	none	null	ref	c84cfed864e3fb29	u	u	u
 null-null	none	null	absent	bb1e9b18f1ef9c85	x	x	u
 null-null	none	null	null	cc9bd016c9fdf64b	x	x	u
@@ -2028,6 +2493,9 @@ null-null	none	null	int	d45afc85c7be082b	x	x	u
 null-null	none	null	real	517eacbe8f975516	x	x	u
 null-null	none	null	name	782d3cf7aa487bda	x	x	u
 null-null	none	null	array	8e0161f71457302d	x	x	u
+null-null	none	null	zero	b0fe59819421b1f2	x	x	u
+null-null	none	null	missing	9c86b6f4f0c9e9ae	x	x	u
+null-null	none	null	gen	9de34b7ccf12649a	x	u	u
 null-null	none	ref	ref	557cbe7746bff505	e	e	e
 null-null	none	ref	absent	75057f19ce350679	e	e	u
 null-null	none	ref	null	87763bbb3d5948eb	e	e	u
@@ -2041,6 +2509,9 @@ null-null	none	ref	int	818326d19a115b0b	e	e	u
 null-null	none	ref	real	251854f69ad5c9f0	e	e	u
 null-null	none	ref	name	6d549890412e9f8c	e	e	u
 null-null	none	ref	array	28f776ace16cd6f1	e	e	u
+null-null	none	ref	zero	682fb5194055f994	e	e	u
+null-null	none	ref	missing	2a26eae0c2c1e938	e	e	e
+null-null	none	ref	gen	d74ec7f214cb3b4c	e	e	e
 null-null	none	missing-ref	ref	7add2b572e368474	u	u	u
 null-null	none	missing-ref	absent	93de0daa7569c960	x	x	u
 null-null	none	missing-ref	null	5128b5d1baa8a5c6	x	x	u
@@ -2054,6 +2525,9 @@ null-null	none	missing-ref	int	ccec5117e931a9e6	x	x	u
 null-null	none	missing-ref	real	5c9caef586690287	x	x	u
 null-null	none	missing-ref	name	14b1922d26b9691b	x	x	u
 null-null	none	missing-ref	array	3d07a09280c19db8	x	x	u
+null-null	none	missing-ref	zero	3d8dcd2cf774b2c3	x	x	u
+null-null	none	missing-ref	missing	ed0805f7d5d4a1af	x	x	u
+null-null	none	missing-ref	gen	1ed5c7a2a3364a5b	x	u	u
 null-null	none	bool	ref	8bfa3db8ec71786c	x	u	u
 null-null	none	bool	absent	3d03a0e481fa9270	x	x	u
 null-null	none	bool	null	23ffebd7e88c143e	x	x	u
@@ -2067,6 +2541,9 @@ null-null	none	bool	int	1ed4d46fac57d11e	x	x	u
 null-null	none	bool	real	149ba1e1750c4b7f	x	x	u
 null-null	none	bool	name	f5381a2efbe1c10b	x	x	u
 null-null	none	bool	array	e4a4cce8f41b55e8	x	x	u
+null-null	none	bool	zero	3465a67343aee993	x	x	u
+null-null	none	bool	missing	4931df8bf923b847	x	x	u
+null-null	none	bool	gen	5167cb805908d3cb	x	u	u
 null-null	none	int	ref	9aca70f90c80954b	x	u	u
 null-null	none	int	absent	d5ac0fe33309f907	x	x	u
 null-null	none	int	null	580810fcbade2765	x	x	u
@@ -2080,6 +2557,9 @@ null-null	none	int	int	1652c3a071fbdcc5	x	x	u
 null-null	none	int	real	4a006018bc1770ea	x	x	u
 null-null	none	int	name	dea63050eca392be	x	x	u
 null-null	none	int	array	9d9a537ff5c8240f	x	x	u
+null-null	none	int	zero	05bae12bf4855216	x	x	u
+null-null	none	int	missing	71902f38fc49a842	x	x	u
+null-null	none	int	gen	9d6f983e850580fe	x	u	u
 null-null	none	real	ref	973c666b40d6414a	x	u	u
 null-null	none	real	absent	da4a8a94bb04699e	x	x	u
 null-null	none	real	null	8c76e3e53ded8260	x	x	u
@@ -2093,6 +2573,9 @@ null-null	none	real	int	947874d07f3542c0	x	x	u
 null-null	none	real	real	0df65a7fb2a23747	x	x	u
 null-null	none	real	name	584688b8487e59a3	x	x	u
 null-null	none	real	array	310a71af980a32f6	x	x	u
+null-null	none	real	zero	06f14879f48eb36b	x	x	u
+null-null	none	real	missing	6474bd804f41f3cf	x	x	u
+null-null	none	real	gen	ccef94b0001ae7e3	x	u	u
 null-null	none	string	ref	da06104b6e08194f	x	u	u
 null-null	none	string	absent	cc0dcb1f4313fb43	x	x	u
 null-null	none	string	null	fa847ca9f8a7a9c1	x	x	u
@@ -2106,6 +2589,9 @@ null-null	none	string	int	849b78129f7cf621	x	x	u
 null-null	none	string	real	97ae3496e3af1cde	x	x	u
 null-null	none	string	name	c183672d791f763a	x	x	u
 null-null	none	string	array	ca226c83866917db	x	x	u
+null-null	none	string	zero	2ce527c929130ae2	x	x	u
+null-null	none	string	missing	a1e57ca19e09ea46	x	x	u
+null-null	none	string	gen	9862858f166b4cfa	x	u	u
 null-null	none	name	ref	d1bb56861630341d	x	u	u
 null-null	none	name	absent	49984888c324c029	x	x	u
 null-null	none	name	null	5d757619b7acc4f3	x	x	u
@@ -2119,6 +2605,9 @@ null-null	none	name	int	4862473db57c7293	x	x	u
 null-null	none	name	real	1790898159311a3e	x	x	u
 null-null	none	name	name	8f2188e5e9d046f2	x	x	u
 null-null	none	name	array	0d150f33768745a1	x	x	u
+null-null	none	name	zero	a3541794461430fa	x	x	u
+null-null	none	name	missing	3ab981ab83b2e346	x	x	u
+null-null	none	name	gen	12819f7a0543cb32	x	u	u
 null-null	none	array	ref	c516ae4394c6ea90	x	u	u
 null-null	none	array	absent	0f0c02d79808a234	x	x	u
 null-null	none	array	null	82ba067506bfe81a	x	x	u
@@ -2132,6 +2621,9 @@ null-null	none	array	int	464b8b6cbe3e7d7a	x	x	u
 null-null	none	array	real	1048d4ce88a9baaf	x	x	u
 null-null	none	array	name	7ebbc95acfaf944b	x	x	u
 null-null	none	array	array	b2f10d68a9b1340c	x	x	u
+null-null	none	array	zero	ef1a349f7ab253d3	x	x	u
+null-null	none	array	missing	754030a21251f017	x	x	u
+null-null	none	array	gen	c030830fe3d3960b	x	u	u
 null-null	none	dict	ref	512ad8f2b1bcf420	x	x	x
 null-null	none	dict	absent	07337dc85c628b34	x	x	u
 null-null	none	dict	null	f23a9362cfbb730a	x	x	u
@@ -2145,6 +2637,9 @@ null-null	none	dict	int	ba5bcb97c87b8bea	x	x	u
 null-null	none	dict	real	c45ee55c1b1b2b69	x	x	u
 null-null	none	dict	name	788a9e6731914b55	x	x	u
 null-null	none	dict	array	e7874f77d2838d5c	x	x	u
+null-null	none	dict	zero	b9c502b93d41bc8d	x	x	u
+null-null	none	dict	missing	5472a2d9dad999e1	x	x	x
+null-null	none	dict	gen	26ecf8faea25c995	x	x	x
 null-null	none	null-null	ref	bc48530183aef3ca	u	u	u
 null-null	none	null-null	absent	5b5b38e2b860a836	x	x	u
 null-null	none	null-null	null	5821da1b918caf08	x	x	u
@@ -2158,6 +2653,9 @@ null-null	none	null-null	int	13759c4932a108a8	x	x	u
 null-null	none	null-null	real	bfea8a47a494a251	x	x	u
 null-null	none	null-null	name	0aeb89ddfcddb1e5	x	x	u
 null-null	none	null-null	array	b3047063f387b39e	x	x	u
+null-null	none	null-null	zero	a564932d7317535d	x	x	u
+null-null	none	null-null	missing	e0fe5352fc9b5a69	x	x	u
+null-null	none	null-null	gen	4245b4eb71518c25	x	u	u
 null-null	none	ref-null	ref	8bf218c80e3aecb6	u	u	u
 null-null	none	ref-null	absent	ef3af7e80b119c7a	x	x	u
 null-null	none	ref-null	null	a33648aefdd8cbe8	x	x	u
@@ -2171,6 +2669,9 @@ null-null	none	ref-null	int	289d00d62a279148	x	x	u
 null-null	none	ref-null	real	ecfa92d488b62ef7	x	x	u
 null-null	none	ref-null	name	727b4e1daf9bdf83	x	x	u
 null-null	none	ref-null	array	2db55de6fbfbfd72	x	x	u
+null-null	none	ref-null	zero	53e9f459e30c6deb	x	x	u
+null-null	none	ref-null	missing	72b186048c2b505f	x	x	u
+null-null	none	ref-null	gen	683e62d69a6653c3	x	u	u
 null-null	none	null-ref	ref	3d423b109608f31c	e	e	e
 null-null	none	null-ref	absent	24c6f3f6853f56d0	e	e	u
 null-null	none	null-ref	null	9cc56c7b8e19aabe	e	e	u
@@ -2184,6 +2685,9 @@ null-null	none	null-ref	int	a922587a2fa4859e	e	e	u
 null-null	none	null-ref	real	0f68064f5b0e88dd	e	e	u
 null-null	none	null-ref	name	c3ac3af2ca92d919	e	e	u
 null-null	none	null-ref	array	cc2f91377a92d4c8	e	e	u
+null-null	none	null-ref	zero	1aba69c69afebd01	e	e	u
+null-null	none	null-ref	missing	18fff22ffb480b45	e	e	e
+null-null	none	null-ref	gen	c79fdc8677279c59	e	e	e
 ref-null	none	absent	ref	20035027af47eb98	u	u	u
 ref-null	none	absent	absent	670e0a9ead341ab6	x	x	u
 ref-null	none	absent	null	fedbf979beac8e80	x	x	u
@@ -2197,6 +2701,9 @@ ref-null	none	absent	int	f2d59f3aead8f2be	x	x	u
 ref-null	none	absent	real	e5b1d389f7634f39	x	x	u
 ref-null	none	absent	name	100da0f7bed029eb	x	x	u
 ref-null	none	absent	array	1e673df626cea894	x	x	u
+ref-null	none	absent	zero	ea40edd125a52ee9	x	x	u
+ref-null	none	absent	missing	e647837164f021ff	x	x	u
+ref-null	none	absent	gen	5f9b144aa1979d71	x	u	u
 ref-null	none	null	ref	fe48435e9dae89f9	u	u	u
 ref-null	none	null	absent	a062ca709bf43377	x	x	u
 ref-null	none	null	null	40a8f53ce2af79b1	x	x	u
@@ -2210,6 +2717,9 @@ ref-null	none	null	int	b9b353c458be446f	x	x	u
 ref-null	none	null	real	9a629c1f18e1e7aa	x	x	u
 ref-null	none	null	name	bd4f5f86fa8444c4	x	x	u
 ref-null	none	null	array	f0ae7c2d24646ded	x	x	u
+ref-null	none	null	zero	947d6ffd6232945a	x	x	u
+ref-null	none	null	missing	93717de0632f6ba0	x	x	u
+ref-null	none	null	gen	15487a0cfb63f832	x	u	u
 ref-null	none	ref	ref	4de7599b998efcaf	e	e	e
 ref-null	none	ref	absent	d8ed63e07d152f91	e	e	u
 ref-null	none	ref	null	49fde9963eba28f7	e	e	u
@@ -2223,6 +2733,9 @@ ref-null	none	ref	int	007b88982ac90af9	e	e	u
 ref-null	none	ref	real	c7d1fba5ece8bd3e	e	e	u
 ref-null	none	ref	name	7b3425de7145fd54	e	e	u
 ref-null	none	ref	array	3011f5555489298b	e	e	u
+ref-null	none	ref	zero	e2f9b845217bbe4e	e	e	u
+ref-null	none	ref	missing	0132ffea241bcf48	e	e	e
+ref-null	none	ref	gen	ddc815e3a0167ed6	e	e	e
 ref-null	none	missing-ref	ref	c95c69ff661d7168	u	u	u
 ref-null	none	missing-ref	absent	d53d98f08c7c642e	x	x	u
 ref-null	none	missing-ref	null	62ae554f062e4d90	x	x	u
@@ -2236,6 +2749,9 @@ ref-null	none	missing-ref	int	db0161839d9d20d6	x	x	u
 ref-null	none	missing-ref	real	9945f249bafa2087	x	x	u
 ref-null	none	missing-ref	name	a496876837d73a31	x	x	u
 ref-null	none	missing-ref	array	ab75fd06dadb2afc	x	x	u
+ref-null	none	missing-ref	zero	c14955d6699556d7	x	x	u
+ref-null	none	missing-ref	missing	74c77bcddc04ee9d	x	x	u
+ref-null	none	missing-ref	gen	36014c959e1b0edf	x	u	u
 ref-null	none	bool	ref	f75fdda2c31dfd40	x	u	u
 ref-null	none	bool	absent	2f0497e11e735166	x	x	u
 ref-null	none	bool	null	c81a2dc691d73e88	x	x	u
@@ -2249,6 +2765,9 @@ ref-null	none	bool	int	d1ac21d733b967ee	x	x	u
 ref-null	none	bool	real	2b43f874cc9ab137	x	x	u
 ref-null	none	bool	name	1ed59862c1440b49	x	x	u
 ref-null	none	bool	array	97563b4290185f4c	x	x	u
+ref-null	none	bool	zero	3fb9783989085a27	x	x	u
+ref-null	none	bool	missing	d9193d0e2b134b1d	x	x	u
+ref-null	none	bool	gen	34f8c588f4d1ffcf	x	u	u
 ref-null	none	int	ref	1c2ed1563f484f1d	x	u	u
 ref-null	none	int	absent	1b94e07138c61bfb	x	x	u
 ref-null	none	int	null	c410215d9f4cd155	x	x	u
@@ -2262,6 +2781,9 @@ ref-null	none	int	int	f2ea1f80de2d5ad3	x	x	u
 ref-null	none	int	real	32dba13f10e661c0	x	x	u
 ref-null	none	int	name	a4c5022c370cc06a	x	x	u
 ref-null	none	int	array	59bb1802ab34e7a1	x	x	u
+ref-null	none	int	zero	6d28a9215d917250	x	x	u
+ref-null	none	int	missing	27781cc0226e5176	x	x	u
+ref-null	none	int	gen	7deea82d24821ce8	x	u	u
 ref-null	none	real	ref	b5b086f4ad436188	x	u	u
 ref-null	none	real	absent	c86fb86562056952	x	x	u
 ref-null	none	real	null	371227c9305d9c50	x	x	u
@@ -2275,6 +2797,9 @@ ref-null	none	real	int	cf83c255de4345da	x	x	u
 ref-null	none	real	real	7797464900da3909	x	x	u
 ref-null	none	real	name	861b45170b617807	x	x	u
 ref-null	none	real	array	9b0e3b7e17753dc4	x	x	u
+ref-null	none	real	zero	b729bb0b63cada79	x	x	u
+ref-null	none	real	missing	b841fadcd02cfddb	x	x	u
+ref-null	none	real	gen	3e594716efdc0ba1	x	u	u
 ref-null	none	string	ref	bf8998352fd75a41	x	u	u
 ref-null	none	string	absent	8b6d99704e0dc32f	x	x	u
 ref-null	none	string	null	da8c928254f76749	x	x	u
@@ -2288,6 +2813,9 @@ ref-null	none	string	int	3b5fef5a52dc0117	x	x	u
 ref-null	none	string	real	5c4e2a25e94f80cc	x	x	u
 ref-null	none	string	name	d0db93e1cb6cd1e6	x	x	u
 ref-null	none	string	array	bd058092de73eead	x	x	u
+ref-null	none	string	zero	6773bed4074bb45c	x	x	u
+ref-null	none	string	missing	c2628b0433c0497a	x	x	u
+ref-null	none	string	gen	9cdb455d7ea7b744	x	u	u
 ref-null	none	name	ref	787422a4ac0b0a61	x	u	u
 ref-null	none	name	absent	745006641e69921b	x	x	u
 ref-null	none	name	null	b9e14b7e7ceef089	x	x	u
@@ -2301,6 +2829,9 @@ ref-null	none	name	int	2e922c1a3beaf6a3	x	x	u
 ref-null	none	name	real	d58bf808641e922e	x	x	u
 ref-null	none	name	name	f737977623c3da7c	x	x	u
 ref-null	none	name	array	e5bb80817abee045	x	x	u
+ref-null	none	name	zero	ef5e1c30f2a7e33e	x	x	u
+ref-null	none	name	missing	42bdacc7bb44d458	x	x	u
+ref-null	none	name	gen	87382ae6d273b206	x	u	u
 ref-null	none	array	ref	0fd2738c1ddab890	x	u	u
 ref-null	none	array	absent	11bdc48b5696abc6	x	x	u
 ref-null	none	array	null	38d0358eccb03738	x	x	u
@@ -2314,6 +2845,9 @@ ref-null	none	array	int	e6edf3cb2576bdee	x	x	u
 ref-null	none	array	real	91df513c2f54e05b	x	x	u
 ref-null	none	array	name	df6267b678319235	x	x	u
 ref-null	none	array	array	4bd07e2266ad352c	x	x	u
+ref-null	none	array	zero	8b32f561f939dbab	x	x	u
+ref-null	none	array	missing	509c606f28abd569	x	x	u
+ref-null	none	array	gen	958264e95f380513	x	u	u
 ref-null	none	dict	ref	1bf46d09a7845526	x	x	x
 ref-null	none	dict	absent	e7ceacd87c46899c	x	x	u
 ref-null	none	dict	null	51bd6ecac463f23e	x	x	u
@@ -2327,6 +2861,9 @@ ref-null	none	dict	int	da22eec6f8d2ac94	x	x	u
 ref-null	none	dict	real	1155d383374861eb	x	x	u
 ref-null	none	dict	name	9f24158236102935	x	x	u
 ref-null	none	dict	array	ed6f65267846a882	x	x	u
+ref-null	none	dict	zero	97c1ac1a17a6ae1b	x	x	u
+ref-null	none	dict	missing	2cee4b75554fdc49	x	x	x
+ref-null	none	dict	gen	95b52747d809c033	x	x	x
 ref-null	none	null-null	ref	debd00726b1e7b8e	u	u	u
 ref-null	none	null-null	absent	c35b4f7d7b61dc60	x	x	u
 ref-null	none	null-null	null	fadd6c1107577506	x	x	u
@@ -2340,6 +2877,9 @@ ref-null	none	null-null	int	cef6d2c5acfa40f8	x	x	u
 ref-null	none	null-null	real	871621f5d3381f11	x	x	u
 ref-null	none	null-null	name	9d12b03b408803df	x	x	u
 ref-null	none	null-null	array	40e23ea42f1d4c72	x	x	u
+ref-null	none	null-null	zero	da2aae64c62396a1	x	x	u
+ref-null	none	null-null	missing	8d809fedc37f00fb	x	x	u
+ref-null	none	null-null	gen	dcc263d2209fa639	x	u	u
 ref-null	none	ref-null	ref	6a0d305b7c74abb8	u	u	u
 ref-null	none	ref-null	absent	cb2e59b7006601a6	x	x	u
 ref-null	none	ref-null	null	5b60573758eab5e0	x	x	u
@@ -2353,6 +2893,9 @@ ref-null	none	ref-null	int	ef8f382be0dc548e	x	x	u
 ref-null	none	ref-null	real	4de14ff9f6493555	x	x	u
 ref-null	none	ref-null	name	e95795f6b9bd3ccf	x	x	u
 ref-null	none	ref-null	array	07fdc0c63cf679a4	x	x	u
+ref-null	none	ref-null	zero	fd080f3e555d5985	x	x	u
+ref-null	none	ref-null	missing	d27e69ca50f5a583	x	x	u
+ref-null	none	ref-null	gen	7ac55c91bb43a9cd	x	u	u
 ref-null	none	null-ref	ref	17c9b3cd52b81c6a	e	e	e
 ref-null	none	null-ref	absent	70a77d272b7acb08	e	e	u
 ref-null	none	null-ref	null	bef631083af9a632	e	e	u
@@ -2366,6 +2909,9 @@ ref-null	none	null-ref	int	5d3d9c4c8b886b10	e	e	u
 ref-null	none	null-ref	real	28c62b2b3453a897	e	e	u
 ref-null	none	null-ref	name	03345d21a7ff6b89	e	e	u
 ref-null	none	null-ref	array	984bcf9bf7d3f216	e	e	u
+ref-null	none	null-ref	zero	17168e451beb1f07	e	e	u
+ref-null	none	null-ref	missing	e42d05243e6e53fd	e	e	e
+ref-null	none	null-ref	gen	55c33398f0326cef	e	e	e
 null-ref	none	absent	ref	ec3ce384fb018796	u	u	u
 null-ref	none	absent	absent	3eaad2c04bf4be14	x	x	e
 null-ref	none	absent	null	54f91bbd08f51aba	x	x	e
@@ -2379,6 +2925,9 @@ null-ref	none	absent	int	0e1d72fc87c69ef0	x	x	e
 null-ref	none	absent	real	725f8149cf782ce7	x	x	e
 null-ref	none	absent	name	8bea3a6a0539ac51	x	x	e
 null-ref	none	absent	array	99c089c263c557d6	x	x	e
+null-ref	none	absent	zero	7965e054e2b8b257	x	x	e
+null-ref	none	absent	missing	c806d7d9ce73d979	x	x	u
+null-ref	none	absent	gen	925e8d728ce6775f	x	u	u
 null-ref	none	null	ref	748b6e63e85d6a17	u	u	u
 null-ref	none	null	absent	24eb157ed674ce6d	x	x	e
 null-ref	none	null	null	c08e0d82b5015c53	x	x	e
@@ -2392,6 +2941,9 @@ null-ref	none	null	int	4e49b92d2e399561	x	x	e
 null-ref	none	null	real	a72649ae8a8a3778	x	x	e
 null-ref	none	null	name	d4bc8e30f5eb4f52	x	x	e
 null-ref	none	null	array	fb704449fe87de57	x	x	e
+null-ref	none	null	zero	ede99b95bf38d0e8	x	x	e
+null-ref	none	null	missing	73d5d738fa3718ea	x	x	u
+null-ref	none	null	gen	86d910d64b21dec0	x	u	u
 null-ref	none	ref	ref	c86b44cdb3b6f471	e	e	e
 null-ref	none	ref	absent	036afb26e65d230b	e	e	e
 null-ref	none	ref	null	5fe731f0c4820405	e	e	e
@@ -2405,6 +2957,9 @@ null-ref	none	ref	int	000ba732445fbfc7	e	e	e
 null-ref	none	ref	real	45db29fd07284690	e	e	e
 null-ref	none	ref	name	5b8d490a91db08b6	e	e	e
 null-ref	none	ref	array	37f30d20fa0079b1	e	e	e
+null-ref	none	ref	zero	b6d7cf3537c142e0	e	e	e
+null-ref	none	ref	missing	c27c788e5941ad7e	e	e	e
+null-ref	none	ref	gen	b2a3f5bc09a772a8	e	e	e
 null-ref	none	missing-ref	ref	1afb54e3d9e04f0e	u	u	u
 null-ref	none	missing-ref	absent	9fb46021a60c1f7c	x	x	e
 null-ref	none	missing-ref	null	9691ff09a1ffe97a	x	x	e
@@ -2418,6 +2973,9 @@ null-ref	none	missing-ref	int	c466ddece6d5c2e0	x	x	e
 null-ref	none	missing-ref	real	14f20097dcad9e45	x	x	e
 null-ref	none	missing-ref	name	a6e8833a6de11e3f	x	x	e
 null-ref	none	missing-ref	array	42b2830039f2d3ce	x	x	e
+null-ref	none	missing-ref	zero	93bc0957e90c4415	x	x	e
+null-ref	none	missing-ref	missing	aa4f890c6fc56d47	x	x	u
+null-ref	none	missing-ref	gen	2026279fa3001a7d	x	u	u
 null-ref	none	bool	ref	a123b85e94d83206	x	u	u
 null-ref	none	bool	absent	cb92d4944228bfcc	x	x	e
 null-ref	none	bool	null	b677eaba1d3354ca	x	x	e
@@ -2431,6 +2989,9 @@ null-ref	none	bool	int	72c616ac88bd51b8	x	x	e
 null-ref	none	bool	real	f63a2b6b82875265	x	x	e
 null-ref	none	bool	name	757b80aaa7734b6f	x	x	e
 null-ref	none	bool	array	3a8176a4bd526346	x	x	e
+null-ref	none	bool	zero	91df9bf26320a895	x	x	e
+null-ref	none	bool	missing	2e7d44835337e077	x	x	u
+null-ref	none	bool	gen	d0593a00b7f6da3d	x	u	u
 null-ref	none	int	ref	7c62ab707c3f231b	x	u	u
 null-ref	none	int	absent	aaa937fd89ec0921	x	x	e
 null-ref	none	int	null	e8d9838eeffa1127	x	x	e
@@ -2444,6 +3005,9 @@ null-ref	none	int	int	f8e2c3882470a765	x	x	e
 null-ref	none	int	real	ae90109b286e804e	x	x	e
 null-ref	none	int	name	4f9aeb4f597a7408	x	x	e
 null-ref	none	int	array	4d6b0816423561db	x	x	e
+null-ref	none	int	zero	5dc02c16cc90599e	x	x	e
+null-ref	none	int	missing	94f5e332361c2580	x	x	u
+null-ref	none	int	gen	b62fc22414fcc116	x	u	u
 null-ref	none	real	ref	aa28ab85e3665af2	x	u	u
 null-ref	none	real	absent	535b8b96687e1b44	x	x	e
 null-ref	none	real	null	7a08edf50f4f3186	x	x	e
@@ -2457,6 +3021,9 @@ null-ref	none	real	int	11612e9201cfaa40	x	x	e
 null-ref	none	real	real	2c7d7a1f5fa8b543	x	x	e
 null-ref	none	real	name	4212ec635d3f4941	x	x	e
 null-ref	none	real	array	e343e2f36418f2b2	x	x	e
+null-ref	none	real	zero	0aeb9c1c9db33433	x	x	e
+null-ref	none	real	missing	6a6d6a95f97aadc9	x	x	u
+null-ref	none	real	gen	a75b67dafb4f7d7b	x	u	u
 null-ref	none	string	ref	fe8fd5ae72bab34f	x	u	u
 null-ref	none	string	absent	7552d0ab2f7ccc2d	x	x	e
 null-ref	none	string	null	cff06bd6e4a97493	x	x	e
@@ -2470,6 +3037,9 @@ null-ref	none	string	int	96f53d15511b3959	x	x	e
 null-ref	none	string	real	967ea73f8ddd7e82	x	x	e
 null-ref	none	string	name	037dcaafbc93e164	x	x	e
 null-ref	none	string	array	6c45e89a371d288f	x	x	e
+null-ref	none	string	zero	179874ebda1bf212	x	x	e
+null-ref	none	string	missing	566c798a1de3030c	x	x	u
+null-ref	none	string	gen	e151f0d17e7c2c1a	x	u	u
 null-ref	none	name	ref	930ffa413ed43ffb	x	u	u
 null-ref	none	name	absent	217d57c9ebecccc5	x	x	e
 null-ref	none	name	null	9e7edb8d4336d007	x	x	e
@@ -2483,6 +3053,9 @@ null-ref	none	name	int	a5415f0c99b2cf19	x	x	e
 null-ref	none	name	real	47d8264521c2e960	x	x	e
 null-ref	none	name	name	f8ddb933a9762a66	x	x	e
 null-ref	none	name	array	08ccb7c01eeb03bb	x	x	e
+null-ref	none	name	zero	606c6866ef574130	x	x	e
+null-ref	none	name	missing	6b1fd4ea7257a1ee	x	x	u
+null-ref	none	name	gen	5dad3738a4638138	x	u	u
 null-ref	none	array	ref	0b62e14d0cd013e6	x	u	u
 null-ref	none	array	absent	8792556ad7db21ac	x	x	e
 null-ref	none	array	null	40ce2af11b28822a	x	x	e
@@ -2496,6 +3069,9 @@ null-ref	none	array	int	2eb9e55fbf92a048	x	x	e
 null-ref	none	array	real	176a81a2fc5092d1	x	x	e
 null-ref	none	array	name	a7c9a8e30b5baeb3	x	x	e
 null-ref	none	array	array	6fdd8ea2712d6026	x	x	e
+null-ref	none	array	zero	54e09f27375d5561	x	x	e
+null-ref	none	array	missing	92b1c1c2b8c9b49b	x	x	u
+null-ref	none	array	gen	4ed0ce3d8d7fb209	x	u	u
 null-ref	none	dict	ref	087baf847b47833c	x	x	x
 null-ref	none	dict	absent	c0c86af80a1aa202	x	x	e
 null-ref	none	dict	null	e4dfbb6f085feac0	x	x	e
@@ -2509,6 +3085,9 @@ null-ref	none	dict	int	415ddaeba6c2186e	x	x	e
 null-ref	none	dict	real	0ec1fd2d85611461	x	x	e
 null-ref	none	dict	name	7bea396d23712253	x	x	e
 null-ref	none	dict	array	5ca6788700707ffc	x	x	e
+null-ref	none	dict	zero	39a0c3c99e091451	x	x	e
+null-ref	none	dict	missing	44b8533277a423ab	x	x	x
+null-ref	none	dict	gen	54c747f07ec91169	x	x	x
 null-ref	none	null-null	ref	3ab8e81bc741cbc0	u	u	u
 null-ref	none	null-null	absent	79e7a7f7207258f2	x	x	e
 null-ref	none	null-null	null	b74cedcab7ec090c	x	x	e
@@ -2522,6 +3101,9 @@ null-ref	none	null-null	int	0b9787ce135d9d96	x	x	e
 null-ref	none	null-null	real	616b13fd5eace513	x	x	e
 null-ref	none	null-null	name	f4b7e36353134319	x	x	e
 null-ref	none	null-null	array	7deda75773b2c680	x	x	e
+null-ref	none	null-null	zero	2a4b81ae1d88d0e3	x	x	e
+null-ref	none	null-null	missing	69f20aa93870bad1	x	x	u
+null-ref	none	null-null	gen	f72cb1fcbe70e2db	x	u	u
 null-ref	none	ref-null	ref	3aa2f62407d62f46	u	u	u
 null-ref	none	ref-null	absent	413c38b6507ab724	x	x	e
 null-ref	none	ref-null	null	e3945885f903f06a	x	x	e
@@ -2535,6 +3117,9 @@ null-ref	none	ref-null	int	e0529e8ac0cf5c10	x	x	e
 null-ref	none	ref-null	real	349c69a8b525060b	x	x	e
 null-ref	none	ref-null	name	975583348aeb4fed	x	x	e
 null-ref	none	ref-null	array	057a280e59807506	x	x	e
+null-ref	none	ref-null	zero	e970fffcdf9175bb	x	x	e
+null-ref	none	ref-null	missing	833df95730971d15	x	x	u
+null-ref	none	ref-null	gen	eed111f40395fc23	x	u	u
 null-ref	none	null-ref	ref	77ebc0cdf3e729a8	e	e	e
 null-ref	none	null-ref	absent	d18a478c0b582f96	e	e	e
 null-ref	none	null-ref	null	e07931c4e33c4d4c	e	e	e
@@ -2548,6 +3133,9 @@ null-ref	none	null-ref	int	0a67a06ecbdcf9e2	e	e	e
 null-ref	none	null-ref	real	b5618c2c656b46c5	e	e	e
 null-ref	none	null-ref	name	54f9c7c6d59bce8f	e	e	e
 null-ref	none	null-ref	array	9d61daa723643b68	e	e	e
+null-ref	none	null-ref	zero	cab80f168756c2b5	e	e	e
+null-ref	none	null-ref	missing	49ad8ee0019cf857	e	e	e
+null-ref	none	null-ref	gen	47beddd83179881d	e	e	e
 absent	absent	absent	ref	4f75c5eb54580afa	u	u	u
 absent	absent	absent	absent	a2efd1e6ff614d24	x	x	u
 absent	absent	absent	null	26657228171baaee	x	x	u
@@ -2561,6 +3149,9 @@ absent	absent	absent	int	c446885371c0a8a0	x	x	u
 absent	absent	absent	real	45577add9f3aad33	x	x	u
 absent	absent	absent	name	8abd395bd88b1379	x	x	u
 absent	absent	absent	array	048f1acbb2113622	x	x	u
+absent	absent	absent	zero	770b729159eb00b3	x	x	u
+absent	absent	absent	missing	41d564fad8dedb49	x	x	u
+absent	absent	absent	gen	89e8cb13351e153b	x	u	u
 absent	absent	null	ref	e0eab849ad2c335b	u	u	u
 absent	absent	null	absent	425f16a1cc16a2ed	x	x	u
 absent	absent	null	null	fa5eb04033da6827	x	x	u
@@ -2574,6 +3165,9 @@ absent	absent	null	int	6f09fab2cb6319f1	x	x	u
 absent	absent	null	real	85fb92beb14eb2b0	x	x	u
 absent	absent	null	name	50e16c86aa010206	x	x	u
 absent	absent	null	array	be3b6f2d240e2ff3	x	x	u
+absent	absent	null	zero	6c12aab454044d30	x	x	u
+absent	absent	null	missing	ba463e9df6cc6656	x	x	u
+absent	absent	null	gen	d15f444c02394488	x	u	u
 absent	absent	ref	ref	72ed5cf6715d0709	e	e	e
 absent	absent	ref	absent	e8e97a341f4c7017	e	e	u
 absent	absent	ref	null	9a58cdd67198c23d	e	e	u
@@ -2587,6 +3181,9 @@ absent	absent	ref	int	d1726256f192d2b3	e	e	u
 absent	absent	ref	real	51108cd7c58d3700	e	e	u
 absent	absent	ref	name	2e0d052338dfe8ca	e	e	u
 absent	absent	ref	array	3cdc440d8468adf1	e	e	u
+absent	absent	ref	zero	ffe8c33b4022be80	e	e	u
+absent	absent	ref	missing	2110ee75599d507a	e	e	e
+absent	absent	ref	gen	b2703c9b8d8bdf28	e	e	e
 absent	null	absent	ref	8eeaa9b25e507b3d	u	u	u
 absent	null	absent	absent	2b7688fc31739989	x	x	u
 absent	null	absent	null	b66702f914f2e8db	x	x	u
@@ -2600,6 +3197,9 @@ absent	null	absent	int	9cdeed13ea3082db	x	x	u
 absent	null	absent	real	cb4cc997bab23cbc	x	x	u
 absent	null	absent	name	a4a2c1eca91aef30	x	x	u
 absent	null	absent	array	85c9876aaad29f21	x	x	u
+absent	null	absent	zero	7fa11bf3e547b5b8	x	x	u
+absent	null	absent	missing	017b69989c56cbe4	x	x	u
+absent	null	absent	gen	5dafaea348fe5890	x	u	u
 absent	null	null	ref	3639ca77b0a1fb62	u	u	u
 absent	null	null	absent	63c15fec25f1eb66	x	x	u
 absent	null	null	null	6a2ebd3a28303d08	x	x	u
@@ -2613,6 +3213,9 @@ absent	null	null	int	7840d6dc90a48b08	x	x	u
 absent	null	null	real	e6efa6c0dc974c71	x	x	u
 absent	null	null	name	c650ee412669756d	x	x	u
 absent	null	null	array	7007da47b93193ce	x	x	u
+absent	null	null	zero	949cd7924382dc85	x	x	u
+absent	null	null	missing	71cb6c01036e7389	x	x	u
+absent	null	null	gen	cd9145867d2d538d	x	u	u
 absent	null	ref	ref	098b12dac8134a06	e	e	e
 absent	null	ref	absent	f938bbd973219192	e	e	u
 absent	null	ref	null	ac2d0448e1511a48	e	e	u
@@ -2626,6 +3229,9 @@ absent	null	ref	int	093c93405ef1a448	e	e	u
 absent	null	ref	real	2c240e20330bb04f	e	e	u
 absent	null	ref	name	26d2e0cc7119c263	e	e	u
 absent	null	ref	array	8f45360bf4d84baa	e	e	u
+absent	null	ref	zero	67ccce894f08146b	e	e	u
+absent	null	ref	missing	fd50a87faf59f917	e	e	e
+absent	null	ref	gen	552f5d739002dfc3	e	e	e
 absent	ref	absent	ref	293e3ee4a47a52dd	u	u	u
 absent	ref	absent	absent	a4a017b32e5f7aff	x	x	e
 absent	ref	absent	null	8f08ac7f9634fda9	x	x	e
@@ -2639,6 +3245,9 @@ absent	ref	absent	int	8dead4ffa2393d23	x	x	e
 absent	ref	absent	real	d18f2b51022b6e20	x	x	e
 absent	ref	absent	name	ba95ec5b15c2b7f6	x	x	e
 absent	ref	absent	array	b61df581c4058575	x	x	e
+absent	ref	absent	zero	525526f7d03aa0f0	x	x	e
+absent	ref	absent	missing	52d7fe4a4bc61fd6	x	x	u
+absent	ref	absent	gen	fc404ea90de01b08	x	u	u
 absent	ref	null	ref	13922d9736643018	u	u	u
 absent	ref	null	absent	1a17eb0d777778d2	x	x	e
 absent	ref	null	null	999383af82c355ac	x	x	e
@@ -2652,6 +3261,9 @@ absent	ref	null	int	17f8545c3f936d8e	x	x	e
 absent	ref	null	real	a26fe2269ffa67b3	x	x	e
 absent	ref	null	name	c5a1771b2199ac21	x	x	e
 absent	ref	null	array	a9c75944145a0ae0	x	x	e
+absent	ref	null	zero	498ca02b2b5b8dc3	x	x	e
+absent	ref	null	missing	863fb389a232b841	x	x	u
+absent	ref	null	gen	993096703f9bcb0b	x	u	u
 absent	ref	ref	ref	59064a794fb93966	e	e	e
 absent	ref	ref	absent	fbb4a5d8b6923b4c	e	e	e
 absent	ref	ref	null	077d7841864251b2	e	e	e
@@ -2665,6 +3277,9 @@ absent	ref	ref	int	2698228be3149390	e	e	e
 absent	ref	ref	real	57b4d703e8941053	e	e	e
 absent	ref	ref	name	45d45a4d132706cd	e	e	e
 absent	ref	ref	array	eeaca48d6e00bdfe	e	e	e
+absent	ref	ref	zero	2aa5ca908daa9843	e	e	e
+absent	ref	ref	missing	da8e522924ddfd2d	e	e	e
+absent	ref	ref	gen	888586699c16a71b	e	e	e
 null	absent	absent	ref	31684fe1a9d71d6f	u	u	u
 null	absent	absent	absent	88dcd72229e79ba3	x	x	u
 null	absent	absent	null	3f9a9ae19edfe0dd	x	x	u
@@ -2678,6 +3293,9 @@ null	absent	absent	int	d31c0ea68286e125	x	x	u
 null	absent	absent	real	ac64c9ece238440e	x	x	u
 null	absent	absent	name	66bf3fdbc78a4f9a	x	x	u
 null	absent	absent	array	b98a1b5fb132517f	x	x	u
+null	absent	absent	zero	bad56b25581e0a8a	x	x	u
+null	absent	absent	missing	c35c112c651b4972	x	x	u
+null	absent	absent	gen	20e38f4f9107ab82	x	u	u
 null	absent	null	ref	529025f1d03d5090	u	u	u
 null	absent	null	absent	eb40fa7074a426ac	x	x	u
 null	absent	null	null	07e04a316468aa16	x	x	u
@@ -2691,6 +3309,9 @@ null	absent	null	int	f41b1b4487e84b4e	x	x	u
 null	absent	null	real	cf714e270efcb16b	x	x	u
 null	absent	null	name	780c176c2482556f	x	x	u
 null	absent	null	array	9f78ba4961ded9a0	x	x	u
+null	absent	null	zero	8f6c7560264f64df	x	x	u
+null	absent	null	missing	e74a219de7469977	x	x	u
+null	absent	null	gen	6cd2245aa73a79c7	x	u	u
 null	absent	ref	ref	57cf38e0daafcd18	e	e	e
 null	absent	ref	absent	087e2071c695abdc	e	e	u
 null	absent	ref	null	aa249f656afae4c2	e	e	u
@@ -2704,6 +3325,9 @@ null	absent	ref	int	3daeaf2a92adc5ca	e	e	u
 null	absent	ref	real	a4603b5d48fb7579	e	e	u
 null	absent	ref	name	9e02d1d11322ff95	e	e	u
 null	absent	ref	array	56e80b4b309d2b88	e	e	u
+null	absent	ref	zero	61dcffe0a2c7d325	e	e	u
+null	absent	ref	missing	161c4400a61cfd6d	e	e	e
+null	absent	ref	gen	d8f9fccbfa3156dd	e	e	e
 null	null	absent	ref	7b5a13071da282bb	u	u	u
 null	null	absent	absent	e3d3bf65f0294595	x	x	u
 null	null	absent	null	25435fc3ae6d36df	x	x	u
@@ -2717,6 +3341,9 @@ null	null	absent	int	1db48740e1681431	x	x	u
 null	null	absent	real	37abb9dc2002ba5a	x	x	u
 null	null	absent	name	4d917eaf25319570	x	x	u
 null	null	absent	array	89e76ae7e6cf8dbb	x	x	u
+null	null	absent	zero	1016587018b1c91a	x	x	u
+null	null	absent	missing	7769dceecdfb9fa8	x	x	u
+null	null	absent	gen	103ea6acb92b4de2	x	u	u
 null	null	null	ref	ae5e3c1de7aa7fca	u	u	u
 null	null	null	absent	67689a10248ee4cc	x	x	u
 null	null	null	null	64daf41366ec17a6	x	x	u
@@ -2730,6 +3357,9 @@ null	null	null	int	26122e65bd1ce4f0	x	x	u
 null	null	null	real	8e90a1852aa7bd39	x	x	u
 null	null	null	name	d32d362a68ffc887	x	x	u
 null	null	null	array	53ffd8447a95e0ca	x	x	u
+null	null	null	zero	7c9671ec397395f9	x	x	u
+null	null	null	missing	8124edb38b3ce68f	x	x	u
+null	null	null	gen	50b2aabe1718a2f1	x	u	u
 null	null	ref	ref	bd40070ed2e17350	e	e	e
 null	null	ref	absent	b49583c804102e4e	e	e	u
 null	null	ref	null	a168550844d06ad4	e	e	u
@@ -2743,6 +3373,9 @@ null	null	ref	int	2c8ffd887d07a46a	e	e	u
 null	null	ref	real	006d49d6657d7b41	e	e	u
 null	null	ref	name	7e2598347c47979b	e	e	u
 null	null	ref	array	1a3d5c9a78d74650	e	e	u
+null	null	ref	zero	ac60318e0b6c0501	e	e	u
+null	null	ref	missing	3901b931a19532d3	e	e	e
+null	null	ref	gen	4eedf5611b2a6369	e	e	e
 null	ref	absent	ref	8ad6dda7beaa34e1	u	u	u
 null	ref	absent	absent	bce965a6146b3bc5	x	x	e
 null	ref	absent	null	ff58a5887ea9d183	x	x	e
@@ -2756,6 +3389,9 @@ null	ref	absent	int	57b861a16cef3103	x	x	e
 null	ref	absent	real	76c0c0df8e42f2b4	x	x	e
 null	ref	absent	name	ee5f9c079ed16350	x	x	e
 null	ref	absent	array	bed7383810e7637d	x	x	e
+null	ref	absent	zero	adf01f30b5005f38	x	x	e
+null	ref	absent	missing	7819be5fd73db69c	x	x	u
+null	ref	absent	gen	5b7d6e514d3d2ab0	x	u	u
 null	ref	null	ref	e3fcd4d511f4171e	u	u	u
 null	ref	null	absent	8d3b47bb3818673a	x	x	e
 null	ref	null	null	08790eacacf8f7c8	x	x	e
@@ -2769,6 +3405,9 @@ null	ref	null	int	644f47ec7a26b648	x	x	e
 null	ref	null	real	54f81b926aa9eb8d	x	x	e
 null	ref	null	name	b68679efaad49051	x	x	e
 null	ref	null	array	f341899982244702	x	x	e
+null	ref	null	zero	7be3a47d0f884f29	x	x	e
+null	ref	null	missing	1fe77bc64b145b45	x	x	u
+null	ref	null	gen	65997b2cc5f2abf1	x	u	u
 null	ref	ref	ref	2c77e3031d970dda	e	e	e
 null	ref	ref	absent	7d2fef605986bd8e	e	e	e
 null	ref	ref	null	15451ec5199ff708	e	e	e
@@ -2782,6 +3421,9 @@ null	ref	ref	int	5006e62ebe5aaa88	e	e	e
 null	ref	ref	real	116e4e08a9c3849f	e	e	e
 null	ref	ref	name	dd187660da7f38cb	e	e	e
 null	ref	ref	array	6c1fec891877a2c6	e	e	e
+null	ref	ref	zero	93148e0e1a200593	e	e	e
+null	ref	ref	missing	af4b5a2fe856fbe7	e	e	e
+null	ref	ref	gen	9854008117c83aab	e	e	e
 ref	absent	absent	ref	a87e429d331d46a0	u	u	u
 ref	absent	absent	absent	837c3df2be41835a	x	x	u
 ref	absent	absent	null	f2608f7002fbb9ac	x	x	u
@@ -2795,6 +3437,9 @@ ref	absent	absent	int	5a1da2cf8208fc1e	x	x	u
 ref	absent	absent	real	be34be6aa5d2d37d	x	x	u
 ref	absent	absent	name	7f0ad3bfc363f063	x	x	u
 ref	absent	absent	array	63298e03a297dde0	x	x	u
+ref	absent	absent	zero	f8beb6b7bcf297ad	x	x	u
+ref	absent	absent	missing	1022fbc4a5336e6b	x	x	u
+ref	absent	absent	gen	e3de208a1991d935	x	u	u
 ref	absent	null	ref	727a33617426766d	u	u	u
 ref	absent	null	absent	b66dc39f5239a017	x	x	u
 ref	absent	null	null	76227d0350d18e41	x	x	u
@@ -2808,6 +3453,9 @@ ref	absent	null	int	7536fa3fa5d252f3	x	x	u
 ref	absent	null	real	7f6aee1e75533f26	x	x	u
 ref	absent	null	name	0a34f278f6595764	x	x	u
 ref	absent	null	array	06ce2f292c5f23ad	x	x	u
+ref	absent	null	zero	0191586d57e451d6	x	x	u
+ref	absent	null	missing	decd9c6cde8db41c	x	x	u
+ref	absent	null	gen	a5cbaa533fa2976e	x	u	u
 ref	absent	ref	ref	6d641cce2a5d5683	e	e	e
 ref	absent	ref	absent	32cc1fce72cb04d9	e	e	u
 ref	absent	ref	null	2bc056ea560de4ef	e	e	u
@@ -2821,6 +3469,9 @@ ref	absent	ref	int	466735c33cf453dd	e	e	u
 ref	absent	ref	real	ba70693fffa8a9be	e	e	u
 ref	absent	ref	name	e937c558019c59c0	e	e	u
 ref	absent	ref	array	642c7293e9035bc3	e	e	u
+ref	absent	ref	zero	df3a6a8a79310e0e	e	e	u
+ref	absent	ref	missing	94c604a18126f468	e	e	e
+ref	absent	ref	gen	2c9d351c32a9ec96	e	e	e
 ref	null	absent	ref	bd43a69a6c6eaaca	u	u	u
 ref	null	absent	absent	441298a1dfea612e	x	x	u
 ref	null	absent	null	7f837f09e172adec	x	x	u
@@ -2834,6 +3485,9 @@ ref	null	absent	int	c01dc92b436fa9e4	x	x	u
 ref	null	absent	real	a2c9374444c21cf7	x	x	u
 ref	null	absent	name	6276de9d1621fce3	x	x	u
 ref	null	absent	array	03d88cbdf870e31a	x	x	u
+ref	null	absent	zero	4a4a049cf3f7de33	x	x	u
+ref	null	absent	missing	396f8a05dc89f87b	x	x	u
+ref	null	absent	gen	5ec9bf18bf7624fb	x	u	u
 ref	null	null	ref	0c36fda47973ff65	u	u	u
 ref	null	null	absent	60944b3e033c8ec1	x	x	u
 ref	null	null	null	1658525530c2892f	x	x	u
@@ -2847,6 +3501,9 @@ ref	null	null	int	43bccc934fc96557	x	x	u
 ref	null	null	real	b05bd724bd46d1a6	x	x	u
 ref	null	null	name	812b27fb672877ba	x	x	u
 ref	null	null	array	539fcd5737e8f3b5	x	x	u
+ref	null	null	zero	451ef0e3d7bc130a	x	x	u
+ref	null	null	missing	c534a91a23c253e2	x	x	u
+ref	null	null	gen	f83790f2e9423962	x	u	u
 ref	null	ref	ref	4baa26de0174d08d	e	e	e
 ref	null	ref	absent	ab6aa20f7b053341	e	e	u
 ref	null	ref	null	6ecb79502c515a1b	e	e	u
@@ -2860,6 +3517,9 @@ ref	null	ref	int	cae2d664486dd493	e	e	u
 ref	null	ref	real	381d127457c6abd8	e	e	u
 ref	null	ref	name	34c4a5e85f2c2794	e	e	u
 ref	null	ref	array	be90e5e82f6578bd	e	e	u
+ref	null	ref	zero	3a566d318e319104	e	e	u
+ref	null	ref	missing	47d1be500ea0868c	e	e	e
+ref	null	ref	gen	75a733a7a6f37f0c	e	e	e
 ref	ref	absent	ref	d1cc9dd560a95d96	u	u	u
 ref	ref	absent	absent	550e0efed507d330	x	x	e
 ref	ref	absent	null	a3817ed7a98c4426	x	x	e
@@ -2873,6 +3533,9 @@ ref	ref	absent	int	1a47254e2ca47620	x	x	e
 ref	ref	absent	real	b5ecf9f1b2cbdf5f	x	x	e
 ref	ref	absent	name	4f9a56c5477b8afd	x	x	e
 ref	ref	absent	array	df91e9877f3fc592	x	x	e
+ref	ref	absent	zero	ecb9abb4e86a1f8f	x	x	e
+ref	ref	absent	missing	93ef4bd3770ecae1	x	x	u
+ref	ref	absent	gen	6b269e98498de507	x	u	u
 ref	ref	null	ref	ef3dbf3fe2484f57	u	u	u
 ref	ref	null	absent	1b2afa7244b019b1	x	x	e
 ref	ref	null	null	008b188fa00a1ce7	x	x	e
@@ -2886,6 +3549,9 @@ ref	ref	null	int	d7b8c2c7dc28c6a1	x	x	e
 ref	ref	null	real	7918ef29e91d7a5c	x	x	e
 ref	ref	null	name	837457d2b1bda872	x	x	e
 ref	ref	null	array	c8369b3945be8c0b	x	x	e
+ref	ref	null	zero	2ef8378e6fa686cc	x	x	e
+ref	ref	null	missing	a08b1da7d8b6f58e	x	x	u
+ref	ref	null	gen	98e17cca251fbd14	x	u	u
 ref	ref	ref	ref	41b6d8323f4b9f09	e	e	e
 ref	ref	ref	absent	da3ddcd1bfe3ee8f	e	e	e
 ref	ref	ref	null	9f4f44d1d6c79979	e	e	e
@@ -2899,3 +3565,6 @@ ref	ref	ref	int	bdc2b3db6d5f889f	e	e	e
 ref	ref	ref	real	5f746409c46fa160	e	e	e
 ref	ref	ref	name	ed05d8e755b7f05a	e	e	e
 ref	ref	ref	array	b2df1cb662c5ce15	e	e	e
+ref	ref	ref	zero	4b1a22d2394c97f0	e	e	e
+ref	ref	ref	missing	cf4f8849e3e812ce	e	e	e
+ref	ref	ref	gen	d37974d19d6b6b88	e	e	e

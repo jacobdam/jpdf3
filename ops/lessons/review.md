@@ -9,6 +9,10 @@ journal links are relative to `ops/`, as they were there.
   `target/scratch/` the jpdf-corpus tests refuse a cache inside the git tree and the baseline fails, so no mutant runs
   (audit 0003). For jpdf-traits (about 26 s per mutant) narrow it with `-f` to the non-suite files. Checking by hand
   that a test kills a mutant → `cargo nextest run --no-fail-fast` (fail-fast may never run the targeted test, PR #140).
+  Stating in a PR description which tests a hand mutant fails → run the mutant against every test binary of the
+  package (`cargo nextest run -p <crate>`), not the one `--test` you were working in: PR #1285's "fails only
+  `coverage_seen_nested_tests_copy`" missed a model.rs test that also fails, and round 1 graded it a major false
+  statement (R1.1) ([journal](journal/2026-12-10/0821-770-coverage-clauses.md)).
   Hand mutants with sed: if the mutated literal also appears in the expected value, sed rewrites both, so replace only
   the first occurrence and check which line changed (PR #131); undoing with `git checkout <file>` drops your
   uncommitted edits (commit first, PR #201); a file restored with `mv` keeps its old mtime, so `touch` it before any
