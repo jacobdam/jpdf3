@@ -370,8 +370,9 @@ Self-check (#77):
   `oversized_file_is_rejected_before_opening` (write-only file: "Permission denied" instead of
   the limit); as root only that ordering half is skipped, the limit message is still checked.
   A CLI that blocks on FIFOs fails `fifo_and_devices_exit_2_without_blocking` (20 s timeout).
-  A wrong `O_NONBLOCK` value, or a `check_metadata` that accepts an opened FIFO, fails
-  `open_never_blocks_on_a_fifo` (Linux in CI; macOS locally, because the macOS CI job runs no
+  A wrong `O_NONBLOCK` value, a `check_metadata` that accepts an opened FIFO, or
+  `jpdf_fsio::OPEN_FLAGS` `None` where `OPEN_FLAGS_KNOWN` is `true` (macOS and the listed
+  Linux architectures) fails `open_never_blocks_on_a_fifo` (Linux in CI; macOS locally, because the macOS CI job runs no
   Rust tests). A missing `take(max + 1)` fails `read_stops_one_byte_past_the_limit` (an
   endless reader). An `i64::MIN` regression fails `integer_range_boundaries`.
   One stderr line (#557): showing the path or the unknown flag with `{}` instead of `{:?}`

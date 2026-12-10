@@ -11,17 +11,9 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
-/// The flags [`open_nonblocking`] adds to a read-only open, or `None` where we don't know the
-/// values (the open then uses plain flags, and only the caller's `stat` checks guard against
-/// FIFOs).
-///
-/// - macOS: `O_NONBLOCK` (0x0004). An open never acquires a controlling terminal there, so no
-///   `O_NOCTTY` is needed.
-/// - Linux architectures whose `<fcntl.h>` uses the generic values (`O_NONBLOCK` 0o4000,
-///   `O_NOCTTY` 0o400). mips, sparc, alpha and parisc differ, so they get `None`.
-pub const OPEN_FLAGS: Option<i32> = if cfg!(target_os = "macos") {
-    Some(0x0004)
-} else if cfg!(all(
+/// The Linux architectures whose `<fcntl.h>` uses the generic values (`O_NONBLOCK` 0o4000,
+/// `O_NOCTTY` 0o400). mips, sparc, alpha and parisc differ, so they are not listed.
+const LINUX_GENERIC: bool = cfg!(all(
     target_os = "linux",
     any(
         target_arch = "x86_64",
@@ -32,7 +24,25 @@ pub const OPEN_FLAGS: Option<i32> = if cfg!(target_os = "macos") {
         target_arch = "powerpc64",
         target_arch = "s390x"
     )
-)) {
+));
+
+/// Whether this crate knows the flag values of the target it is built for: macOS and the
+/// listed Linux architectures. Set apart from [`OPEN_FLAGS`], so a test that needs the
+/// non-blocking open can fail, instead of skipping, when it finds `OPEN_FLAGS` `None` where
+/// this is `true`: a filtered or per-package run then can't hide a regression of the flags
+/// (specs/tooling/fsio.md).
+pub const OPEN_FLAGS_KNOWN: bool = cfg!(target_os = "macos") || LINUX_GENERIC;
+
+/// The flags [`open_nonblocking`] adds to a read-only open, or `None` where we don't know the
+/// values (the open then uses plain flags, and only the caller's `stat` checks guard against
+/// FIFOs).
+///
+/// - macOS: `O_NONBLOCK` (0x0004). An open never acquires a controlling terminal there, so no
+///   `O_NOCTTY` is needed.
+/// - The listed Linux architectures: `O_NONBLOCK | O_NOCTTY` with the generic values.
+pub const OPEN_FLAGS: Option<i32> = if cfg!(target_os = "macos") {
+    Some(0x0004)
+} else if LINUX_GENERIC {
     Some(0o4000 | 0o400)
 } else {
     None

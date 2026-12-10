@@ -543,12 +543,16 @@ mod tests {
     /// The `stat` check refuses FIFOs before opening, but the path can be swapped between the
     /// two calls; the open itself must then not block, and the check on the opened file must
     /// refuse it (#77). Opening a FIFO with no writer blocks without `O_NONBLOCK`, so a wrong
-    /// flag value hangs here and fails the timeout.
+    /// flag value hangs here and fails the timeout. Skipped where the flags are unknown, but
+    /// a `None` where `jpdf_fsio::OPEN_FLAGS_KNOWN` holds fails it.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn open_never_blocks_on_a_fifo() {
         // A plain open of a FIFO blocks by design where the flags are unknown.
         if jpdf_fsio::OPEN_FLAGS.is_none() {
+            if jpdf_fsio::OPEN_FLAGS_KNOWN {
+                panic!("OPEN_FLAGS is None on a target whose flags are known");
+            }
             return;
         }
         use std::process::Command;
