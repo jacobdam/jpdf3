@@ -200,11 +200,12 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       --locked --message-format=json` of every workspace package under `crates/` or
       `bindings/` at any depth (from `cargo metadata --no-deps`; a positive control requires
       every `crates/*` and `bindings/*` directory with a `Cargo.toml` among them), into its
-      own target directory under `CARGO_TARGET_TMPDIR`, in six configurations: the dev and
-      the release profile, each with `--all-features`, the default features and
-      `--no-default-features`; each configuration runs once for all the packages together
-      and once for each package alone (cargo unifies a package's features over its
-      dependents, so a package built on its own can compile code the joint build doesn't). For every unit cargo reports (the shipped packages and every
+      own target directory under `CARGO_TARGET_TMPDIR`, in 12 configuration cells (the
+      test's `Cell` type, ADR 0024): each of the dev and the release profile, with each of
+      `--all-features`, the default features and `--no-default-features`, and each of two
+      package sets, all the packages together in one run, or each package alone, one run per
+      package (cargo unifies a package's features over its dependents, so a package built on
+      its own can compile code the joint build doesn't). For every unit cargo reports (the shipped packages and every
       package they depend on, lib and bin targets), the dep-info file rustc wrote next to its
       artifact lists each file the compiler read: modules, `#[path]` modules,
       `include_str!`/`include_bytes!` and `#[doc = include_str!(…)]`, however the path was
@@ -228,7 +229,9 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     comments. Not seen: an edited or embedded copy of a TSV in any unit's package directory
     (only whole files are compared, and a copy in a unit's own directory is an allowed
     input), and a whole copy in a directory the word and blob scan doesn't walk (its bullet
-    above lists what it walks), such as a `tools/` crate's or a crate's top-level `tests`;
+    above lists what it walks; `crates/<name>/tests`, say) that only lib and bin targets of a
+    package whose directory holds it read (an allowed input; the same copy read by any other
+    unit, or by a build script or proc-macro, is a compiled finding);
     code that none of the checked builds compiles (another target than the host, another
     feature combination such as one a package's dependents outside the shipped set would
     enable, another profile setting, `cfg(test)`; `cargo check` compiles the lib and bin
@@ -678,12 +681,9 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   `apps/macos/JPDF/StartView.swift` must be scanned.
 - `tools/arlington/tests/shipped_reads.rs` (item 10, compiled): the real shipped packages
   read only their own files; on a fixture workspace, the package's own data through a
-  `concat!` path is clean and listed by one lib unit per configuration, while each of
+  `concat!` path is clean and listed by one lib unit per cell (12), while each of
   `include_str!(concat!(…))`, `include_bytes!`, `#[doc = include_str!(…)]` and an
-  `env!("CARGO_MANIFEST_DIR")` path to a file outside the package, a read under a `cfg` that
-  exactly one of the six configurations compiles (one case per configuration), a dependency's
-  read that only its own default build compiles (a default feature on, and a feature its
-  dependent always enables off), a `#[path]`
+  `env!("CARGO_MANIFEST_DIR")` path to a file outside the package, a `#[path]`
   module outside it, a symlink inside it to a file outside it, a bin target's read and an
   ordinary path dependency's read gives exactly one finding; a build script gives two
   (compile, run) and a proc-macro dependency one; a compile error is an error; per unit, a
@@ -696,7 +696,13 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   and its absence is an error; a dep-info file of exactly 16 MiB is read while one byte more
   is refused, an endless source is read exactly cap + 1 bytes, and the cap is pinned at
   16 MiB; the member control passes nested members (`bindings/native/demo`) and names each
-  `crates/*` or `bindings/*` manifest directory that isn't one.
+  `crates/*` or `bindings/*` manifest directory that isn't one. The cells
+  (`each_cell_compiles_only_its_own_read`, ADR 0024 Verification): `Cell::all()` has 12
+  cells, an exhaustive match with no wildcard arm maps each to its own read, and the 12 read
+  files are distinct; on a workspace of shipped `a` and `l` and their dependencies `j` (the
+  joint reads: only a joint build has both `j/a` and `j/l`) and `z` (the standalone reads:
+  every build with `a` in it turns on `z/zf`), each cell run alone reports exactly its own
+  read, and the whole check reports all 12.
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is

@@ -20,7 +20,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// What [`shipped_reads`] saw: per unit and configuration, `<package id> <target kinds>` and
+/// What [`shipped_reads`] saw: per unit and cell run, `<package id> <target kinds>` and
 /// the canonical input paths of its dep-info, and the findings (each once).
 #[derive(Debug, Default)]
 struct Reads {
