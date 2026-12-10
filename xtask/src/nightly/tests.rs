@@ -30,6 +30,7 @@ fn parses_flags_and_defaults() {
             bench_minutes: 20,
             fuzz_seconds: 600,
             file_issues: false,
+            all_regress: false,
         }
     );
     let o = p(&[
@@ -48,6 +49,7 @@ fn parses_flags_and_defaults() {
         "--fuzz-seconds",
         "3600",
         "--file-issues",
+        "--all-regress",
     ])
     .unwrap();
     assert_eq!(
@@ -61,8 +63,14 @@ fn parses_flags_and_defaults() {
             bench_minutes: 120,
             fuzz_seconds: 3600,
             file_issues: true,
+            all_regress: true,
         }
     );
+    // `--all-regress` takes no value either, and is off unless given.
+    let o = p(&["--all-regress", "--limit", "3"]).unwrap();
+    assert!(o.all_regress && !o.file_issues);
+    assert_eq!(o.limit, Some(3));
+    assert!(!p(&["--file-issues"]).unwrap().all_regress);
     // `--file-issues` takes no value: the next argument is the next flag (spec item 16).
     let o = p(&["--file-issues", "--limit", "3"]).unwrap();
     assert!(o.file_issues);
@@ -115,6 +123,12 @@ fn usage_errors() {
         (&["--manifest", "x"][..], "unknown argument"),
         (&["--file-issues", "--file-issues"][..], "given twice"),
         (&["--file-issues=yes"][..], "needs a value"),
+        (&["--all-regress", "--all-regress"][..], "given twice"),
+        (&["--all-regress=yes"][..], "needs a value"),
+        (
+            &["--all-regress", "--file-issues", "--all-regress"][..],
+            "given twice",
+        ),
         (&["--tier", "smoke"][..], "unknown argument"),
         (&["regress", "x"][..], "unknown argument"),
     ] {
@@ -958,33 +972,82 @@ fn only_verified_files_become_runnable_jobs() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+fn row(blob: &str, url: &str) -> manifest::Entry {
+    manifest::Entry {
+        blob: blob.to_string(),
+        size: 1,
+        url: url.to_string(),
+        member: manifest::check_url(url).unwrap(),
+    }
+}
+
+const GIT_URL: &str =
+    "https://raw.githubusercontent.com/o/r/c/a#zip=x;data=30;csize=1;method=0.pdf";
+const ZIP_URL: &str =
+    "https://digitalcorpora.s3.amazonaws.com/a.zip#zip=x.pdf;data=30;csize=1;method=0";
+
+/// A 40-digit blob id whose value is `n` (as a 160-bit number).
+fn id(n: u64) -> String {
+    format!("{n:040x}")
+}
+
 #[test]
-fn the_night_takes_git_rows_only() {
-    let row = |url: &str| {
-        let member = manifest::check_url(url).unwrap();
-        manifest::Entry {
-            blob: "0".repeat(40),
-            size: 1,
-            url: url.to_string(),
-            member,
-        }
+fn the_night_takes_every_git_row_and_a_seventh_of_the_archive_rows() {
+    assert_eq!(ARCHIVE_DIVISOR, 7);
+    assert!(row(&id(0), GIT_URL).member.is_none() && row(&id(0), ZIP_URL).member.is_some());
+    // A git row is always in, whatever its blob id's remainder.
+    for n in [1, 6, 7, 8] {
+        assert!(in_night(&row(&id(n), GIT_URL)), "git {n}");
+    }
+    // An archive row is in exactly when its blob id is divisible by 7: the boundary both ways.
+    for (n, want) in [
+        (0, true),
+        (6, false),
+        (7, true),
+        (8, false),
+        (13, false),
+        (14, true),
+    ] {
+        assert_eq!(in_night(&row(&id(n), ZIP_URL)), want, "archive {n}");
+    }
+    // The whole 160 bits count, not only the last digits. 2^3 is 1 mod 7, so 2^156 (the top
+    // digit's place, 16^39) is 1 and 2^160 is 2: 0x7 then 39 zeros is 0 mod 7 (taken), 0x1
+    // then 39 zeros is 1, and 40 f's (2^160 - 1) is 1.
+    let top = |d: char| format!("{d}{}", "0".repeat(39));
+    for (blob, want) in [(top('7'), true), (top('1'), false), ("f".repeat(40), false)] {
+        assert_eq!(in_night(&row(&blob, ZIP_URL)), want, "{blob}");
+    }
+    // The largest multiple of 7 below 2^160: 2^160 - 2, 39 f's then an e.
+    let largest = format!("{}e", "f".repeat(39));
+    assert!(in_night(&row(&largest, ZIP_URL)));
+    // A blob id that is not 40 hex digits is never taken from the archive rows.
+    for blob in ["", "0", &"0".repeat(41), &format!("{}g", "0".repeat(39))] {
+        assert!(!in_night(&row(blob, ZIP_URL)), "{blob:?}");
+    }
+}
+
+#[test]
+fn night_rows_select_then_limit_in_blob_order() {
+    let rows = vec![
+        row(&id(9), GIT_URL),
+        row(&id(21), ZIP_URL),
+        row(&id(1), ZIP_URL),
+        row(&id(7), ZIP_URL),
+        row(&id(3), GIT_URL),
+    ];
+    let blobs = |all, limit| -> Vec<u64> {
+        night_rows(rows.clone(), all, limit)
+            .iter()
+            .map(|e| u64::from_str_radix(&e.blob, 16).unwrap())
+            .collect()
     };
-    let git = row("https://raw.githubusercontent.com/o/r/c/a#zip=x;data=30;csize=1;method=0.pdf");
-    let archive =
-        row("https://digitalcorpora.s3.amazonaws.com/a.zip#zip=x.pdf;data=30;csize=1;method=0");
-    assert!(git.member.is_none() && archive.member.is_some());
-    let kept = git_rows(vec![archive.clone(), git.clone(), archive.clone()]);
-    assert_eq!(kept, std::slice::from_ref(&git));
-    // `--limit` counts git rows only, even when an archive row sorts first.
-    let mut first = archive;
-    first.blob = "0".repeat(40);
-    let mut git = git;
-    git.blob = "5".repeat(40);
-    let mut later = git.clone();
-    later.blob = "f".repeat(40);
-    let rows = vec![later.clone(), first, git.clone()];
-    assert_eq!(night_rows(rows.clone(), Some(1)), [git.clone()]);
-    assert_eq!(night_rows(rows, None), [git, later]);
+    // The fixed part: git 3 and 9, archive 7 and 21 (1 is left out), in blob-id order.
+    assert_eq!(blobs(false, None), [3, 7, 9, 21]);
+    // `--limit` counts the selected rows, archive rows included.
+    assert_eq!(blobs(false, Some(2)), [3, 7]);
+    // `--all-regress`: every row, then `--limit` over them.
+    assert_eq!(blobs(true, None), [1, 3, 7, 9, 21]);
+    assert_eq!(blobs(true, Some(1)), [1]);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! `cargo xtask nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M]
-//! [--bench-minutes B] [--fuzz-seconds S] [--file-issues]`: the regress tier through `jpdf-cli`
+//! [--bench-minutes B] [--fuzz-seconds S] [--file-issues] [--all-regress]`: the regress tier through `jpdf-cli`
 //! under the judge's limits, per-file results and a diff against the previous night (part 1),
 //! the bench and extra fuzz time (part 2, `extra`), and issues for the night's findings
 //! (part 3, `issues`). Spec: specs/tooling/nightly.md (ops/judge/CONTRACT.md §2).
@@ -117,6 +117,8 @@ pub struct Options {
     pub fuzz_seconds: u64,
     /// `--file-issues`: the `issues` step files with `gh` (spec item 16); off by default.
     pub file_issues: bool,
+    /// `--all-regress`: every row of the tier, not the nightly's fixed part (spec item 3).
+    pub all_regress: bool,
 }
 
 /// A plain decimal number in `lo..=hi` (no sign, no leading `+`).
@@ -132,14 +134,18 @@ pub(crate) fn number(flag: &str, v: &str, lo: u64, hi: u64) -> Result<u64, Strin
 /// Parses the arguments after `nightly` (spec item 1).
 pub fn parse(args: &[String]) -> Result<Options, String> {
     let (mut out, mut cache, mut limit, mut previous, mut minutes) = (None, None, None, None, None);
-    let (mut bench, mut fuzz, mut file_issues) = (None, None, false);
+    let (mut bench, mut fuzz, mut file_issues, mut all) = (None, None, false, false);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        if flag == "--file-issues" {
-            if file_issues {
+        let switch = match flag.as_str() {
+            "--file-issues" => Some(&mut file_issues),
+            "--all-regress" => Some(&mut all),
+            _ => None,
+        };
+        if let Some(on) = switch {
+            if std::mem::replace(on, true) {
                 return Err(format!("{flag} given twice"));
             }
-            file_issues = true;
             continue;
         }
         let v = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -175,6 +181,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         bench_minutes: bench.unwrap_or(extra::DEFAULT_BENCH_MINUTES),
         fuzz_seconds: fuzz.unwrap_or(extra::DEFAULT_FUZZ_SECONDS),
         file_issues,
+        all_regress: all,
     })
 }
 
@@ -836,7 +843,7 @@ impl Steps for Real<'_> {
         let m = Tier::Regress
             .load(self.corpus_root)
             .map_err(|e| Step::Failed(e.to_string()))?;
-        let entries = night_rows(m.entries, self.opts.limit);
+        let entries = night_rows(m.entries, self.opts.all_regress, self.opts.limit);
         let dir = jpdf_corpus::sub_dir(&cache, &Tier::Regress.name())
             .map_err(|e| Step::Failed(e.to_string()))?;
         Ok(Corpus { entries, dir })
@@ -983,15 +990,36 @@ impl Steps for Real<'_> {
     }
 }
 
-/// The manifest's git rows: archive rows (ADR 0023) are left out until #941 picks the fixed
-/// part of them the nightly runs (spec item 3), so the night never downloads the whole sample.
-fn git_rows(entries: Vec<manifest::Entry>) -> Vec<manifest::Entry> {
-    entries.into_iter().filter(|e| e.member.is_none()).collect()
+/// The share of the archive rows a night takes: those whose blob id, read as a 160-bit
+/// number, is divisible by this (ADR 0023 item 9; spec item 3).
+const ARCHIVE_DIVISOR: u32 = 7;
+
+/// Whether a row is in the nightly's fixed part (spec item 3): every git row, and an archive
+/// row (ADR 0023) whose blob id is divisible by [`ARCHIVE_DIVISOR`], so every night takes the
+/// same files and never downloads the whole sample. An archive row whose blob id is not 40
+/// hex digits is never taken (the manifest's parser allows none).
+fn in_night(e: &manifest::Entry) -> bool {
+    if e.member.is_none() {
+        return true;
+    }
+    // Horner's rule mod the divisor: no 160-bit arithmetic needed (r < 7, so r * 16 + 15 fits).
+    e.blob.len() == 40
+        && e.blob.chars().try_fold(0u32, |r, c| {
+            r.checked_mul(16)?
+                .checked_add(c.to_digit(16)?)?
+                .checked_rem(ARCHIVE_DIVISOR)
+        }) == Some(0)
 }
 
-/// The rows a night runs: the git rows, then `--limit` over them in blob-id order.
-fn night_rows(entries: Vec<manifest::Entry>, limit: Option<usize>) -> Vec<manifest::Entry> {
-    fetch::select(git_rows(entries), limit)
+/// The rows a night runs: the fixed part (or the whole tier with `--all-regress`), then
+/// `--limit` over them in blob-id order.
+fn night_rows(
+    entries: Vec<manifest::Entry>,
+    all: bool,
+    limit: Option<usize>,
+) -> Vec<manifest::Entry> {
+    let rows = entries.into_iter().filter(|e| all || in_night(e)).collect();
+    fetch::select(rows, limit)
 }
 
 /// The rows as jobs: a row whose cached file fails the blob check is missing (spec item 3).

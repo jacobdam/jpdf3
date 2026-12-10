@@ -22,8 +22,8 @@ the end record and its comment). Item 5's archive length comes from a `HEAD` req
 `Content-Length`, not a `Content-Range` total; no response's `Content-Range` is read. `build`
 checks each member's CRC-32 against the pinned directory, since its blob id is computed from
 the same bytes (item 2's reason for skipping the check holds for `fetch` only).
-specs/tooling/corpus.md item 10 describes the whole build. Until #941, `cargo xtask nightly`
-runs the git rows only (item 9).
+specs/tooling/corpus.md item 10 describes the whole build. Since #941, `cargo xtask nightly`
+runs item 9's fixed part (specs/tooling/nightly.md item 3), and `--all-regress` the whole tier.
 Amended 2026-12-09 by ADR 0050 (#1192), items 5, 7 and 8: a build may span several runs, each
 stopped by a deadline, through checked per-archive records in the cache, rereads each local
 header when it publishes, and keeps the members it read as the tier's fetch cache; so item 8's
