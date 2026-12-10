@@ -1,0 +1,6 @@
+origin/main:docs/retros/0001.md:1:# Retro 0001: bootstrap
+origin/main:docs/retros/0001.md:2:
+origin/main:docs/retros/0001.md:3:- **When:** 2026-11-15.
+origin/main:docs/retros/0002.md:1:# Retro 0002: second
+origin/main:docs/retros/0002.md:2:
+origin/main:docs/retros/0002.md:3:- **When:** 2026-11-22.

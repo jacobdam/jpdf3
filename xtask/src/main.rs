@@ -31,7 +31,7 @@ const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
      | fuzz [--short] [--seconds N] [--target NAME] \
      | bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W] [--mutool PATH|none] [--pdfium PATH|none] \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
-     | metrics [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE] \
+     | metrics [--since YYYY-MM-DD | --weekly] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE] \
      | metrics --instructions [--checkout DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD] \
      | next-session [--from DIR | --outcome noop] | status [--from DIR] | issue-lint [--from DIR] \
      | protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]... \
