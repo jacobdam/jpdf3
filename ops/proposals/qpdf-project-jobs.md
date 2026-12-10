@@ -54,8 +54,16 @@ script with no qpdf on PATH (47/47) and fails it with qpdf (`FAIL build_probes r
    for a hand run without qpdf only. No case changes.
 
 Not proposed: pinning the qpdf version. The `reference` job installs it unpinned from the same
-Ubuntu archive, so both jobs get the same version on `ubuntu-24.04`; Homebrew on `macos-15` may
-differ, as the Mac mini's does today.
+Ubuntu archive, so both jobs get the same version on `ubuntu-24.04` (11.9.0-1.1ubuntu0.1 in run
+48645410881). Homebrew gives a newer one: 12.4.2 on the Mac mini, and `macos-15` gets Homebrew's
+current bottle.
+
+**Not checked against qpdf 11.9.0.** The 188 cases ran only with the Mac mini's qpdf 12.4.2.
+Some depend on how qpdf behaves: the `R = <n>` line of `--show-encryption`, the exit code for a
+refused password, and making the fixtures with `--object-streams=generate`. The `reference` job's
+`selftest --e2e` passing on 11.9.0 shows the plan builds there, not that these cases pass. So
+test plan step 5 is the first run of these cases on Linux: if one fails there, the difference
+is the qpdf version, and the case (unprotected) is fixed before the commit merges.
 
 ## Security self-check
 
