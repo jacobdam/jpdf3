@@ -196,12 +196,46 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       checkout: a file swapped for a symlink after the walk is followed), the opened handle
       must be a regular file, and a
       file over 64 MiB is a finding, read no further than one byte past the cap.
+    - compiled (#225, `tools/arlington/tests/shipped_reads.rs`): `cargo check --offline
+      --locked --message-format=json` of every workspace package under `crates/` or
+      `bindings/` at any depth (from `cargo metadata --no-deps`; a positive control requires
+      every `crates/*` and `bindings/*` directory with a `Cargo.toml` among them), into its
+      own target directory under `CARGO_TARGET_TMPDIR`, in six configurations: the dev and
+      the release profile, each with `--all-features`, the default features and
+      `--no-default-features`; each configuration runs once for all the packages together
+      and once for each package alone (cargo unifies a package's features over its
+      dependents, so a package built on its own can compile code the joint build doesn't). For every unit cargo reports (the shipped packages and every
+      package they depend on, lib and bin targets), the dep-info file rustc wrote next to its
+      artifact lists each file the compiler read: modules, `#[path]` modules,
+      `include_str!`/`include_bytes!` and `#[doc = include_str!(…)]`, however the path was
+      built (`concat!`, `env!("CARGO_MANIFEST_DIR")`). Each input, resolved against the
+      workspace root and canonicalized (a symlink counts where it points), must lie inside
+      that unit's own package directory, by path components. Findings, too: an input that
+      doesn't resolve; a dep-info file that doesn't list the unit's crate root (an empty or
+      stale one); a build script (its compile or its run) or a proc-macro anywhere in the
+      graph, since what they read when they run is in no dep-info; a dep-info file that is
+      missing, not a regular file (opened non-blocking where `OPEN_FLAGS` is set, so a FIFO
+      doesn't wait for a writer; cargo itself still reads its cached dep-info files, so a FIFO
+      planted in the test's target directory can hang `cargo check` before this read; that
+      directory belongs to cargo), unreadable, over 16 MiB (read no further than one byte
+      past it), not UTF-8, or not in plain `target: inputs` lines (inputs split at ASCII
+      spaces only; a `\` escape or a line with no target `:` fails closed). A failing
+      `cargo check` fails the test. Positive controls require every shipped package to have
+      a unit that read a file in its directory, and jpdf-engine's lib unit to list its
+      `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
-    comments. Not seen: an edited or embedded copy of a TSV (only whole files are compared),
-    and a path to the data that the word match misses (`include_str!(concat!(…))` reaching
-    `tools/` from a shipped crate); #225 tracks a check on what the compiler actually reads.
-    Changing that needs the owner.
+    comments. Not seen: an edited or embedded copy of a TSV in any unit's package directory
+    (only whole files are compared, and a copy in a unit's own directory is an allowed
+    input), and a whole copy in a directory the word and blob scan doesn't walk (its bullet
+    above lists what it walks), such as a `tools/` crate's or a crate's top-level `tests`;
+    code that none of the checked builds compiles (another target than the host, another
+    feature combination such as one a package's dependents outside the shipped set would
+    enable, another profile setting, `cfg(test)`; `cargo check` compiles the lib and bin
+    targets for the host); a hard link (it has no
+    target to resolve); and what the linker reads (`check` doesn't link). The first
+    registry dependency with a build script or proc-macro fails the check until it is
+    extended for it. Changing the rule itself needs the owner.
 
 11. **Typed value columns** (`values.rs`, #61). `values::interpret(&KeyDef)` reads a row's
     `DefaultValue`, `PossibleValues` and `SpecialCase` into typed form for the object generator
@@ -642,6 +676,27 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding with the
   NotFound OS error. On the real tree, `apps/web/src/main.tsx` and
   `apps/macos/JPDF/StartView.swift` must be scanned.
+- `tools/arlington/tests/shipped_reads.rs` (item 10, compiled): the real shipped packages
+  read only their own files; on a fixture workspace, the package's own data through a
+  `concat!` path is clean and listed by one lib unit per configuration, while each of
+  `include_str!(concat!(…))`, `include_bytes!`, `#[doc = include_str!(…)]` and an
+  `env!("CARGO_MANIFEST_DIR")` path to a file outside the package, a read under a `cfg` that
+  exactly one of the six configurations compiles (one case per configuration), a dependency's
+  read that only its own default build compiles (a default feature on, and a feature its
+  dependent always enables off), a `#[path]`
+  module outside it, a symlink inside it to a file outside it, a bin target's read and an
+  ordinary path dependency's read gives exactly one finding; a build script gives two
+  (compile, run) and a proc-macro dependency one; a compile error is an error; per unit, a
+  missing, non-UTF-8, empty or root-less dep-info file, a FIFO in its place (where
+  `OPEN_FLAGS` is set), an input that
+  doesn't resolve and a package directory that doesn't resolve each give one finding;
+  dep-info parsing refuses a `\` escape, a line without a target and `target:input`, and
+  keeps a name with U+00A0 whole; the dep-info file is found next to each artifact kind
+  (`lib…rmeta`, `liblib…rlib`, `lib…dylib`, a bare executable, an executable named `lib…`)
+  and its absence is an error; a dep-info file of exactly 16 MiB is read while one byte more
+  is refused, an endless source is read exactly cap + 1 bytes, and the cap is pinned at
+  16 MiB; the member control passes nested members (`bindings/native/demo`) and names each
+  `crates/*` or `bindings/*` manifest directory that isn't one.
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is

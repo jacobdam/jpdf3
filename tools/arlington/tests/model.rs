@@ -1057,6 +1057,8 @@ fn shipped_dependents<'a>(
 ///    (a workspace member under a [`SHIPPED_TOOLS`] directory or outside the
 ///    [`TOOLING_DIRS`]) depends on `jpdf-arlington`. Dev-dependencies are allowed.
 /// 2. No shipped file names Arlington or is a copy of a vendored TSV ([`shipped_hits`]).
+///
+/// The third check, on what the shipped compilations read, is in `tests/shipped_reads.rs`.
 #[test]
 fn no_shipped_crate_uses_the_arlington_data() {
     let out = Command::new(env!("CARGO"))
@@ -1207,7 +1209,8 @@ fn vendored_ids() -> std::collections::HashSet<[u8; 20]> {
 ///
 /// Not seen: an edited or embedded copy of a TSV (only whole-file blob ids are compared),
 /// and a path to the data built outside the word match (`include_str!(concat!(…))` naming
-/// `tools/` from a shipped crate); the dependency graph check doesn't see those either.
+/// `tools/` from a shipped crate); the dependency graph check doesn't see those either. The
+/// second is what `tests/shipped_reads.rs` checks, from the compiler's dep-info (#225).
 fn shipped_hits(
     root: &Path,
     ids: &std::collections::HashSet<[u8; 20]>,
