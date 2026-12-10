@@ -76,9 +76,32 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
    - The size limit comes before a growth: a chunk that would take the buffer past `max` is
      `limit exceeded: file size` before its growth is charged, so a source one byte over the
      limit is the size error even when the meter would refuse that growth.
-   - **Not migrated here:** the failure messages (`format!`, `to_string`) and `validate_flag`'s
-     two `collect` calls. They are sized by argv and OS error texts and run at most once, on
-     the way to exit 2 or 3; #802 (part 2 of #514) moves them before #515's lint denies them.
+   - **The failure messages** (#802, part 2 of #514). `Failure`'s text is a
+     `Cow<'static, str>`: a fixed text (the usage line, `limit exceeded: file size`, the
+     memory failure itself) is borrowed, so the memory failure needs no allocation. Every text
+     built from values (an argument, a path, a flag name, an OS error or engine error text, a
+     variable name; the 23 `format!` and `to_string` calls of `main.rs` and `mem.rs` outside
+     their tests) goes
+     through `mem::text`: a first pass counts its bytes with a `fmt::Write` that allocates
+     nothing, one `with_capacity` charges exactly that many bytes, and a second pass appends
+     each piece through `extend_from_slice`, so a second pass that came out longer grows the
+     buffer through the meter too. A refused charge, and any other formatting error (only a
+     refused charge can cause one: Windows' flag name below), is the memory failure, exit 2,
+     whatever the exit code of the failure being built (so `not implemented: <command>`,
+     exit 3, becomes the memory failure, exit 2).
+   - A flag name (`--name=…`, P12) is written by `FlagShown`'s `Display` straight into the
+     message: `{:?}` of the name before the first `=`, with its closing quote held back
+     (`OpenQuote`) and `=…"` written in its place, so no copy of the name is made on Unix. On
+     Windows the UTF-16 units before the `=` are collected through `mem::collect` and rebuilt
+     by std as an `OsString` (std's copy, as for each argument). Elsewhere (neither Unix nor
+     Windows) the bytes are written as `{:?}` of their lossy UTF-8 reading would show them,
+     character by character, with no lossy copy (`write_lossy`, tested on Unix against
+     `{:?}` of `String::from_utf8_lossy`).
+   - `validate_flag`'s `rect` and `color` lists are checked part by part as they are split
+     (`exactly`: `n` parts, each passing, and no part after them), so nothing is collected;
+     they accept exactly what the collecting check accepted (a test keeps it as the oracle).
+   - `start` takes the command's output as an argument (`main` passes the locked stdout), so a
+     test sees what a run writes there.
 5. **The per-call limits stay** (ADR 0017 §2): `max_pages`, the clip and layer depths, the
    working-bytes limit, the image input allowance and every other `Limits` field are checked
    as before; the memory charge is an extra check. No limit is raised or removed
@@ -94,8 +117,8 @@ None.
 - `CosError::LimitExceeded("memory")` from `flat_page_count`, and so
   `EngineError::LimitExceeded("memory")` from `Document::open`.
 - `BackendError::LimitExceeded("memory")` from `check_scene`.
-- jpdf-cli: `jpdf-cli: limit exceeded: memory`, exit 2, from the argument list or the file
-  read (and from the engine's errors above).
+- jpdf-cli: `jpdf-cli: limit exceeded: memory`, exit 2, from the argument list, the file
+  read or a failure message's text (and from the engine's errors above).
 - No new error variant anywhere, so every conversion between the crates' errors is unchanged.
 
 ## Limits
@@ -116,7 +139,11 @@ one byte less:
 - jpdf-cli: a 100-byte file whose metadata says 100 needs 101 bytes; a file that grew from
   metadata 0 to 100 bytes needs 99 for the growth; 2 arguments need 48 bytes (2 × 24),
   through `start`. With metadata 50 and `max` 100, 100 bytes need the growth and 101 bytes
-  are the size error even with the growth refused.
+  are the size error even with the growth refused. Each failure message built from values
+  needs exactly its length in bytes, in one charge (26 messages on Unix, 24 elsewhere,
+  `every_message_needs_its_length_exactly`; `info`'s output-write failure, the run's last
+  read, `the_write_failure_needs_its_length_exactly`); a text whose second pass is longer
+  ("ab" counted, "abcd" written) grows the 2-byte buffer to 8 and needs those 6 bytes.
 
 The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 bytes,
 `(ObjRef, ())` 8, `(bool, u64)` 16, `OsString` 24).
@@ -143,6 +170,10 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
     check.
   - A copy through `Clone`, `ToOwned`, `From`/`Into` or `Extend` (ADR 0017 §3): none in these
     sites; new ones are a P8 reviewer check.
+  - A new jpdf-cli message built with `format!` (or a listed one moved back to it): the
+    boundary table covers the messages listed in it only, so a new site is caught by #515's
+    lint, which denies `format!` and `to_string` in jpdf-cli's binary, and until then by the
+    P8 reviewer check.
   - A checkpoint or admission that ignores its answer on a path no sweep reaches: the sweeps
     cover each read of a 3-kid walk (direct and indirect), of a scene with a fill, a clip, two
     layers and their pops, and of a file read that keeps its size and one that grows.
@@ -161,9 +192,9 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
   hold at most `max + max(2 × max, 8)` bytes: 3 × `max` for any `max` of 4 or more, such as
   `max_file_size` (specs/core/memory-budget.md's known gap). The growth passes the meter.
 - **What these tests can't see:** the bytes really handed out (no allocator counts them until
-  task 7), std's own copies (each argument `args_os` copies, the hash table's real size against
-  `jpdf-mem`'s estimate), and jpdf-cli's message texts (#802). ADR 0017 task 8's measurement
-  covers the first two.
+  task 7) and std's own copies (each argument `args_os` copies, Windows' `OsString` of a flag
+  name, the hash table's real size against `jpdf-mem`'s estimate, stdout's line buffer).
+  ADR 0017 task 8's measurement covers them.
 
 ## Accessibility
 None (no UI).
@@ -197,7 +228,14 @@ chunk once more (from its stack buffer into the file buffer).
   `the_argument_list_needs_its_size_exactly`, `the_size_limit_comes_before_the_growth`,
   `the_memory_limit_is_exit_2`,
   `every_command_fits_the_flag_bit_set` (the flag bit set that replaced `parse_args`' list);
-  `mem::tests::every_mem_error_is_the_memory_failure`.
+  `mem::tests::every_mem_error_is_the_memory_failure`. For the messages (#802):
+  `every_message_needs_its_length_exactly`, `a_longer_second_pass_grows_through_the_meter`,
+  `the_write_failure_needs_its_length_exactly`, `a_refusal_writes_nothing_to_stdout` (a
+  one-page `info` run through `finish(start(..))`: with no limit it writes `{"pages": 1}` and
+  nothing to stderr in 4 gauge reads; a refusal at each of them, or at a missing file's
+  message, writes nothing to stdout, exactly `jpdf-cli: limit exceeded: memory` to stderr, and
+  is exit 2), `the_lists_accept_what_the_collecting_check_did` (34 texts); in `main.rs`,
+  `tests::write_lossy_is_debug_of_the_lossy_text`.
 - The conformance move: `cargo nextest list --workspace` on main (f81f164) lists 1002 tests;
   with this change it lists 1024, the same 1002 plus the 22 above (none removed). Run alone
   (`cargo nextest list -p jpdf-traits`, so no other package's dev-dependency enables the
