@@ -375,8 +375,8 @@ fn decode_parms_shapes_the_engines_read_as_no_parameters() {
         cases.extend([
             (after_name(o.clone()), "-"),
             (pd(two, o.clone()), "- -"),
-            (after_name(arr(&[o.clone()])), "-"),
-            (pd(one, arr(&[o.clone()])), "-"),
+            (after_name(arr(std::slice::from_ref(o))), "-"),
+            (pd(one, arr(std::slice::from_ref(o))), "-"),
             (pd(two, arr(&[o.clone(), parms("B")])), "- B"),
             (pd(two, arr(&[parms("A"), o.clone()])), "A -"),
         ]);
