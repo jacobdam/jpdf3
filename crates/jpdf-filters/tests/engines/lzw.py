@@ -10,16 +10,20 @@ engine's reading is the decoded bytes (hex), or `x` when it gives none: qpdf lea
 the stream dictionary when it can't decode the data, and exits without JSON for some inputs
 (read alone, those are `x`); mutool throws, or warns (each mutool reading is read again alone,
 and any warning makes it `x`: an engine that warns did not read the data as written). The `iso`
-column is ISO 32000-2's strict reading (§7.4.4.2, specs/core/filters.md item 3), computed here by
-this script on its own. A reading of a `lead` row that starts with the lead's bytes is written
+column is the strict reading of specs/core/filters.md item 3 (ISO 32000-2 §7.4.4.2 read as a
+decoder: it does not require the data to begin with a clear code, which §7.4.4.2's encoder
+description starts with), computed here by this script on its own. The `initial` column is 1
+when the data's first code is a clear (256), else 0, so the rows that omit it can be counted
+apart (PR #1338 S2.1). A reading of a `lead` row that starts with the lead's bytes is written
 as `+` and the rest. crates/jpdf-filters/tests/lzw_table.rs rebuilds every input and reads it
 through jpdf-syntax and jpdf-filters.
 
 Families (the `family` column):
-- `lzw-first`, `lzw-second`, `lzw-third`, `lzw-clear`: every 9-bit value `c` as the first code
-  (`c 257`), after one code (`65 c 257`), after two (`65 66 c 257`) and right after a clear
-  (`65 66 256 c 257`): a code below the next free entry, equal to it (valid only after another
-  code) and past it, the control codes included: 2,048 inputs.
+- `lzw-first`, `lzw-second`, `lzw-third`, `lzw-clear`, `lzw-initial`: every 9-bit value `c` as
+  the first code (`c 257`), after one code (`65 c 257`), after two (`65 66 c 257`), right after a
+  clear (`65 66 256 c 257`) and after an initial clear (`256 c 257`, the controls that begin as
+  §7.4.4.2's encoder does): a code below the next free entry, equal to it (valid only after
+  another code) and past it, the control codes included: 2,560 inputs.
 - `lzw-edge`: after leads that leave the next free entry `n` at each width change (510 to 512,
   1022 to 1024, 2046 to 2048, 4094, 4095), the codes `n - 1`, `n`, `n + 1` and the widest value
   of the width (those that fit the width), then 257, with /EarlyChange 0 and 1: 70 inputs.
@@ -112,7 +116,7 @@ def pack(codes, early, tail=""):
 
 
 def iso_lzw(data, early):
-    """§7.4.4.2's strict reading: a code below the next free entry, or equal to it after another
+    """Item 3's strict reading: a code below the next free entry, or equal to it after another
     code, is read; 257 ends; anything else (a code past the table, an entry added to a full
     table, no 257 before the data ends) refuses the data."""
     bits = "".join(format(b, "08b") for b in data)
@@ -170,7 +174,7 @@ def inputs():
     """(family, early, lead, codes after the lead, tail bits) for every input, in table
     order."""
     for family, before in [("lzw-first", []), ("lzw-second", [65]), ("lzw-third", [65, 66]),
-                           ("lzw-clear", [65, 66, CLEAR])]:
+                           ("lzw-clear", [65, 66, CLEAR]), ("lzw-initial", [CLEAR])]:
         for c in range(512):
             yield family, 1, 0, before + [c, EOD], ""
     for early in (0, 1):
@@ -323,12 +327,13 @@ def main():
             sys.exit("row %d reads %s alone, %s batched" % (i, alone, readings[i]))
     print("# %s; %s; %d inputs; readings are the decoded bytes in hex, x for none"
           % (version(["qpdf", "--version"]), version(["mutool", "-v"]), len(rows)))
-    print("family\tearly\tlead\tcodes\ttail\tiso\tqpdf\tmutool")
+    print("family\tearly\tlead\tcodes\ttail\tinitial\tiso\tqpdf\tmutool")
     for (family, early, lead, codes, tail), (q, m) in zip(rows, readings):
         iso = iso_lzw(data(early, lead, codes, tail), early)
         iso = "x" if iso is None else iso.hex()
-        print("%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s" % (family, early, lead, " ".join(map(str, codes)), tail,
-                                              short(iso, lead), short(q, lead), short(m, lead)))
+        initial = int(([65] * lead + codes)[:1] == [CLEAR])
+        print("%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s\t%s" % (family, early, lead, " ".join(map(str, codes)), tail,
+                                                  initial, short(iso, lead), short(q, lead), short(m, lead)))
     shutil.rmtree(scratch)
 
 

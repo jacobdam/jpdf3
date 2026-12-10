@@ -3,16 +3,21 @@
 //!
 //! `tests/engines/lzw.tsv` is the output of `tests/engines/lzw.py`: for every input of its
 //! families (its docstring lists them), the codes (after a lead of codes 65) and the tail bits,
-//! ISO 32000-2's strict reading as the script computes it on its own (`iso`), and qpdf's and
-//! mutool's decoded bytes, or `x` (`+` stands for the lead's bytes). This test first rebuilds
+//! whether the first code is a clear (`initial`), the strict reading of specs/core/filters.md
+//! item 3 as the script computes it on its own (`iso`: ISO 32000-2 §7.4.4.2 read as a decoder,
+//! which doesn't require a leading clear), and qpdf's and mutool's decoded bytes, or `x` (`+`
+//! stands for the lead's bytes). This test first rebuilds
 //! the script's input list, packing each input's codes on its own, and checks that the table
 //! holds exactly those inputs, in order. Then it builds each input's file and reads the stream
 //! with jpdf-syntax and jpdf-filters. It checks the reader against the table:
-//! - an input ISO reads decodes to that reading and reports no kind (a strict reading is not a
-//!   tolerance), and both engines' readings are that reading too;
-//! - every other input is `Malformed`, and the table holds no input ISO refuses that both
-//!   engines decode to the same bytes (a tolerance P14 would admit): the counts pin that number
-//!   at 0 in every family. With no EOD code and no code that adds an entry to a full table,
+//! - an input item 3 reads decodes to that reading and reports no kind, and both engines'
+//!   readings are that reading too; of these, the rows that don't begin with a clear (which
+//!   §7.4.4.2's encoder begins with) are counted apart (`OMITTED`): both engines read every one
+//!   alike with no warning, so if a missing leading clear is a deviation, it is one they agree
+//!   on (PR #1338 S2.1; whether it needs a kind is #1339);
+//! - every other input is `Malformed`, and the table holds no input item 3 refuses that both
+//!   engines decode to the same bytes: the counts pin that number at 0 in every family, for the
+//!   refusals measured here (a code past the table, a code into a full table, no EOD code). With no EOD code and no code that adds an entry to a full table,
 //!   qpdf decodes the whole codes, while mutool warns
 //!   ("premature end in lzw decode"), and a mutool reading with a warning is no reading (#985's
 //!   rule, specs/core/filters.md); mutool reads a code into a full table with a warning where
@@ -126,11 +131,12 @@ mod table {
     /// The script's `inputs()`: (family, early, lead, codes after the lead, tail bits).
     fn inputs() -> Vec<Input> {
         let mut out: Vec<Input> = Vec::new();
-        let befores: [(&str, &[u16]); 4] = [
+        let befores: [(&str, &[u16]); 5] = [
             ("lzw-first", &[]),
             ("lzw-second", &[65]),
             ("lzw-third", &[65, 66]),
             ("lzw-clear", &[65, 66, CLEAR]),
+            ("lzw-initial", &[CLEAR]),
         ];
         for (family, before) in befores {
             for c in 0..512 {
@@ -203,11 +209,12 @@ mod table {
 
     /// Per family: rows, rows ISO reads, rows ISO refuses that both engines decode to the same
     /// bytes.
-    const COUNTS: [(&str, usize, usize, usize); 9] = [
+    const COUNTS: [(&str, usize, usize, usize); 10] = [
         ("lzw-first", 512, 258, 0),
         ("lzw-second", 512, 259, 0),
         ("lzw-third", 512, 260, 0),
         ("lzw-clear", 512, 258, 0),
+        ("lzw-initial", 512, 258, 0),
         ("lzw-edge", 70, 44, 0),
         ("lzw-edge-b", 70, 44, 0),
         ("lzw-full", 26, 4, 0),
@@ -215,25 +222,29 @@ mod table {
         ("lzw-cut", 2_048, 0, 0),
     ];
 
+    /// Rows item 3 reads whose first code is not a clear.
+    const OMITTED: usize = 1_126;
+
     #[test]
     fn rows_read_as_iso_and_no_reading_past_it_is_agreed() {
         let mut lines = TABLE.lines();
         let header = lines.next().unwrap_or_default();
         assert!(
-            header.starts_with("# qpdf version 12.4.2; mutool version 1.28.6; 4518 inputs"),
+            header.starts_with("# qpdf version 12.4.2; mutool version 1.28.6; 5030 inputs"),
             "{header}"
         );
         assert_eq!(
             lines.next(),
-            Some("family\tearly\tlead\tcodes\ttail\tiso\tqpdf\tmutool")
+            Some("family\tearly\tlead\tcodes\ttail\tinitial\tiso\tqpdf\tmutool")
         );
         let rows: Vec<&str> = lines.collect();
         let want = inputs();
         assert_eq!(rows.len(), want.len());
         let mut counts: Vec<(&str, usize, usize, usize)> = Vec::new();
+        let mut omitted = 0usize;
         for (line, (w_family, w_early, w_lead, w_codes, w_tail)) in rows.iter().zip(&want) {
             let cols: Vec<&str> = line.split('\t').collect();
-            let [family, early, lead, codes, tail, iso, qpdf, mutool] = cols[..] else {
+            let [family, early, lead, codes, tail, initial, iso, qpdf, mutool] = cols[..] else {
                 panic!("row: {line}");
             };
             let early: u16 = early.parse().expect("early");
@@ -245,7 +256,10 @@ mod table {
             let got_row = (family, early, lead, &codes, tail);
             let want_row = (*w_family, *w_early, *w_lead, w_codes, w_tail.as_str());
             assert_eq!(got_row, want_row, "{line}");
-            let data = pack(&[vec![65; lead], codes].concat(), early, tail);
+            let all = [vec![65; lead], codes].concat();
+            let begins_clear = all.first() == Some(&CLEAR);
+            assert_eq!(initial, if begins_clear { "1" } else { "0" }, "{line}");
+            let data = pack(&all, early, tail);
             let got = read(entries(early), &data);
             let at = match counts.iter().position(|c| c.0 == family) {
                 Some(at) => at,
@@ -262,6 +276,9 @@ mod table {
             );
             if let Some(iso) = iso {
                 counts[at].2 += 1;
+                if !begins_clear {
+                    omitted = omitted.wrapping_add(1);
+                }
                 let engines = (qpdf.as_ref(), mutool.as_ref());
                 assert_eq!(engines, (Some(&iso), Some(&iso)), "engines: {line}");
                 assert_eq!(got, Ok((iso, Tolerances::NONE)), "strict: {line}");
@@ -276,5 +293,6 @@ mod table {
             }
         }
         assert_eq!(counts, COUNTS.to_vec());
+        assert_eq!(omitted, OMITTED);
     }
 }

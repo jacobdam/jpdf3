@@ -178,8 +178,8 @@ the engines agree on there. Every other such input is `Malformed`: ASCII85Decode
 and RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324 (PR #1322's first round
 showed their neighborhoods cross the filter and the output length). Refusing is safe meanwhile,
 since nothing on the open path decodes yet. #997 measured LZWDecode (The LZW engine table,
-below): the engines agree on no reading past ISO 32000-2's, so a missing 257 (a last code cut
-short included), a code past the table and a code that would add an entry to a full table
+below): of the refusals it measures, the engines agree on none, so a missing 257 (a last code
+cut short included), a code past the table and a code that would add an entry to a full table
 (4,096 entries) instead of a 256 stay `Malformed`; a 257 still ends a full table. Issue
 #573's text asked for a code past the table to be read as the consensus engines do; both refuse
 it. A PNG algorithm byte above 4 and a last row cut short (#1336), and an out-of-range or
@@ -235,42 +235,52 @@ Verification).
 the widths a decoder reads them (item 3), then tail bits and zero bits up to a byte, in an
 LZWDecode stream (`/DecodeParms << /EarlyChange 0 >>` for the rows with 0), reads it with the
 same engines and rule as `filters.py` (a mutool reading with a warning is no reading), and
-computes ISO 32000-2's strict reading on its own (item 3's rule; the `iso` column). Its output
-`lzw.tsv` (2026-12-10, 4,518 inputs)
-is read by `crates/jpdf-filters/tests/lzw_table.rs`, which rebuilds the inputs, packing the codes
-on its own, then decodes each: an input ISO reads gives that reading and no kind; every other one
-is `Malformed`, and the counts pin at 0 the inputs ISO refuses that both engines decode alike.
+computes item 3's strict reading on its own (the `iso` column). That reading is ISO 32000-2
+§7.4.4.2 read as a decoder: it doesn't require the data to begin with a clear code (256), which
+§7.4.4.2's encoder description starts with, so the table also records whether each input begins
+with one (the `initial` column). Its output `lzw.tsv` (2026-12-10, 5,030 inputs) is read by
+`crates/jpdf-filters/tests/lzw_table.rs`, which rebuilds the inputs, packing the codes on its
+own, then decodes each: an input item 3 reads gives that reading and no kind, and both engines'
+cells must equal it; every other one is `Malformed`, and the counts pin at 0 the inputs item 3
+refuses that both engines decode alike.
 
-| Family | Inputs | ISO reads | Agreed where ISO refuses |
+| Family | Inputs | Item 3 reads | Agreed where item 3 refuses |
 |---|---|---|---|
 | `lzw-first` | each 9-bit value as the first code, then 257 | 258 | 0 |
 | `lzw-second` | each 9-bit value after one code, then 257 | 259 | 0 |
 | `lzw-third` | each 9-bit value after two codes, then 257 | 260 | 0 |
 | `lzw-clear` | each 9-bit value right after a clear, then 257 | 258 | 0 |
+| `lzw-initial` | each 9-bit value after an initial clear, then 257 (the controls that begin as §7.4.4.2's encoder does) | 258 | 0 |
 | `lzw-edge` | with the next free entry `n` at each width change (510 to 512, 1022 to 1024, 2046 to 2048, 4094, 4095): `n - 1`, `n`, `n + 1` and the width's top value, then 257; `/EarlyChange` 0 and 1 | 44 | 0 |
 | `lzw-edge-b` | the same with the lead one code shorter and a 66 after it, so entries `n - 2`, `n - 1` and `n` read `AA`, `AB` and `BB` (a decoder that reads one for another gives other bytes) | 44 | 0 |
 | `lzw-full` | after a lead that fills the table: a code that adds an entry, 65 or 4095 with and without 257 or a clear after it, 258 then 257, two 65s then 257; 257 alone; a clear then codes; a clear alone; no code | 4 | 0 |
 | `lzw-eod` | 0 to 8 valid codes and no 257, every value of the bits left in the last byte | 0 | 0 |
 | `lzw-cut` | a last code cut short (one byte of every value, fewer bits than the width) and no 257: after no codes, 8 nine-bit codes, and leads ending at widths 10, 11 and 12, `/EarlyChange` 0 and 1 | 0 | 0 |
 
-Where ISO reads an input, both engines give the same bytes. Where ISO refuses, they split in
-three ways and agree nowhere: with no 257 and no code that adds an entry to a full table
-(`lzw-eod`, `lzw-cut`, and the `lzw-full` rows with no code or a clear alone after the lead),
-qpdf decodes the whole codes and drops a code cut short, while mutool warns ("premature end in
-lzw decode"), which makes its reading none. Read by hand, mutool's bytes there are qpdf's when
-the codes end on a byte boundary (the empty stream, and 8 nine-bit codes), and it adds a byte
-`ff` when bits are left after the last whole code; so on byte-aligned data the two give the same
-bytes and only the warning keeps it from being agreed (#985's rule above, which the table
-applies: `lzw.py` writes a warned reading as `x`). A code into a full table mutool reads with a
-warning ("tolerating a single out of range code", read by hand) and qpdf refuses ("table
-full"); a code past the table both refuse. Data after a 257 is not read (item 3): the table
-measures only a second 257 (the four rows ending `257 257`, one in each of `lzw-first`,
-`lzw-second`, `lzw-third` and `lzw-clear`, each read by both engines and this decoder as the
-bytes before the first 257); other bytes after it are unmeasured, and read the same way. A stream that doesn't
-begin with a 256 is read (item 3, as before #997; every row here but the `lzw-first` row
-`256 257` begins without one, and both engines read the rows ISO reads with no warning); whether ISO 32000-2's encoder
-description makes that reading a tolerance (P11) is not decided here. Not covered (refused,
-unmeasured): codes past the table at next free entries other than those of the families above.
+**A missing initial clear.** Only the 512 `lzw-initial` rows and the `lzw-first` row `256 257`
+begin with a 256. Of the 1,385 inputs item 3 reads, 1,126 begin without one (`OMITTED` in the
+test), and both engines read every one of them alike, with no warning; each `lzw-initial` row
+reads as the `lzw-first` row with the same code. So if a stream with no leading 256 deviates from
+ISO 32000-2, it is a deviation both engines agree on, which P14 would admit as a tolerance.
+Item 3 reads it already, as before #997, with no kind; whether it needs one (P11) is #1339, and
+the "agreed where item 3 refuses" zeros don't cover it.
+
+**Where item 3 refuses** (the refusals measured here: a code past the table, a code into a full
+table, no 257), the engines split in three ways and agree nowhere: with no 257 and no code that
+adds an entry to a full table (`lzw-eod`, `lzw-cut`, and the `lzw-full` rows with no code or a
+clear alone after the lead), qpdf decodes the whole codes and drops a code cut short, while
+mutool warns ("premature end in lzw decode"), which makes its reading none. Read by hand,
+mutool's bytes there are qpdf's when the codes end on a byte boundary (the empty stream, and 8
+nine-bit codes), and it adds a byte `ff` when bits are left after the last whole code; so on
+byte-aligned data the two give the same bytes and only the warning keeps it from being agreed
+(#985's rule above, which the table applies: `lzw.py` writes a warned reading as `x`). A code
+into a full table mutool reads with a warning ("tolerating a single out of range code", read by
+hand) and qpdf refuses ("table full"); a code past the table both refuse. Data after a 257 is
+not read (item 3): the table measures only a second 257 (the four rows ending `257 257`, one in
+each of `lzw-first`, `lzw-second`, `lzw-third` and `lzw-clear`, each read by both engines and
+this decoder as the bytes before the first 257); other bytes after it are unmeasured, and read
+the same way. Not covered (refused, unmeasured): codes past the table at next free entries
+other than those of the families above.
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
