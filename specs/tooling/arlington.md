@@ -205,9 +205,10 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       `--all-features`, the default features and `--no-default-features`, and each of two
       package sets, all the packages together in one run, or each package alone, one run per
       package (cargo unifies a package's features over its dependents, so a package built on
-      its own can compile code the joint build doesn't). For every unit cargo reports (the shipped packages and every
-      package they depend on, lib and bin targets), the dep-info file rustc wrote next to its
-      artifact lists each file the compiler read: modules, `#[path]` modules,
+      its own can compile code the joint build doesn't). For every unit cargo reports (the
+      shipped packages and every package they depend on, lib and bin targets), the dep-info
+      file rustc wrote next to its artifact lists each file the compiler read: modules,
+      `#[path]` modules,
       `include_str!`/`include_bytes!` and `#[doc = include_str!(…)]`, however the path was
       built (`concat!`, `env!("CARGO_MANIFEST_DIR")`). Each input, resolved against the
       workspace root and canonicalized (a symlink counts where it points), must lie inside
