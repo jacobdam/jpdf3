@@ -234,7 +234,10 @@ characters, U+2028/U+2029, format characters such as U+202E), so an OS error tex
 that forgets the quoting can't print a second line or a terminal escape sequence. No message
 shows a flag's value (passwords included): a value given as its own argument is never echoed,
 and a `--name=value` argument is named only up to its first `=` (only the name is formatted,
-so the value is never copied, and the name keeps its `{:?}` escapes, such as `"--bad\xFF=…"`; in the unknown-flag and the
+so the value is never copied, and the name keeps its `{:?}` escapes: `"--bad\xFF=…"` for a
+byte that is not UTF-8 on Unix, `"--bad\u{d800}=…"` for an unpaired surrogate on Windows (the
+UTF-16 units before the `=`, rebuilt as an `OsString`), `"--bad\"=…"` for a `"` right before
+the `=`; on other targets a sequence that is not UTF-8 shows as U+FFFD; in the unknown-flag and the
 not-valid-UTF-8 messages, and in the unknown-command message when it comes before the command:
 `unknown command "--password=…"`). Other arguments are shown in full.
 
@@ -381,7 +384,11 @@ Self-check (#77):
   that skips the escaping, or misses control characters or U+2028/U+2029, fails
   `report_escapes_line_breaks_and_control_characters`. Showing a `--name=value` argument in
   full in the unknown-flag, the not-valid-UTF-8 or the unknown-command message fails
-  `a_flag_value_after_equals_is_never_shown`.
+  `a_flag_value_after_equals_is_never_shown`; so does dropping every trailing `"` of the name
+  instead of its closing quote (a stray `\` before `=`, #738). On Windows, a lossy name (U+FFFD
+  for an unpaired surrogate) fails `a_windows_flag_name_keeps_its_surrogate_escape`, which no CI
+  runner builds or runs: #738 checked that it builds with
+  `cargo check --tests --target x86_64-pc-windows-gnu`.
   String room (#113): dropping the whole-token check, or making it off by one either way,
   fails the two `string_room_*` tests (each token kind at the limit and one past; the strict
   version also fails the older room tests). Dropping the in-loop room checks (keeping only the
@@ -562,8 +569,8 @@ holds at most one uncached parsed object.
   value after `=`, `--p12=` and `--out=`, and `--password=`, `--p12-password=` and a non-UTF-8 `--password=`
   value before the command) never shows the
   marker, which holds a second `=`, on stderr; a byte that is not UTF-8 before the `=` stays
-  `\xFF`; a missing path with a `0xFF` byte and an
-  LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.
+  `\xFF`, and a `"` before it stays `\"` after the command and before it (#738); a missing
+  path with a `0xFF` byte and an LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
