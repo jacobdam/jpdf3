@@ -55,7 +55,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
 
     | Step | TICK rule | First line |
     |---|---|---|
-    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` (`worker owner-done #N` is gone since #695: closed owner issues are `owner-feed` items) |
+    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` or `worker owner-repeat #N` (a route, #689) (`worker owner-done #N` is gone since #695: closed owner issues are `owner-feed` items) |
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` (the lowest of every due design PR it lists, #896) |
     | 4 | d | `worker crash-security #N` |
@@ -432,8 +432,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        as the pick log's fifth field. When the two newest exit-0 lines of input 24 (lines with
        exit 1 or 2 are skipped: no session worked a pick; outcome lines, #711, are no exit-0
        lines either) are both well-formed five-field lines
-       whose first line is this pick (`owner-issue`, `owner-comment` or `owner-routed` of
-       this item, of any of the three types, not `owner-repeat`) and whose state is this state, and no `owner-repeat` line of this item
+       whose first line is this pick (`owner-issue` or `owner-comment` of this item, or
+       `owner-routed` of it in any of its three types, not `owner-repeat`) and whose state is this state, and no `owner-repeat` line of this item
        with this state is anywhere in input 24 (the alarm fires once per item and state), the
        pick becomes `worker owner-repeat
        <item>` with Rule `a (the same owner item picked twice before with nothing changed: …)`,

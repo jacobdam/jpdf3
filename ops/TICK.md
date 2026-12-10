@@ -189,7 +189,7 @@ Then run the scheduler (§2) and read what its brief's `Load:` list names, nothi
 ## 2. Pick exactly one thing (strict priority)
 From the main checkout, run `cargo xtask next-session` once a session (ADR 0011 §2;
 specs/tooling/next-session.md): each live run logs a pick in `ops/state/picks.tsv` (ADR 0018),
-and two unchanged picks of an owner item make the next one `owner-repeat`. To check a pick again,
+and two unchanged picks of an owner item or route make the next one `owner-repeat`. To check a pick again,
 or from an owner interactive session, use `cargo xtask status` or `--from`. It prints a pick
 (first line) and a brief.
 - **Exit 0, a pick:** do that item; its `Rule:` line says why. Steps 1–5 are rules a–f below;
