@@ -727,6 +727,31 @@ mod tests {
         }
     }
 
+    /// Fails its first `read` call with `kind`, then gives `data`.
+    struct FailsOnce(Option<io::ErrorKind>, &'static [u8]);
+
+    impl Read for FailsOnce {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.take() {
+                Some(kind) => Err(io::Error::from(kind)),
+                None => self.1.read(buf),
+            }
+        }
+    }
+
+    /// An interrupted `read` is retried (#971): the bytes after it are all read. Any other
+    /// error kind ends the read as that I/O error, not retried.
+    #[test]
+    fn read_retries_an_interrupted_read_only() {
+        let got = read_capped(FailsOnce(Some(io::ErrorKind::Interrupted), b"abc"), 3, 100);
+        assert_eq!(got.ok(), Some(b"abc".to_vec()));
+        let got = read_capped(FailsOnce(Some(io::ErrorKind::WouldBlock), b"abc"), 3, 100);
+        match got {
+            Err(Capped::Io(e)) => assert_eq!(e.kind(), io::ErrorKind::WouldBlock),
+            other => panic!("expected the I/O error, got {other:?}"),
+        }
+    }
+
     /// The `stat` check refuses FIFOs before opening, but the path can be swapped between the
     /// two calls; the open itself must then not block, and the check on the opened file must
     /// refuse it (#77). Opening a FIFO with no writer blocks without `O_NONBLOCK`, so a wrong

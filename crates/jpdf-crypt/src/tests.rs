@@ -50,11 +50,21 @@ r3idlong 2 3 128 - true 0ba3835f88f90388e74e54584125ce142be0de24c6b0d37746e075b8
 
 const UPAD: &str = "0021446990b9e4114071a4d9104984c1";
 
+/// `s` as bytes, two hex digits each; an odd count or a non-hex digit panics, so a fixture
+/// can't lose its last digit and shrink by a byte unseen (#971).
 fn hex(s: &str) -> Vec<u8> {
+    assert!(s.len().is_multiple_of(2), "odd hex digit count: {s}");
     (0..s.len())
         .step_by(2)
-        .filter_map(|i| s.get(i..i.saturating_add(2)))
-        .filter_map(|b| u8::from_str_radix(b, 16).ok())
+        .map(|i| {
+            match s
+                .get(i..i.saturating_add(2))
+                .map(|b| u8::from_str_radix(b, 16))
+            {
+                Some(Ok(b)) => b,
+                _ => panic!("not hex: {s}"),
+            }
+        })
         .collect()
 }
 
@@ -367,7 +377,8 @@ fn a_wrong_or_missing_password_fails_after_the_bounded_work() {
     let required = Err(CryptError::PasswordRequired);
     assert_eq!(run("r3", None), (required.clone(), (155, 60)));
     assert_eq!(run("r4aes", None), (required, (155, 60)));
-    // A key shorter than 16 bytes: each owner check runs both readings of Algorithm 3.
+    // A key shorter than 16 bytes: the same work as a 16-byte key, since each owner check runs
+    // one reading of Algorithm 3 step c, the engines' (specs/core/security-handler.md item 7).
     assert_eq!(run("r3l40", Some("nope")), (wrong.clone(), (155, 60)));
     assert_eq!(run("r3l40", Some("é")), (wrong.clone(), (310, 120)));
     // r3l40's /O was computed with ISO's whole-digest reading of Algorithm 3, which the engines
@@ -523,13 +534,16 @@ fn dictionary_entry_bounds() {
 /// since the key changed), or the error. Each bound has its value at the bound and past it.
 const EDITS: &str = "\
 r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d72 => ok
-r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d7 => M:/O not 32 bytes
+r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d => M:/O not 32 bytes
 r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d7200 => M:/O not 32 bytes
 r3 | O - => M:/O missing
 r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d9104984c100 => M:/U not 32 bytes
+r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d9104984 => ok
 r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d91049 => ok
 r3 | U s:34957f9d5aa16d3f1f001a5765939c33 => ok
 r3 | U s:34957f9d5aa16d3f1f001a5765939c => M:/U not 32 bytes
+r4rc4 | U s:193fcdcb0e8842225b1e6be9c1caa5e0 => ok
+r4rc4 | U s:193fcdcb0e8842225b1e6be9c1caa5 => M:/U not 32 bytes
 r2 | U s:7b84121201f7c222e5de0f7c070bf0c63d528361ccc487daed8e92b8e7af6c => M:/U not 32 bytes
 r3 | U - => M:/U missing
 r3 | U 1 => M:/U not 32 bytes
@@ -622,7 +636,7 @@ fn dictionary_edits() {
         assert_eq!(got, want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 78);
+    assert_eq!(n, 81);
 }
 
 fn vector_password(file: &str) -> &'static str {

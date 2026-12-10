@@ -1916,6 +1916,35 @@ fn entry_is_record(
 mod tests {
     use super::*;
 
+    /// #971: `startxref_intact` over each part of its layout (§7.5.5): the keyword, an end of
+    /// line, at least one digit (a line with none is not intact), an end of line, `%%EOF`, then
+    /// nothing or one end of line; and the keyword at a line start.
+    #[test]
+    fn the_startxref_layout_needs_every_part() {
+        let cases: [(&[u8], bool); 12] = [
+            (b"startxref\n\n%%EOF\n", false),
+            (b"startxref\n0\n%%EOF", true),
+            (b"startxref\r\n123\r\n%%EOF\r\n", true),
+            (b"startxref\r12\r%%EOF\r", true),
+            (b"startxref\n12\n%%EOF\n", true),
+            (b"startxref 12\n%%EOF\n", false),
+            (b"startxref\n12 \n%%EOF\n", false),
+            (b"startxref\n12\n%%EOF\nx", false),
+            (b"startxref\n12\n%%EOF\n\n", false),
+            (b"startxref\n12\n%%EOFx", false),
+            (b"startxref\n12\n%%EO", false),
+            (b"startxre\n12\n%%EOF", false),
+        ];
+        for (tail, intact) in cases {
+            let shown = String::from_utf8_lossy(tail);
+            assert_eq!(startxref_intact(true, tail), intact, "{shown}");
+            assert!(
+                !startxref_intact(false, tail),
+                "not at a line start: {shown}"
+            );
+        }
+    }
+
     #[test]
     fn startxref_must_point_inside_the_file() {
         let l = Limits::default();

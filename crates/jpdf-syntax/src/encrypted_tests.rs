@@ -525,32 +525,73 @@ fn encrypt_comes_from_the_newest_trailer() {
 /// by the cache or the open), the `/ID` string's allocation (32 bytes for 2 bytes, glibc's
 /// least chunk; more for 100) and 64 per exempt entry. S3.2: with room for the `/ID` and the
 /// exempt set but not the dictionary, an indirect one the cache declines is still charged.
+/// #971: each row's dictionary cost, `/ID` cost and total are literal numbers, so a miscount in
+/// `retained_cost` or `alloc_bytes` fails here too, not only in their own tests. By hand, the
+/// 432 of `<< /Filter /Standard >>`: the entry overhead (64), the `Arc` of a 32-byte `Object`
+/// and its two counters (48 bytes, a 64-byte chunk), the entry buffer of 4 entries of 56 bytes
+/// (224 bytes, a 240-byte chunk) and the two 32-byte chunks of `Filter` and `Standard`; the 144
+/// of the 100-byte `/ID`, the lexer's 128-byte buffer as a 144-byte chunk.
 #[test]
 fn the_locked_documents_data_is_retained_bytes() {
+    assert_eq!(size_of::<Object>(), 32);
+    assert_eq!(size_of::<(Vec<u8>, Object)>(), 56);
     let direct = "<< /Filter /Standard /CF << /StdCF 5 0 R >> >>";
     let long = "ab".repeat(100);
     let long_id = format!("/ID [<{long}> <00>]");
-    for (trailer, dict, id_hex, exempt) in [
-        (format!("{ID} /Encrypt 4 0 R"), OBJECTS[3], "0011", 3),
-        (format!("{ID} /Encrypt {direct}"), direct, "0011", 1),
+    // (trailer, dictionary, its cost, the /ID's hex, its cost, exempt entries, total)
+    for (trailer, dict, dict_cost, id_hex, id_cost, exempt, total) in [
+        (
+            format!("{ID} /Encrypt 4 0 R"),
+            OBJECTS[3],
+            1728,
+            "0011",
+            32,
+            3,
+            1952,
+        ),
+        (
+            format!("{ID} /Encrypt {direct}"),
+            direct,
+            736,
+            "0011",
+            32,
+            1,
+            832,
+        ),
         (
             format!("{ID} /Encrypt << /O [5 0 R 6 0 R 7 0 R] >>"),
             "<< /O [5 0 R 6 0 R 7 0 R] >>",
+            544,
             "0011",
+            32,
             3,
+            768,
         ),
         (
             format!("{long_id} /Encrypt << /Filter /Standard >>"),
             "<< /Filter /Standard >>",
+            432,
             &long,
+            144,
             0,
+            576,
         ),
-        (format!("{long_id} /Encrypt 4 0 R"), OBJECTS[3], &long, 3),
+        (
+            format!("{long_id} /Encrypt 4 0 R"),
+            OBJECTS[3],
+            1728,
+            &long,
+            144,
+            3,
+            2064,
+        ),
     ] {
         let (data, _) = one(&trailer);
         let cost = encrypted(&data).retained_bytes();
-        let id_cost = string_cost(id_hex);
-        assert_eq!(cost, parsed_cost(dict) + id_cost + 64 * exempt, "{trailer}");
+        assert_eq!(parsed_cost(dict), dict_cost, "{trailer}");
+        assert_eq!(string_cost(id_hex), id_cost, "{trailer}");
+        assert_eq!(dict_cost + id_cost + 64 * exempt, total, "{trailer}");
+        assert_eq!(cost, total, "{trailer}");
         let with = |max_retained_bytes_per_document| Limits {
             max_retained_bytes_per_document,
             ..Limits::default()
@@ -559,7 +600,7 @@ fn the_locked_documents_data_is_retained_bytes() {
         assert_eq!(doc.retained_bytes(), cost, "{trailer}");
         // S4.1: one byte below the dictionary's cache cost, the most at which the cache
         // declines it, an uncached dictionary is still charged in full.
-        let declined = parsed_cost(dict) - 1;
+        let declined = dict_cost - 1;
         for max in [cost - 1, declined, id_cost + 64 * exempt, 0] {
             assert_eq!(
                 XrefDocument::open(&data, &with(max)).map(|_| ()),
@@ -568,8 +609,6 @@ fn the_locked_documents_data_is_retained_bytes() {
             );
         }
     }
-    assert!(string_cost(&long) > 32);
-    assert_eq!(string_cost("0011"), 32);
 }
 
 /// The allocation the open charges for a first `/ID` string written as `<hex>`: glibc's chunk
