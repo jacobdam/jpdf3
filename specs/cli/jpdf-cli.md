@@ -656,22 +656,25 @@ holds at most one uncached parsed object.
   offset boundary at the xref layer).
 - #559 (tests that kill named one-line mutants): `crates/jpdf-syntax/src/boundary_tests.rs`
   `dict_get_returns_the_last_duplicate_key` (the first before #976), `dictionary_keys_are_charged_to_the_string_room`
-  (two keys of 4 bytes fit a room of 4, a fifth key byte in either key does not),
-  `lexing_budget_stops_whitespace_and_comment_runs_mid_scan` (a 1 000-byte space run and comment
+  (two keys of 4 bytes fit a room of 4, a fifth key byte in either key does not; a repeated key
+  is charged again: `A`, `B`, `B` fit a room of 3 and a `C` after them does not, #750),
+  `lexing_budget_stops_whitespace_and_comment_runs_mid_scan` (a 1 000-byte run of each Table 1 white-space byte (#750) and a comment
   stop after exactly 10 and 11 lexed bytes at budgets of 9 and 10; a 10-byte input whose run of
   each kind comes before a name parses at 10 and fails at 9, a boundary the name's checks set), `literal_string_escape_table` (Table 3's `\n`, `\r`, `\t`,
-  `\b`, `\f`, `\(`, `\)`, `\\` and one octal escape, two unknown escapes (`\q`, `\8`), and the continuation after
+  `\b`, `\f`, `\(`, `\)`, `\\` and one octal escape, three unknown escapes (`\q`, `\8`, `\9`), and the continuation after
   LF, CR and CR LF), `character_classes_separate_tokens` (NUL, tab, LF, FF, CR and space
-  separate integers; a comment ends at CR; `%` ends an integer and a name, `(` a regular run),
+  separate integers; a comment ends at CR; `%` ends an integer and a name, and right after `/` leaves the empty name (#750), `(` a regular run),
   `reference_numbers_are_exact_at_their_type_edges` (`4294967295 65535 R` and `0 0 R` are
-  references, as is `1 -0 R`; `4294967296 0 R`, `1 65536 R` and `1 -1 R` invalid); the
-  duplicate-key test also pins `<< /K null /K 1 >>` to null and `<< /K 1 /K null >>` to 1, and
+  references, as are `1 -0 R` and `1 -00 R`; `4294967296 0 R`, `1 65536 R` and `1 -1 R` invalid); the
+  duplicate-key test also pins `<< /K null /K 1 >>` to 1 and `<< /K 1 /K null >>` to no entry, and the empty key of
+  `<< / 1 / 2 >>` to 2 (#750), and
   the key-room test a nested dictionary's keys, directly and inside an array;
   `crates/jpdf-syntax/src/xref.rs` `xref_entry_limit_counts_every_section` (2 + 1 entries: a limit
-  of 3 parses, 2 is refused; chains of 3 to 6 one-entry sections: a limit of `n` parses, `n - 1`
-  is refused),
+  of 3 parses, 2 is refused, also with an empty `0 0` subsection at the end of the newer section
+  or the start of the older one (#750); chains of 3 to 6 one-entry sections: a limit of `n`
+  parses, `n - 1` is refused),
   `prev_that_is_not_an_offset_is_malformed` (a string, a real, a name, an array, a dictionary,
-  `true`, `false` and a reference, plus a negative `/Prev`; `/Prev null` is no entry since #558),
+  `true`, `false` and a reference, plus a negative `/Prev`, and `false` in the older trailer of two at its section's offset 9 (#750); `/Prev null` is no entry since #558),
   `newest_trailer_with_encrypt_decides` (`/Encrypt` in the older and in the newer of two
   trailers, a newer `/Encrypt` over an older null and a newer null over an older `/Encrypt`;
   three-trailer chains with each trailer absent, a lone null, a reference, a duplicate key or
@@ -690,7 +693,7 @@ holds at most one uncached parsed object.
   cross-reference stream with `/Root`, `/Size`, `/W` and an entry for each object) exit 3, the nesting depth limit and a kid with `/Type /Foo` exit 2, each with its
   exact stderr line, and a kid `<< /Type /Page /Type /Pages >>` counts as one page) and
   `dpi_and_color_bounds_are_exact` (`--dpi` 1 and 2400 accepted, 0 and 2401 refused; `--color`
-  `0,0,0` and `255,255,255` accepted, two components, four, a trailing comma, and `-1` or
+  `0,0,0`, `255,255,255` and `1,2,3` (#750) accepted, two components, four, a trailing comma, and `-1` or
   `256` in each of the three positions refused).
 - Deterministic property test (seeded xorshift; the workspace has no admitted `proptest` yet,
   see #16): thousands of random byte strings and mutated/truncated valid files never panic.
