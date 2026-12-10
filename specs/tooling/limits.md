@@ -189,7 +189,11 @@ Status: implemented
    48582793595, 48598817075, 48602186672, 48605509337 and 48612796328 (main 2026-12-10, every
    case `pass`), each case's counted peak (the same to the byte in all five) and its largest
    footprint of the five, which were at most 8.1 % apart (`max-per-object`; under 0.6 % for
-   nine of the fifteen).
+   nine of the fifteen). Those counted peaks sit 1 031 (`memory-cap`) to 251 649 bytes
+   (`re-resolve`) above `macos-26`'s because main grew since the `macos-26` entries were
+   measured, not because of the runner: a run on the Mac mini (macOS 26.5.1) of main 897bfe7b,
+   the commit of the newest of those runs, gave counted peaks 33 to 61 bytes above
+   `macos-15`'s for every case.
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
    ```json
@@ -376,10 +380,11 @@ Linux applies the 2 GiB limit; macOS refuses `RLIMIT_AS`, so there the runs go w
 (item 2) and the OS peak is the footprint from `/usr/bin/time -l` (`jpdf-cli`'s report has no
 `VmPeak` there; ADR 0017 task 9, #518), and `re-resolve` runs. Another host reads no OS peak
 and has no baseline entry. The judge runs on Linux. The baseline is per platform, and on macOS
-per major version (item 6): the counted peaks of Linux and macOS differ by a few hundred bytes
-(the work file's path and the platform's runtime: 183 bytes for nine cases and 234 for
-`memory-cap` between the committed `linux` and `macos-26` entries), which the 1 MiB term
-covers.
+per major version (item 6): the committed `linux` and `macos-26` entries, measured on one
+build, differ in their counted peaks by a few hundred bytes (the work file's path and the
+platform's runtime: 183 bytes for nine cases and 234 for `memory-cap`), which the 1 MiB term
+covers. `macos-15`'s counted peaks were measured on a later main and sit 1 031 to 251 649
+bytes above `macos-26`'s (item 6).
 
 ## Performance
 About 16 s at 500 MiB, about 5 s at 64 (item "Limits"), before the four `rebuild-` cases,
