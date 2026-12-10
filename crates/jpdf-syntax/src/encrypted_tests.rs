@@ -536,8 +536,9 @@ fn encrypt_comes_from_the_newest_trailer() {
 /// PR #1319).
 #[test]
 fn the_locked_documents_data_is_retained_bytes() {
-    // The literal costs are those of a 64-bit layout; elsewhere the measured costs alone are
-    // checked against the open and the limit (S1.4 of PR #1319).
+    // The dictionary and total costs are those of a 64-bit layout; elsewhere the measured costs
+    // are checked against the open and the limit (S1.4 of PR #1319). The `/ID` costs hold on
+    // every layout.
     let layout64 = cfg!(target_pointer_width = "64");
     if layout64 {
         assert_eq!(size_of::<Object>(), 32);
@@ -609,9 +610,10 @@ fn the_locked_documents_data_is_retained_bytes() {
         let (dict_measured, id_measured) = (parsed_cost(dict), string_cost(id_hex));
         assert_eq!(dict_cost + id_cost + 64 * exempt, total, "{trailer}");
         assert_eq!(cost, dict_measured + id_measured + 64 * exempt, "{trailer}");
+        // The lexer's byte buffer grows the same way on every layout (S2.1 of PR #1319).
+        assert_eq!(id_measured, id_cost, "{trailer}");
         if layout64 {
-            let pinned = (dict_cost, id_cost, total);
-            assert_eq!((dict_measured, id_measured, cost), pinned, "{trailer}");
+            assert_eq!((dict_measured, cost), (dict_cost, total), "{trailer}");
         }
         let with = |max_retained_bytes_per_document| Limits {
             max_retained_bytes_per_document,
