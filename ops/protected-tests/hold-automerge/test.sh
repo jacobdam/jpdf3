@@ -18,8 +18,9 @@ base=${2:-$root/target/scratch}
 mkdir -p "$base"
 scratch=$(mktemp -d "$base/hold-automerge.XXXXXX")
 
-# The step's script: every line after `run: |`, with the block's 10-space indent removed.
-awk 'f { sub(/^          /, ""); print } /^        run: \|$/ { f = 1 }' "$wf" >"$scratch/step.sh"
+# The step's script: the lines after the first `run: |` up to the block's end (the first non-blank
+# line indented less than 10 spaces: a later job, such as allow-test-drop), with the indent removed.
+awk 'f && $0 != "" && !/^          / { exit } f { sub(/^          /, ""); print } /^        run: \|$/ { f = 1 }' "$wf" >"$scratch/step.sh"
 grep -q 'gh pr comment' "$scratch/step.sh" || { echo "no run block found in $wf" >&2; exit 2; }
 
 mkdir -p "$scratch/bin"

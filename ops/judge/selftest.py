@@ -77,6 +77,7 @@ def unit(tmp: Path) -> None:
     expect(V.ratchet(base, base) == [], "ratchet: identical is clean")
     merged = V.merge_best(base, cur)
     expect(merged["files"]["b"] and merged["pages"]["a#1"]["text_f1"] == 0.95 and merged["tests_passed"] == 11, "baseline keeps best-ever")
+    test_drop_unit(cur, base)
     jd, bd = tmp / "j", tmp / "jb"
     jd.mkdir()
     bd.mkdir()
@@ -103,6 +104,36 @@ def unit(tmp: Path) -> None:
     expect(V.parse_junit(ju) == {"passed": 2, "failed": 1, "flaky": 1, "present": True}, "junit parsing")
     policy_unit(tmp)
     gate_unit(tmp)
+
+
+def test_drop_unit(cur: dict, base: dict) -> None:
+    import test_drop as T
+    # cur has 10 passing tests, base 11: a drop of 1.
+    expect(any("test count" in r for r in V.ratchet(cur, base, 0)), "test drop: no approval is a regression")
+    expect(not any("test count" in r for r in V.ratchet(cur, base, 1)), "test drop: approved drop is no regression")
+    expect(not any("test count" in r for r in V.ratchet(cur, base, 5)), "test drop: approval above the drop covers it")
+    expect(any("test count" in r for r in V.ratchet({**cur, "tests_passed": 8}, base, 1)), "test drop: drop above the approval regresses")
+    expect(any("b" in r and "open" in r for r in V.ratchet(cur, base, 100)), "test drop: approval covers only the test count")
+    expect(V.approved_drop(cur, base, 1) == 1 and V.approved_drop(cur, base, 0) == 0 and V.approved_drop(base, base, 3) == 0,
+           "test drop: approved_drop")
+    expect(V.approved_drop(cur, None, 5) == 0, "test drop: no baseline, nothing approved")
+    expect(V.merge_best(base, cur, reset_tests=True)["tests_passed"] == 10, "test drop: approved drop resets the baseline count")
+    expect(V.merge_best(base, cur, reset_tests=True)["files"]["b"], "test drop: reset keeps the other best-ever items")
+    expect(T.parse_command("/allow-test-drop 10") == 10 and T.parse_command("/Allow-Test-Drop\t3 deleted dead code") == 3,
+           "test drop: command parses, any case, any ASCII whitespace")
+    for bad in ("/allow-test-drop", "/allow-test-drop x", "/allow-test-drop -3", "/allow-test-drops 3", "please /allow-test-drop 3",
+                "/allow-test-drop \u0663", "/allow-test-drop 9999999"):
+        expect(T.parse_command(bad) is None, f"test drop: not a command: {bad!r}")
+    tag = "\U0001f916 jpdf-agent"
+    cs = [
+        {"user": {"login": "jacobdam"}, "body": "/allow-test-drop 10", "created_at": "2026-12-10T10:00:00Z", "html_url": "u1"},
+        {"user": {"login": "jacobdam"}, "body": f"{tag} /allow-test-drop 99", "created_at": "2026-12-10T11:00:00Z", "html_url": "u2"},
+        {"user": {"login": "someone"}, "body": "/allow-test-drop 99", "created_at": "2026-12-10T12:00:00Z", "html_url": "u3"},
+    ]
+    expect(T.approval(cs, "jacobdam") == (10, "u1"), "test drop: only the owner's untagged comment counts")
+    cs.append({"user": {"login": "jacobdam"}, "body": "/allow-test-drop 0", "created_at": "2026-12-10T13:00:00Z", "html_url": "u4"})
+    expect(T.approval(cs, "jacobdam") == (0, "u4"), "test drop: the newest owner command wins (0 withdraws)")
+    expect(T.approval([], "jacobdam") is None, "test drop: no comments, no approval")
 
 
 SEV_KEYS = ("open_sev_critical", "open_sev_high", "open_sev_medium", "open_sev_unlabeled")

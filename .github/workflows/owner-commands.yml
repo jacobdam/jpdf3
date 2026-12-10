@@ -91,3 +91,58 @@ jobs:
               exit 1
             fi
           fi
+
+  # The owner's /allow-test-drop N: accept a drop of at most N passing tests on this PR
+  # (ops/judge/test_drop.py reads the comment inside the verdict). This job only reruns the PR's
+  # failed CI jobs so the verdict reads it now; it changes nothing else.
+  allow-test-drop:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == 'jacobdam' &&
+      !contains(github.event.comment.body, '🤖 jpdf-agent') &&
+      startsWith(github.event.comment.body, '/allow-test-drop')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # rerun the failed CI jobs
+      contents: read
+      pull-requests: write  # reply on the PR
+    steps:
+      - name: Rerun the PR's failed verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          BODY: ${{ github.event.comment.body }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -u
+          # Same parse as test_drop.py parse_command: first word /allow-test-drop in any ASCII
+          # case, second word 1 to 6 ASCII digits. The body is only matched, never run.
+          ws=$' \t\n\f\r'
+          read -r -d '' word n _ < <(LC_ALL=C tr "$ws" '     ' <<<"$BODY"; printf '\0') || true
+          word=$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"$word")
+          if [[ "$word" != /allow-test-drop || ! "$n" =~ ^[0-9]{1,6}$ ]]; then
+            gh pr comment "$PR" --body "🤖 jpdf-agent no command applied: write /allow-test-drop N, where N is the largest drop of the passing test count you accept (0 withdraws)."
+            exit 0
+          fi
+          sha=$(gh pr view "$PR" --json headRefOid -q .headRefOid) || sha=""
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { gh pr comment "$PR" --body "🤖 jpdf-agent /allow-test-drop $n recorded, but the PR head could not be read; rerun CI by hand. Run: $RUN_URL"; exit 1; }
+          run=$(gh run list --workflow ci.yml --commit "$sha" --event pull_request --limit 1 --json databaseId,status,conclusion \
+                -q '.[0] | "\(.databaseId) \(.status) \(.conclusion)"') || run=""
+          read -r id status conclusion <<<"$run" || true
+          if [[ ! "${id:-}" =~ ^[0-9]+$ ]]; then
+            msg="no CI run found for the head ${sha:0:12}; the next run reads it."
+          elif [[ "$status" != completed ]]; then
+            msg="CI run $id is still running; its verdict reads it."
+          elif [[ "$conclusion" == failure ]]; then
+            if gh run rerun "$id" --failed; then
+              msg="reran the failed jobs of CI run $id."
+            else
+              gh pr comment "$PR" --body "🤖 jpdf-agent /allow-test-drop $n recorded, but rerunning CI run $id FAILED; rerun its failed jobs by hand. Run: $RUN_URL"
+              exit 1
+            fi
+          else
+            msg="CI run $id ended $conclusion; nothing to rerun."
+          fi
+          gh pr comment "$PR" --body "🤖 jpdf-agent /allow-test-drop $n recorded: the judge accepts a drop of at most $n passing tests on this PR (the newest such owner comment counts), and nothing else. $msg"
