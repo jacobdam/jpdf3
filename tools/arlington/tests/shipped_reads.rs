@@ -28,65 +28,140 @@ struct Reads {
     findings: BTreeSet<String>,
 }
 
-/// The configurations [`shipped_reads`] checks: the dev and release profiles (a
-/// `cfg(debug_assertions)` branch differs between them), each with all features, the default
-/// features and no default features (a `cfg(not(feature = …))` branch).
-const CONFIGS: [&[&str]; 6] = [
-    &["--all-features"],
-    &[],
-    &["--no-default-features"],
-    &["--release", "--all-features"],
-    &["--release"],
-    &["--release", "--no-default-features"],
-];
+/// A build profile of a [`Cell`]: a `cfg(debug_assertions)` branch differs between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    Dev,
+    Release,
+}
 
-/// Runs `cargo check --message-format=json` on `packages` of the workspace at `ws` (into
-/// `target_dir`) in each of [`CONFIGS`], once for all of them together and once for each one
-/// alone (cargo unifies the features of a package's dependents, so a package built on its own
-/// can compile code the joint build doesn't), and checks every compiled unit's dep-info
-/// ([`unit_inputs`]); a build script or a proc-macro anywhere in the graph is a finding: what
-/// they read when they run is not in any dep-info.
-///
-/// `Err` when cargo fails or prints output of a shape this doesn't know.
+/// The features of a [`Cell`]: all of them, the default ones, or none of the defaults (a
+/// `cfg(not(feature = …))` branch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FeatureMode {
+    All,
+    Default,
+    NoDefault,
+}
+
+/// The packages one `cargo check` of a [`Cell`] builds: all of them together, or each one
+/// alone (one run per package). Cargo unifies a package's features over its dependents, so a
+/// package built on its own can compile code the joint build doesn't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PackageSet {
+    Joint,
+    Standalone,
+}
+
+/// One configuration cell of the compiled check (ADR 0024 invariant 1): a profile, a feature
+/// mode and a package set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cell {
+    profile: Profile,
+    features: FeatureMode,
+    set: PackageSet,
+}
+
+impl Cell {
+    /// The cells [`shipped_reads`] runs: every combination of the three axes.
+    fn all() -> Vec<Cell> {
+        let mut cells = Vec::new();
+        for profile in [Profile::Dev, Profile::Release] {
+            for features in [
+                FeatureMode::All,
+                FeatureMode::Default,
+                FeatureMode::NoDefault,
+            ] {
+                for set in [PackageSet::Joint, PackageSet::Standalone] {
+                    cells.push(Cell {
+                        profile,
+                        features,
+                        set,
+                    });
+                }
+            }
+        }
+        cells
+    }
+
+    /// The `cargo check` flags of this cell's profile and feature mode.
+    fn flags(self) -> Vec<&'static str> {
+        let mut flags = Vec::new();
+        match self.profile {
+            Profile::Dev => {}
+            Profile::Release => flags.push("--release"),
+        }
+        match self.features {
+            FeatureMode::All => flags.push("--all-features"),
+            FeatureMode::Default => {}
+            FeatureMode::NoDefault => flags.push("--no-default-features"),
+        }
+        flags
+    }
+
+    /// The package lists of this cell's `cargo check` runs.
+    fn runs(self, packages: &[String]) -> Vec<&[String]> {
+        match self.set {
+            PackageSet::Joint => vec![packages],
+            PackageSet::Standalone => packages.chunks(1).collect(),
+        }
+    }
+}
+
+/// Runs [`check_cells`] on every cell of [`Cell::all`].
 fn shipped_reads(
     ws: &Path,
     packages: &[String],
     target_dir: &Path,
     locked: bool,
 ) -> Result<Reads, String> {
+    check_cells(ws, packages, target_dir, locked, &Cell::all())
+}
+
+/// Runs `cargo check --message-format=json` on `packages` of the workspace at `ws` (into
+/// `target_dir`) in each of `cells`, and checks every compiled unit's dep-info
+/// ([`unit_inputs`]); a build script or a proc-macro anywhere in the graph is a finding: what
+/// they read when they run is not in any dep-info.
+///
+/// `Err` when cargo fails or prints output of a shape this doesn't know.
+fn check_cells(
+    ws: &Path,
+    packages: &[String],
+    target_dir: &Path,
+    locked: bool,
+    cells: &[Cell],
+) -> Result<Reads, String> {
     let ws = ws
         .canonicalize()
         .map_err(|e| format!("{}: {e}", ws.display()))?;
     let mut reads = Reads::default();
-    let mut sets: Vec<&[String]> = vec![packages];
-    sets.extend(packages.chunks(1));
-    for (config, set) in CONFIGS
-        .iter()
-        .flat_map(|c| sets.iter().map(move |s| (c, s)))
-    {
-        let mut cmd = Command::new(env!("CARGO"));
-        cmd.args(["check", "--offline", "--message-format=json"]);
-        cmd.args(*config);
-        if locked {
-            cmd.arg("--locked");
+    for cell in cells {
+        for set in cell.runs(packages) {
+            let mut cmd = Command::new(env!("CARGO"));
+            cmd.args(["check", "--offline", "--message-format=json"]);
+            cmd.args(cell.flags());
+            if locked {
+                cmd.arg("--locked");
+            }
+            cmd.arg("--target-dir").arg(target_dir);
+            for p in set {
+                cmd.args(["-p", p]);
+            }
+            let out = cmd
+                .current_dir(&ws)
+                .output()
+                .map_err(|e| format!("running cargo check: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "cargo check {cell:?} {set:?} failed ({}): {}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            let text =
+                String::from_utf8(out.stdout).map_err(|e| format!("cargo check output: {e}"))?;
+            read_messages(&ws, &text, &mut reads)?;
         }
-        cmd.arg("--target-dir").arg(target_dir);
-        for p in *set {
-            cmd.args(["-p", p]);
-        }
-        let out = cmd
-            .current_dir(&ws)
-            .output()
-            .map_err(|e| format!("running cargo check: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "cargo check {config:?} failed ({}): {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr)
-            ));
-        }
-        let text = String::from_utf8(out.stdout).map_err(|e| format!("cargo check output: {e}"))?;
-        read_messages(&ws, &text, &mut reads)?;
     }
     Ok(reads)
 }
@@ -421,9 +496,9 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
     let r = fixture_reads(&ws);
     assert!(r.findings.is_empty(), "{:#?}", r.findings);
     let own = ws.canonicalize().unwrap().join("shipped/data/own.txt");
-    // One lib unit per configuration and package set (all together, the one alone), each
+    // One lib unit per cell (in a one-package workspace a standalone cell runs once), each
     // listing the package's own data.
-    assert_eq!(r.units.len(), 2 * CONFIGS.len(), "{:#?}", r.units);
+    assert_eq!(r.units.len(), 12, "{:#?}", r.units);
     for (unit, inputs) in &r.units {
         assert!(unit.ends_with(" lib"), "{unit}");
         assert!(inputs.contains(&own), "{inputs:#?}");
@@ -439,32 +514,6 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
         fixture(&ws, lib);
         let r = fixture_reads(&ws);
         let f = only(&r.findings);
-        assert!(
-            f.contains(&format!("reads {} outside", outside.display())),
-            "{lib}: {f}"
-        );
-    }
-
-    // Code that exactly one of the configurations compiles, one case per configuration.
-    for (dev, features) in [
-        (true, "feature = \"f\""),
-        (true, "feature = \"on\", not(feature = \"f\")"),
-        (true, "not(feature = \"on\")"),
-        (false, "feature = \"f\""),
-        (false, "feature = \"on\", not(feature = \"f\")"),
-        (false, "not(feature = \"on\")"),
-    ] {
-        let profile = if dev {
-            "debug_assertions"
-        } else {
-            "not(debug_assertions)"
-        };
-        let lib = format!(
-            "#[cfg(all({profile}, {features}))]\n\
-             pub const A: &[u8] = include_bytes!(\"../../outside.txt\");\n"
-        );
-        fixture(&ws, &lib);
-        let f = only(&fixture_reads(&ws).findings);
         assert!(
             f.contains(&format!("reads {} outside", outside.display())),
             "{lib}: {f}"
@@ -570,50 +619,136 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
         "{f}"
     );
 
-    // A dependency whose own default build reads outside (default feature `d` on, `fast`
-    // off), while the shipped package that depends on it always enables `fast`: only the
-    // dependency's standalone default build compiles the read (not its no-default build).
-    fixture(&ws, "pub const A: u8 = 1;\n");
-    std::fs::create_dir_all(ws.join("leaf/src")).unwrap();
-    std::fs::write(
-        ws.join("leaf/Cargo.toml"),
-        "[package]\nname = \"leaf\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-         [features]\ndefault = [\"d\"]\nd = []\nfast = []\n",
-    )
-    .unwrap();
-    std::fs::write(
-        ws.join("leaf/src/lib.rs"),
-        "#[cfg(all(feature = \"d\", not(feature = \"fast\")))]\npub const D: &[u8] = include_bytes!(\"../../outside.txt\");\n",
-    )
-    .unwrap();
-    std::fs::write(
-        ws.join("Cargo.toml"),
-        "[workspace]\nmembers = [\"shipped\", \"leaf\"]\nresolver = \"3\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        ws.join("shipped/Cargo.toml"),
-        "[package]\nname = \"shipped\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-         [dependencies]\nleaf = { path = \"../leaf\", features = [\"fast\"] }\n",
-    )
-    .unwrap();
-    let both = ["shipped".to_owned(), "leaf".to_owned()];
-    let f = only(
-        &shipped_reads(&ws, &both, &ws.join("target"), false)
-            .unwrap()
-            .findings,
-    );
-    assert!(
-        f.contains(&format!(
-            "leaf#0.0.0 lib: reads {} outside",
-            outside.display()
-        )),
-        "{f}"
-    );
-
     // A compile error is an error, not a clean result.
     fixture(&ws, "pub const A: u8 = ;\n");
     assert!(shipped_reads(&ws, &["shipped".to_owned()], &ws.join("target"), false).is_err());
+}
+
+#[cfg(test)]
+/// The fixture read only `cell` compiles in [`cells_fixture`] (ADR 0024, Verification): the
+/// package that reads, the file it reads (at the workspace root) and its feature `cfg`.
+/// Exhaustive with no wildcard arm, so a new axis value doesn't compile until it has a read.
+fn cell_read(cell: Cell) -> (&'static str, &'static str, &'static str) {
+    use FeatureMode::{All, Default, NoDefault};
+    use PackageSet::{Joint, Standalone};
+    use Profile::{Dev, Release};
+    // `j` holds the joint reads: only a joint build has both `j/a` and `j/l`.
+    let joint_all = r#"feature = "a", feature = "l", feature = "d", feature = "x""#;
+    let joint_default = r#"feature = "a", feature = "l", feature = "d", not(feature = "x")"#;
+    let joint_none = r#"feature = "a", feature = "l", not(feature = "d"), not(feature = "x")"#;
+    // `z` holds the standalone reads: every build with `a` in it turns on `z/zf`.
+    let alone_all = r#"feature = "d", feature = "x", not(feature = "zf")"#;
+    let alone_default = r#"feature = "d", not(feature = "x"), not(feature = "zf")"#;
+    let alone_none = r#"not(feature = "d"), not(feature = "x"), not(feature = "zf")"#;
+    match (cell.profile, cell.features, cell.set) {
+        (Dev, All, Joint) => ("j", "dev-joint-all.txt", joint_all),
+        (Dev, Default, Joint) => ("j", "dev-joint-default.txt", joint_default),
+        (Dev, NoDefault, Joint) => ("j", "dev-joint-nodefault.txt", joint_none),
+        (Dev, All, Standalone) => ("z", "dev-standalone-all.txt", alone_all),
+        (Dev, Default, Standalone) => ("z", "dev-standalone-default.txt", alone_default),
+        (Dev, NoDefault, Standalone) => ("z", "dev-standalone-nodefault.txt", alone_none),
+        (Release, All, Joint) => ("j", "release-joint-all.txt", joint_all),
+        (Release, Default, Joint) => ("j", "release-joint-default.txt", joint_default),
+        (Release, NoDefault, Joint) => ("j", "release-joint-nodefault.txt", joint_none),
+        (Release, All, Standalone) => ("z", "release-standalone-all.txt", alone_all),
+        (Release, Default, Standalone) => ("z", "release-standalone-default.txt", alone_default),
+        (Release, NoDefault, Standalone) => ("z", "release-standalone-nodefault.txt", alone_none),
+    }
+}
+
+#[cfg(test)]
+/// ADR 0024's cells workspace at `ws`: shipped packages `a` and `l`, and the dependencies `j`
+/// and `z` outside the shipped set, which hold the 12 reads of [`cell_read`]. `a` depends on
+/// `j/a` and `z/zf` always, and its default feature `ad` enables `j/d`, its other feature `ax`
+/// `j/x`; `l` depends on `j/l` and plain `z` always, and its default feature `ld` enables
+/// `z/d`, its other feature `lx` `z/x`.
+fn cells_fixture(ws: &Path) {
+    let _ = std::fs::remove_dir_all(ws);
+    std::fs::create_dir_all(ws).unwrap();
+    let package = |name: &str, rest: &str| {
+        std::fs::create_dir_all(ws.join(name).join("src")).unwrap();
+        std::fs::write(
+            ws.join(name).join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n{rest}"
+            ),
+        )
+        .unwrap();
+    };
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"a\", \"l\", \"j\", \"z\"]\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    package(
+        "a",
+        "[dependencies]\nj = { path = \"../j\", features = [\"a\"] }\n\
+         z = { path = \"../z\", features = [\"zf\"] }\n\
+         [features]\ndefault = [\"ad\"]\nad = [\"j/d\"]\nax = [\"j/x\"]\n",
+    );
+    package(
+        "l",
+        "[dependencies]\nj = { path = \"../j\", features = [\"l\"] }\nz = { path = \"../z\" }\n\
+         [features]\ndefault = [\"ld\"]\nld = [\"z/d\"]\nlx = [\"z/x\"]\n",
+    );
+    package("j", "[features]\na = []\nl = []\nd = []\nx = []\n");
+    package("z", "[features]\nd = []\nx = []\nzf = []\n");
+    for name in ["a", "l"] {
+        std::fs::write(ws.join(name).join("src/lib.rs"), "").unwrap();
+    }
+    let mut libs = [String::new(), String::new()];
+    for (n, cell) in Cell::all().into_iter().enumerate() {
+        let (krate, file, features) = cell_read(cell);
+        let profile = match cell.profile {
+            Profile::Dev => "debug_assertions",
+            Profile::Release => "not(debug_assertions)",
+        };
+        std::fs::write(ws.join(file), file).unwrap();
+        libs[usize::from(krate == "z")].push_str(&format!(
+            "#[cfg(all({profile}, {features}))]\n\
+             pub const R{n}: &[u8] = include_bytes!(\"../../{file}\");\n"
+        ));
+    }
+    std::fs::write(ws.join("j/src/lib.rs"), &libs[0]).unwrap();
+    std::fs::write(ws.join("z/src/lib.rs"), &libs[1]).unwrap();
+}
+
+/// ADR 0024 invariant 1: each of the 12 cells compiles exactly its own read, and the whole
+/// check reports all 12.
+#[test]
+fn each_cell_compiles_only_its_own_read() {
+    let cells = Cell::all();
+    assert_eq!(cells.len(), 12);
+    let files: BTreeSet<&str> = cells.iter().map(|c| cell_read(*c).1).collect();
+    assert_eq!(files.len(), 12, "two cells share a read: {files:#?}");
+
+    let ws = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads-cells");
+    cells_fixture(&ws);
+    let root = ws.canonicalize().unwrap();
+    let finding = |cell: Cell| {
+        let (krate, file, _) = cell_read(cell);
+        format!(
+            "{krate}#0.0.0 lib: reads {} outside its package {}",
+            root.join(file).display(),
+            root.join(krate).display()
+        )
+    };
+    let shipped = ["a".to_owned(), "l".to_owned()];
+    let target = ws.join("target");
+    for cell in &cells {
+        let r = check_cells(&ws, &shipped, &target, false, &[*cell]).unwrap();
+        let f = only(&r.findings);
+        assert!(f.ends_with(&finding(*cell)), "{cell:?}: {f}");
+    }
+    let r = shipped_reads(&ws, &shipped, &target, false).unwrap();
+    assert_eq!(r.findings.len(), 12, "{:#?}", r.findings);
+    for cell in &cells {
+        assert!(
+            r.findings.iter().any(|f| f.ends_with(&finding(*cell))),
+            "{cell:?}: {:#?}",
+            r.findings
+        );
+    }
 }
 
 /// Each failure of one unit's dep-info is a finding of its own.
