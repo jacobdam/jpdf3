@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use jpdf_mem::Gauge;
-use jpdf_syntax::{Dict, ObjRef, Object};
+use jpdf_syntax::{Dict, ObjRef, Object, Tolerance, Tolerances};
 use jpdf_traits::{BackendError, DecodeLimits, Decoded as Inflated, FlateFormat, Inflate, Limits};
 
 use crate::{ALL_FILTERS, Chain, DecodeBudget, Decoded, Filter, FilterError, MAX_FILTERS, chain};
@@ -111,9 +111,18 @@ fn every_standard_filter_is_read_by_its_full_name_only() {
             "{f:?}"
         );
     }
-    // Table 92's inline-image abbreviations are not stream filter names (§8.9.7).
+    // Table 92's inline-image abbreviations are not stream filter names (§8.9.7); five are
+    // read as a tolerance (#985), the image filters' two are not.
     for abbreviation in "AHx A85 LZW Fl RL CCF DCT".split_whitespace() {
         assert_eq!(Filter::from_name(abbreviation.as_bytes()), None);
+    }
+    use Filter::{Ascii85, AsciiHex, Flate, Lzw, RunLength};
+    let short = [AsciiHex, Ascii85, Lzw, Flate, RunLength];
+    for (abbreviation, f) in "AHx A85 LZW Fl RL".split_whitespace().zip(short) {
+        assert_eq!(Filter::from_abbreviation(abbreviation.as_bytes()), Some(f));
+    }
+    for near in "CCF DCT ahx AHX A85Decode Lzw FL rl ASCIIHexDecode".split_whitespace() {
+        assert_eq!(Filter::from_abbreviation(near.as_bytes()), None, "{near}");
     }
     let image: Vec<Filter> = ALL_FILTERS.into_iter().filter(|f| f.is_image()).collect();
     assert_eq!(
@@ -155,7 +164,13 @@ fn filter_entry_shapes() {
         (fd(names("")), Ok(vec![])),
         (fd(name("FlateDecode")), Ok(vec![Flate])),
         (fd(three), Ok(vec![Ascii85, RunLength, AsciiHex])),
-        (fd(name("AHx")), unknown.clone()),
+        (fd(name("AHx")), Ok(vec![AsciiHex])),
+        (
+            fd(names("Fl ASCIIHexDecode RL")),
+            Ok(vec![Flate, AsciiHex, RunLength]),
+        ),
+        (fd(name("CCF")), unknown.clone()),
+        (fd(name("ahx")), unknown.clone()),
         (fd(names("ASCIIHexDecode Bogus")), unknown),
         (fd(Object::Integer(1)), not_name.clone()),
         (
@@ -247,10 +262,6 @@ fn decode_parms_shapes() {
         0,
     ));
     let length = Err(malformed("/DecodeParms length differs from /Filter's", 0));
-    let not_dict = Err(malformed(
-        "/DecodeParms entry is not a dictionary or null",
-        0,
-    ));
     let indirect = Err(FilterError::Unsupported("indirect /DecodeParms"));
     let single = Err(malformed("/DecodeParms array for a single /Filter name", 0));
     let null = || Object::Null;
@@ -269,7 +280,7 @@ fn decode_parms_shapes() {
                 ("Filter", name(one)),
                 ("DecodeParms", arr(&[parms("A")])),
             ]),
-            single,
+            single.clone(),
         ),
         (
             dict(vec![
@@ -300,21 +311,114 @@ fn decode_parms_shapes() {
         (pd(two, arr(&[null(), parms("B")])), keys("- B")),
         (pd(two, arr(&[parms("A"), null()])), keys("A -")),
         (pd(two, arr(&[parms("A")])), length.clone()),
-        (pd(one, arr(&[null(), null()])), length),
-        (
-            pd(two, arr(&[Object::Integer(1), null()])),
-            not_dict.clone(),
-        ),
-        (pd(one, Object::Integer(1)), not_dict),
+        (pd(one, arr(&[null(), null()])), length.clone()),
+        (pd(two, arr(&[null(), null(), null()])), length),
         (pd(one, reference()), indirect.clone()),
-        (pd(two, arr(&[null(), reference()])), indirect),
+        (pd(two, arr(&[null(), reference()])), indirect.clone()),
+        (
+            dict(vec![
+                ("Filter", name(one)),
+                ("DecodeParms", arr(&[reference()])),
+            ]),
+            indirect,
+        ),
+        (
+            dict(vec![
+                ("Filter", name(one)),
+                ("DecodeParms", arr(&[null(), parms("A")])),
+            ]),
+            single.clone(),
+        ),
         // With no filter, /DecodeParms is not read.
         (dict(vec![("DecodeParms", Object::Integer(1))]), keys("")),
         (pd("", parms("A")), keys("")),
     ];
     for (d, expected) in &cases {
         assert_eq!(parm_keys(d), *expected, "{d:?}");
+        assert_eq!(
+            chain(d).map(|c| c.tolerances()),
+            expected
+                .as_ref()
+                .map(|_| Tolerances::NONE)
+                .map_err(Clone::clone),
+            "{d:?}"
+        );
     }
+}
+
+/// #985: the shapes Table 5 doesn't allow that qpdf and mutool both read as no parameters are
+/// read so, with `DecodeParmsIgnored`.
+#[test]
+fn decode_parms_shapes_the_engines_read_as_no_parameters() {
+    let (two, one) = ("ASCIIHexDecode RunLengthDecode", "ASCIIHexDecode");
+    let after_name = |p: Object| dict(vec![("Filter", name(one)), ("DecodeParms", p)]);
+    let empty = || Object::Dict(dict(vec![]));
+    let others = [
+        Object::Bool(true),
+        Object::Integer(5),
+        Object::Real(5.0),
+        Object::String(b"P".to_vec()),
+        name("P"),
+    ];
+    let mut cases: Vec<(Dict, &str)> = vec![
+        (pd(two, empty()), "- -"),
+        (pd(two, arr(&[])), "- -"),
+        (pd(one, arr(&[])), "-"),
+        (after_name(arr(&[])), "-"),
+        (after_name(arr(&[Object::Null])), "-"),
+        (after_name(arr(&[empty()])), "-"),
+        (after_name(arr(&[arr(&[])])), "-"),
+        (pd(one, arr(&[arr(&[])])), "-"),
+        (pd(two, arr(&[arr(&[]), parms("B")])), "- B"),
+    ];
+    for o in &others {
+        cases.extend([
+            (after_name(o.clone()), "-"),
+            (pd(two, o.clone()), "- -"),
+            (after_name(arr(&[o.clone()])), "-"),
+            (pd(one, arr(&[o.clone()])), "-"),
+            (pd(two, arr(&[o.clone(), parms("B")])), "- B"),
+            (pd(two, arr(&[parms("A"), o.clone()])), "A -"),
+        ]);
+    }
+    for (d, keys) in &cases {
+        let want: Vec<String> = keys.split_whitespace().map(str::to_owned).collect();
+        assert_eq!(parm_keys(d), Ok(want), "{d:?}");
+        let kinds = chain(d).map(|c| c.tolerances().iter().collect::<Vec<_>>());
+        assert_eq!(kinds, Ok(vec![Tolerance::DecodeParmsIgnored]), "{d:?}");
+    }
+    // A dictionary with entries is never ignored: refused for several filters or after a name.
+    for (d, what) in [
+        (
+            pd(two, parms("A")),
+            "one /DecodeParms dictionary for several filters",
+        ),
+        (
+            after_name(arr(&[parms("A")])),
+            "/DecodeParms array for a single /Filter name",
+        ),
+    ] {
+        assert_eq!(parm_keys(&d), Err(malformed(what, 0)), "{d:?}");
+    }
+}
+
+/// #985: an abbreviated name is read as its filter and reported, with the chain's other kinds,
+/// in the decode's `tolerances`.
+#[test]
+fn an_abbreviated_name_is_reported() {
+    let d = dict(vec![
+        ("Filter", names("AHx ASCIIHexDecode")),
+        ("DecodeParms", arr(&[])),
+    ]);
+    let c = chain(&d).expect("chain");
+    let both = Tolerances::of(&[Tolerance::FilterAbbreviation, Tolerance::DecodeParmsIgnored]);
+    assert_eq!(c.tolerances(), both);
+    let l = Limits::default();
+    let out = crate::decode(&c, b"34313e>", &l, &mut DecodeBudget::new(&l), &NoFlate);
+    assert_eq!(out.as_ref().map(|o| o.data.as_ref()), Ok(&b"A"[..]));
+    assert_eq!(out.map(|o| o.tolerances), Ok(both));
+    let full = chain(&fd(names("ASCIIHexDecode"))).map(|c| c.tolerances());
+    assert_eq!(full, Ok(Tolerances::NONE));
 }
 
 // ---- The decoders (item 3) ----
@@ -367,10 +471,53 @@ fn ascii_hex() {
             (b"4g>", what, 1),
             (b"41\x0b42>", what, 2),
             (b"<41>", what, 0),
-            (b"", "ASCIIHexDecode: no > at the end", 0),
+            // No `>`: refused after an odd digit, or with a NUL anywhere (#985's engine table).
             (b"414", "ASCIIHexDecode: no > at the end", 3),
+            (b"4 ", "ASCIIHexDecode: no > at the end", 2),
+            (b"41\x00", "ASCIIHexDecode: no > at the end", 3),
+            (b"\x0041", "ASCIIHexDecode: no > at the end", 3),
         ],
     );
+}
+
+/// The tolerance kinds one filter's decode of `input` reported, or its error.
+fn noted(filter: &str, input: &[u8]) -> Result<Vec<Tolerance>, FilterError> {
+    let d = dict(vec![("Filter", name(filter))]);
+    let l = Limits::default();
+    let out = crate::decode(&chain(&d)?, input, &l, &mut DecodeBudget::new(&l), &NoFlate)?;
+    Ok(out.tolerances.iter().collect())
+}
+
+/// #985: a missing end-of-data marker is read to the end where qpdf and mutool agree, and
+/// reported; the strict inputs report nothing.
+#[test]
+fn a_missing_eod_is_read_where_the_engines_agree() {
+    accepts(
+        "ASCIIHexDecode",
+        &[(b"", b""), (b"414243", b"ABC"), (b" 4 1\t\n\x0c\r", b"A")],
+    );
+    accepts(
+        "RunLengthDecode",
+        &[(b"", b""), (b"\x00a", b"a"), (b"\x02abc\xfex", b"abcxxx")],
+    );
+    let eod = Ok(vec![Tolerance::FilterEodMissing]);
+    for (filter, input) in [
+        ("ASCIIHexDecode", &b"41"[..]),
+        ("ASCIIHexDecode", b""),
+        ("RunLengthDecode", b"\x00a"),
+        ("RunLengthDecode", b""),
+    ] {
+        assert_eq!(noted(filter, input), eod, "{filter} {input:?}");
+    }
+    for (filter, input) in [
+        ("ASCIIHexDecode", &b"41>"[..]),
+        ("ASCIIHexDecode", b"4>"),
+        ("RunLengthDecode", b"\x00a\x80"),
+        ("RunLengthDecode", b"\x80"),
+        ("ASCII85Decode", b"5l~>"),
+    ] {
+        assert_eq!(noted(filter, input), Ok(vec![]), "{filter} {input:?}");
+    }
 }
 
 #[test]
@@ -437,8 +584,7 @@ fn run_length() {
         &[
             (b"\x02ab", "RunLengthDecode: literal run cut short", 0),
             (b"\x00a\x81", "RunLengthDecode: repeat run cut short", 2),
-            (b"", "RunLengthDecode: no 128 at the end", 0),
-            (b"\x00a", "RunLengthDecode: no 128 at the end", 2),
+            (b"\x00a\x01b", "RunLengthDecode: literal run cut short", 2),
         ],
     );
 }
@@ -454,7 +600,8 @@ fn an_empty_chain_borrows_the_raw_bytes_and_charges_nothing() {
         out,
         Ok(Decoded {
             data: Cow::Borrowed(&b"raw"[..]),
-            rest: Chain::empty()
+            rest: Chain::empty(),
+            tolerances: Tolerances::NONE,
         })
     );
     assert!(matches!(
@@ -687,8 +834,8 @@ fn a_failed_counting_pass_is_charged_its_work() -> Result<(), FilterError> {
         ),
         (
             "ASCIIHexDecode",
-            b"414243",
-            malformed("ASCIIHexDecode: no > at the end", 6),
+            b"4142434",
+            malformed("ASCIIHexDecode: no > at the end", 7),
             3,
         ),
         (
@@ -705,8 +852,8 @@ fn a_failed_counting_pass_is_charged_its_work() -> Result<(), FilterError> {
         ),
         (
             "RunLengthDecode",
-            b"\x00a\x00b",
-            malformed("RunLengthDecode: no 128 at the end", 4),
+            b"\x00a\x00b\xfe",
+            malformed("RunLengthDecode: repeat run cut short", 4),
             2,
         ),
         (

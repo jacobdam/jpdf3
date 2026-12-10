@@ -6,6 +6,8 @@
 //! exactly the counted length. So the output never grows and is never larger than the count
 //! that was checked against the limits before it was allocated.
 
+use jpdf_syntax::{Tolerance, Tolerances};
+
 use crate::error::{FilterError, malformed};
 
 /// Where a decoder's output goes.
@@ -85,9 +87,14 @@ fn is_white(b: u8) -> bool {
 
 /// ASCIIHexDecode (§7.4.2): pairs of hexadecimal digits (either case), white space ignored,
 /// `>` ends the data (what follows it is not read). An odd final digit is followed by an
-/// implied 0. Any other byte, or no `>`, is `Malformed`.
-pub(crate) fn ascii_hex(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterError> {
+/// implied 0. Any other byte is `Malformed`.
+///
+/// No `>` is `Malformed`, except where qpdf and mutool agree (#985's engine table): the input
+/// ends after a whole number of pairs and holds no NUL (which qpdf refuses and mutool skips),
+/// read to its end with `FilterEodMissing`.
+pub(crate) fn ascii_hex(input: &[u8], sink: &mut dyn Sink) -> Result<Tolerances, FilterError> {
     let mut high: Option<u8> = None;
+    let mut nul = false;
     for (at, &b) in input.iter().enumerate() {
         let digit = match b {
             b'0'..=b'9' => b.wrapping_sub(b'0'),
@@ -97,15 +104,21 @@ pub(crate) fn ascii_hex(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterE
                 if let Some(h) = high {
                     sink.put(&[h << 4])?;
                 }
-                return Ok(());
+                return Ok(Tolerances::NONE);
             }
-            _ if is_white(b) => continue,
+            _ if is_white(b) => {
+                nul |= b == 0;
+                continue;
+            }
             _ => return Err(malformed("ASCIIHexDecode: not a hexadecimal digit", at)),
         };
         match high.take() {
             Some(h) => sink.put(&[h << 4 | digit])?,
             None => high = Some(digit),
         }
+    }
+    if high.is_none() && !nul {
+        return Ok(Tolerances::NONE.with(Tolerance::FilterEodMissing));
     }
     Err(malformed("ASCIIHexDecode: no > at the end", input.len()))
 }
@@ -116,7 +129,7 @@ pub(crate) fn ascii_hex(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterE
 /// group of n characters (2 to 4) is padded with `u` and gives n − 1 bytes. `Malformed`: any
 /// other byte, `z` inside a group, a group (or padded final group) above 2³² − 1, a final group
 /// of one character, `~` not followed at once by `>`, or no `~>`.
-pub(crate) fn ascii85(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterError> {
+pub(crate) fn ascii85(input: &[u8], sink: &mut dyn Sink) -> Result<Tolerances, FilterError> {
     let mut group = [0u8; 5];
     let mut n = 0usize;
     let mut bytes = input.iter().enumerate();
@@ -139,14 +152,15 @@ pub(crate) fn ascii85(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterErr
                     return Err(malformed("ASCII85Decode: ~ not followed by >", at));
                 }
                 return match n {
-                    0 => Ok(()),
+                    0 => Ok(Tolerances::NONE),
                     1 => Err(malformed("ASCII85Decode: final group of one character", at)),
                     _ => {
                         for slot in group.iter_mut().skip(n) {
                             *slot = b'u' - b'!';
                         }
                         let value = group_value(&group, at)?;
-                        sink.put(value.get(..n.saturating_sub(1)).unwrap_or_default())
+                        sink.put(value.get(..n.saturating_sub(1)).unwrap_or_default())?;
+                        Ok(Tolerances::NONE)
                     }
                 };
             }
@@ -171,9 +185,10 @@ fn group_value(group: &[u8; 5], at: usize) -> Result<[u8; 4], FilterError> {
 
 /// RunLengthDecode (§7.4.5): a length byte L, then for L in 0 to 127 the next L + 1 bytes
 /// literally, for L in 129 to 255 the next byte 257 − L times; L = 128 ends the data (what
-/// follows it is not read). A run cut short by the end of the input, or no 128, is
-/// `Malformed`.
-pub(crate) fn run_length(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterError> {
+/// follows it is not read). A run cut short by the end of the input is `Malformed`. An input
+/// that ends after a whole run (or is empty) with no 128 is read to its end with
+/// `FilterEodMissing`, as qpdf and mutool agree (#985's engine table).
+pub(crate) fn run_length(input: &[u8], sink: &mut dyn Sink) -> Result<Tolerances, FilterError> {
     let mut at = 0usize;
     while let Some(&len) = input.get(at) {
         let body = at.saturating_add(1);
@@ -186,7 +201,7 @@ pub(crate) fn run_length(input: &[u8], sink: &mut dyn Sink) -> Result<(), Filter
                 sink.put(run)?;
                 at = end;
             }
-            128 => return Ok(()),
+            128 => return Ok(Tolerances::NONE),
             _ => {
                 let &byte = input
                     .get(body)
@@ -196,5 +211,5 @@ pub(crate) fn run_length(input: &[u8], sink: &mut dyn Sink) -> Result<(), Filter
             }
         }
     }
-    Err(malformed("RunLengthDecode: no 128 at the end", input.len()))
+    Ok(Tolerances::NONE.with(Tolerance::FilterEodMissing))
 }

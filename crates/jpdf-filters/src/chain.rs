@@ -1,7 +1,7 @@
 //! A stream's filter chain: `/Filter` and `/DecodeParms` read from its dictionary.
 //! ISO 32000-2 §7.3.8.2 (Table 5), §7.4.1 (Table 6). Spec: specs/core/filters.md, item 1.
 
-use jpdf_syntax::{Dict, Object};
+use jpdf_syntax::{Dict, Object, Tolerance, Tolerances};
 
 use crate::error::{FilterError, malformed};
 
@@ -11,8 +11,8 @@ use crate::error::{FilterError, malformed};
 pub const MAX_FILTERS: usize = 16;
 
 /// A standard filter (ISO 32000-2 Table 6), by its full name. The abbreviations of Table 92 are
-/// valid only in inline images (§8.9.7), so a stream dictionary that uses one names an unknown
-/// filter.
+/// valid only in inline images (§8.9.7); five of them are read in a stream dictionary as a
+/// tolerance ([`Filter::from_abbreviation`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     AsciiHex,
@@ -65,6 +65,21 @@ impl Filter {
             .find(|f| f.name().as_bytes() == name)
     }
 
+    /// The filter whose Table 92 abbreviation is exactly `name`, for the five that qpdf and mutool
+    /// both read in a stream dictionary (`AHx`, `A85`, `LZW`, `Fl`, `RL`; #985's engine table,
+    /// specs/core/filters.md item 1). `CCF` and `DCT` name image filters, which the pipeline
+    /// doesn't run, so they are not measured and stay unknown names.
+    pub fn from_abbreviation(name: &[u8]) -> Option<Self> {
+        match name {
+            b"AHx" => Some(Self::AsciiHex),
+            b"A85" => Some(Self::Ascii85),
+            b"LZW" => Some(Self::Lzw),
+            b"Fl" => Some(Self::Flate),
+            b"RL" => Some(Self::RunLength),
+            _ => None,
+        }
+    }
+
     /// An image filter (§7.4.1: its output is image samples, decoded with the image's own
     /// dictionary). The pipeline stops before the first one ([`crate::decode`]).
     pub fn is_image(self) -> bool {
@@ -84,6 +99,7 @@ pub struct Stage<'d> {
 pub struct Chain<'d> {
     stages: [Stage<'d>; MAX_FILTERS],
     len: usize,
+    tolerances: Tolerances,
 }
 
 impl<'d> Chain<'d> {
@@ -96,7 +112,16 @@ impl<'d> Chain<'d> {
         Self {
             stages: [unused; MAX_FILTERS],
             len: 0,
+            tolerances: Tolerances::NONE,
         }
+    }
+
+    /// The tolerance kinds reading the dictionary applied: `FilterAbbreviation` and
+    /// `DecodeParmsIgnored` (specs/core/recovery.md). A chain from [`Chain::empty`] or the rest
+    /// of a decode ([`crate::Decoded::rest`]) has none; [`crate::decode`] reports them in
+    /// [`crate::Decoded::tolerances`].
+    pub fn tolerances(&self) -> Tolerances {
+        self.tolerances
     }
 
     /// The stages, first to decode first.
@@ -136,14 +161,24 @@ impl<'d> Chain<'d> {
 /// - `/Filter` absent or null: no filter. A name: one filter. An array: its names in order (an
 ///   empty array is no filter). More than [`MAX_FILTERS`]: `LimitExceeded`. A reference, as the
 ///   value or as an element: `Unsupported` (the caller has no resolver here yet). Any other
-///   value or element, or a name that is not a standard filter's full name: `Malformed`.
-///   `Crypt` anywhere but first (§7.4.10): `Malformed`, as soon as it is read.
-/// - `/DecodeParms` is read only when there is a filter. Absent or null: every filter has its
-///   defaults. A dictionary: the parameters of the only filter; with two or more filters,
-///   `Malformed`. An array, only when `/Filter` is an array (Table 5: a single filter name takes
-///   its dictionary itself), with one entry per filter, each a dictionary or null; another
-///   length, or an array after a `/Filter` name, is `Malformed`. A reference, as the value or as
-///   an element: `Unsupported`. Any other value or element: `Malformed`.
+///   value or element: `Malformed`. A name that is a standard filter's full name is that
+///   filter; one of the five abbreviations of [`Filter::from_abbreviation`] is its filter and
+///   notes `FilterAbbreviation`; any other name is `Malformed`. `Crypt` anywhere but first
+///   (§7.4.10): `Malformed`, as soon as it is read.
+/// - `/DecodeParms` is read only when there is a filter (`DecodeParmsIgnored` marks each
+///   reading Table 5 doesn't allow, all of them no parameters, from #985's engine table):
+///   - absent or null: every filter has its defaults;
+///   - a dictionary: the parameters of the only filter; with two or more filters, an empty
+///     dictionary is every filter's defaults (ignored), one with entries `Malformed`;
+///   - an array when `/Filter` is an array: one entry per filter, each a dictionary, null, or
+///     (ignored) a boolean, number, string, name or array, which is that filter's defaults; an
+///     empty array is every filter's defaults (ignored); another length is `Malformed`;
+///   - an array after a `/Filter` name (Table 5 gives the dictionary itself): empty, or one
+///     entry that is null, an empty dictionary, a boolean, number, string, name or array, is the
+///     filter's defaults (ignored); a dictionary with entries, or two or more entries,
+///     `Malformed`;
+///   - a boolean, number, string or name: every filter's defaults (ignored);
+///   - a reference, as the value or as an entry: `Unsupported`.
 pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
     if entry(dict, b"F").is_some() {
         return Err(FilterError::Unsupported(
@@ -152,7 +187,13 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
     }
     let mut chain = Chain::empty();
     let mut add = |name: &Object| match name {
-        Object::Name(n) => match Filter::from_name(n) {
+        Object::Name(n) => match Filter::from_name(n).or_else(|| {
+            let short = Filter::from_abbreviation(n);
+            if short.is_some() {
+                chain.tolerances = chain.tolerances.with(Tolerance::FilterAbbreviation);
+            }
+            short
+        }) {
             // Checked as the name is read, so an error in a later element can't hide it.
             Some(Filter::Crypt) if chain.len > 0 => {
                 Err(malformed("Crypt is not the first filter", 0))
@@ -182,28 +223,31 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
     if chain.len == 0 {
         return Ok(chain);
     }
-    let parms = |value: &'_ Object| -> Result<(), FilterError> {
-        match value {
-            Object::Ref(_) => Err(FilterError::Unsupported("indirect /DecodeParms")),
-            _ => Err(malformed(
-                "/DecodeParms entry is not a dictionary or null",
-                0,
-            )),
-        }
-    };
+    let ignored = Tolerances::NONE.with(Tolerance::DecodeParmsIgnored);
     match entry(dict, b"DecodeParms") {
         None => {}
-        Some(Object::Dict(d)) => {
-            if chain.len != 1 {
-                return Err(malformed(
-                    "one /DecodeParms dictionary for several filters",
-                    0,
-                ));
-            }
-            set_parms(&mut chain, 0, d);
+        Some(Object::Dict(d)) if chain.len == 1 => set_parms(&mut chain, 0, d),
+        Some(Object::Dict(d)) if d.0.is_empty() => {
+            chain.tolerances = chain.tolerances.union(ignored)
         }
-        Some(Object::Array(_)) if !matches!(filter, Some(Object::Array(_))) => {
-            return Err(malformed("/DecodeParms array for a single /Filter name", 0));
+        Some(Object::Dict(_)) => {
+            return Err(malformed(
+                "one /DecodeParms dictionary for several filters",
+                0,
+            ));
+        }
+        Some(Object::Array(entries)) if entries.is_empty() => {
+            chain.tolerances = chain.tolerances.union(ignored);
+        }
+        Some(Object::Array(entries)) if !matches!(filter, Some(Object::Array(_))) => {
+            match entries.as_slice() {
+                [Object::Ref(_)] => return Err(FilterError::Unsupported("indirect /DecodeParms")),
+                [Object::Dict(d)] if !d.0.is_empty() => {
+                    return Err(malformed("/DecodeParms array for a single /Filter name", 0));
+                }
+                [one] if gives_defaults(one) => chain.tolerances = chain.tolerances.union(ignored),
+                _ => return Err(malformed("/DecodeParms array for a single /Filter name", 0)),
+            }
         }
         Some(Object::Array(entries)) => {
             if entries.len() != chain.len {
@@ -213,11 +257,29 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
                 match entry {
                     Object::Null => {}
                     Object::Dict(d) => set_parms(&mut chain, at, d),
-                    other => parms(other)?,
+                    Object::Ref(_) => {
+                        return Err(FilterError::Unsupported("indirect /DecodeParms"));
+                    }
+                    other if gives_defaults(other) => {
+                        chain.tolerances = chain.tolerances.union(ignored);
+                    }
+                    _ => {
+                        return Err(malformed(
+                            "/DecodeParms entry is not a dictionary or null",
+                            0,
+                        ));
+                    }
                 }
             }
         }
-        Some(other) => parms(other)?,
+        Some(Object::Ref(_)) => return Err(FilterError::Unsupported("indirect /DecodeParms")),
+        Some(other) if gives_defaults(other) => chain.tolerances = chain.tolerances.union(ignored),
+        Some(_) => {
+            return Err(malformed(
+                "/DecodeParms entry is not a dictionary or null",
+                0,
+            ));
+        }
     }
     Ok(chain)
 }
@@ -226,6 +288,24 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
 /// is null, §7.3.7), the one reading of a repeated key.
 pub(crate) fn entry<'d>(dict: &'d Dict, key: &[u8]) -> Option<&'d Object> {
     dict.get(key)
+}
+
+/// A `/DecodeParms` value or entry that both engines read as no parameters where Table 5 doesn't
+/// allow it (#985's engine table): null, an empty dictionary, a boolean, a number, a string, a
+/// name or an array. A dictionary with entries, a reference and a stream (which a dictionary
+/// can't hold directly) are not.
+fn gives_defaults(value: &Object) -> bool {
+    match value {
+        Object::Null
+        | Object::Bool(_)
+        | Object::Integer(_)
+        | Object::Real(_)
+        | Object::String(_)
+        | Object::Name(_)
+        | Object::Array(_) => true,
+        Object::Dict(d) => d.0.is_empty(),
+        Object::Ref(_) | Object::Stream(_) => false,
+    }
 }
 
 fn set_parms<'d>(chain: &mut Chain<'d>, at: usize, d: &'d Dict) {
