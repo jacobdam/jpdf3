@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for ops/proposals/ci-records-fast-path.md (#564, ADR 0020 task 4).
+"""Tests for ops/proposals/ci-records-fast-path.md (#564, ADR 0020 task 4) and
+ops/proposals/protected-path-aliases.md part A (#817, audit 0008 CX.1: the PR's own diff).
 
 usage: test-records-only.py CLASSIFIER WORKFLOW   (or cargo xtask protected-tests)
 
@@ -8,7 +9,8 @@ CLASSIFIER is ops/judge/records_only.py (or the proposal's copy), WORKFLOW is
 1. the classifier on real git diffs: each records-only diff of ADR 0020's Verification prints
    `true`, each near miss `false`, each bad input exits 2;
 2. the workflow's `Records only?` step (its `run:` block, run with bash) maps the classifier's
-   result to the job output: only a clean `true` on a pull_request is `true`;
+   results to the job output: only a clean `true` on a pull_request, for both the merge commit's
+   diff and the PR head's diff against its one merge base, is `true`;
 3. the `judge-verdict` gate step (its `run:` block) over a table of `needs` states;
 4. the workflow's structure: the classifier runs from the base commit's checkout, every build,
    test and judge job is skipped only by the classifier's `true`, and exactly one job is named
@@ -330,9 +332,57 @@ def part2(classifier, workflow_text, src, base, tmp):
     expect("classifier prints TRUE", "false", "pull_request", records, script="print('TRUE')\n")
     expect("classifier prints true twice", "false", "pull_request", records, script="print('true')\nprint('true')\n")
     expect("classifier prints ' true'", "false", "pull_request", records, script="print(' true')\n")
-    expect("classifier diffs against the first parent", "true", "pull_request", records,
-           script="import sys\nprint('true' if sys.argv[3] == %r and sys.argv[4] == %r else 'false')\n"
-           % (base, records))
+    # The classifier runs on two diffs: the merge commit against its first parent, and the PR
+    # head against the merge base (here both start at base). Each fake prints true only for the
+    # pairs listed.
+    def only(*pairs):
+        return ("import sys\nprint('true' if (sys.argv[3], sys.argv[4]) in %r else 'false')\n"
+                % (list(pairs),))
+    expect("classifier diffs the merge and the PR head", "true", "pull_request", records,
+           script=only((base, records), (base, rec_head)))
+    expect("classifier true on the merge only", "false", "pull_request", records,
+           script=only((base, records)))
+    expect("classifier true on the PR head only", "false", "pull_request", records,
+           script=only((base, rec_head)))
+    # #817 (audit 0008 CX.1): main already has an edit (other), and the PR makes the same edit
+    # plus a journal file. The merge adds only the journal, the PR's own diff has the edit.
+    main_rec = head_commit(src, other, add(J))  # main's tree plus the journal
+    repeat = merge(src, [other, full_head], tree_of=main_rec)
+    expect("PR repeats a change main has", "false", "pull_request", repeat, head=full_head)
+    # The same PR after it merged main in: its own diff is the journal only.
+    synced = merge(src, [rec_head, other], tree_of=main_rec)
+    synced_merge = merge(src, [other, synced], tree_of=main_rec)
+    expect("PR merged main in, own diff records", "true", "pull_request", synced_merge, head=synced)
+    # A PR that merged main in and then changed code: the full run.
+    synced_code = head_commit(src, synced, edit("crates/a/src/lib.rs"))
+    code_merge = merge(src, [other, synced_code], tree_of=synced_code)
+    expect("PR merged main in, then edited code", "false", "pull_request", code_merge, head=synced_code)
+    # No merge base: a PR head on an unrelated root with the journal file.
+    root = git(src, "commit-tree", git(src, "rev-parse", main_rec + "^{tree}"), "-m", "root")
+    git(src, "tag", "-f", "r-" + root, root)
+    unrelated = merge(src, [other, root], tree_of=main_rec)
+    expect("no merge base", "false", "pull_request", unrelated, head=root)
+    # Two merge bases (criss-cross): A and B both records on base; main is merge(B, A), the PR
+    # head a journal file on merge(A, B). Each diff alone is records only.
+    a = rec_head
+    b = head_commit(src, base, add("ops/journal/2026-11-30/0002-b.md"))
+    def real_merge(first, second):
+        git(src, "checkout", "-q", "--detach", first)
+        git(src, "merge", "-q", "--no-edit", second)
+        sha = git(src, "rev-parse", "HEAD")
+        git(src, "tag", "-f", "x-" + sha, sha)
+        git(src, "checkout", "-q", "--detach", base)
+        return sha
+    main_x = real_merge(b, a)
+    pr_x_base = real_merge(a, b)
+    pr_x = head_commit(src, pr_x_base, add("ops/journal/2026-11-30/0003-c.md"))
+    x_tree = head_commit(src, main_x, chain(add(J), add("ops/journal/2026-11-30/0002-b.md"),
+                                             add("ops/journal/2026-11-30/0003-c.md")))
+    criss = merge(src, [main_x, pr_x], tree_of=x_tree)
+    bases = git(src, "merge-base", "--all", main_x, pr_x).split()
+    check(len(bases) == 2, "criss-cross fixture has two merge bases: %r" % bases)
+    expect("two merge bases", "false", "pull_request", criss, head=pr_x,
+           script="print('true')\n")
 
 
 GATE_CASES = [  # (name, classify result, records_only output, full verdict result, event, passes)
@@ -428,13 +478,16 @@ def part4(workflow_text):
     check("ref: ${{ env.JUDGE_REF }}" in text and "path: judge" in text, "classify checks out the judge at the base")
     check(key(cl, "needs") is None, "classify depends on no job")
     check("records_only: ${{ steps.classify.outputs.records_only }}" in text, "classify exports the step's output")
-    check("fetch-depth: 2" in text, "classify fetches the merge commit's parents")
+    check("fetch-depth: 0" in text, "classify fetches the full history (the merge base)")
     for env_line in ("EVENT: ${{ github.event_name }}", "BASE_REF: ${{ github.event.pull_request.base.ref }}",
                      "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}",
                      "HEAD_SHA: ${{ github.event.pull_request.head.sha }}"):
         check(re.search(r"(?m)^          %s$" % re.escape(env_line), text) is not None, "classify step env %s" % env_line)
     block = run_block(workflow_text, "Records only?") or ""
     check("judge/ops/judge/records_only.py --repo pr " in block, "the step runs the base commit's classifier")
+    check('merge-base --all "$p1" "$p2"' in block, "the step finds every merge base")
+    check('records_only.py --repo pr "$p1" "$GITHUB_SHA"' in block, "the step classifies the merge")
+    check('records_only.py --repo pr "$mb" "$p2"' in block, "the step classifies the PR head")
     check("pr/ops/judge" not in block and "pr/ops/proposals" not in block, "the step runs no classifier from the PR")
     for job in ("reference", "policy", "untrusted", "project-linux", "project-macos"):
         lines = js.get(job)
