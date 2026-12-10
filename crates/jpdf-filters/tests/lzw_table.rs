@@ -17,11 +17,13 @@
 //!   on (PR #1338 S2.1; whether it needs a kind is #1339);
 //! - every other input is `Malformed`, and the table holds no input item 3 refuses that both
 //!   engines decode to the same bytes: the counts pin that number at 0 in every family, for the
-//!   refusals measured here (a code past the table, a code into a full table, no EOD code). With no EOD code and no code that adds an entry to a full table,
-//!   qpdf decodes the whole codes, while mutool warns
-//!   ("premature end in lzw decode"), and a mutool reading with a warning is no reading (#985's
-//!   rule, specs/core/filters.md); mutool reads a code into a full table with a warning where
-//!   qpdf gives no data. So no reading past ISO's is agreed.
+//!   refusals measured here (a code past the table, a code into a full table, no EOD code).
+//!   With no EOD code and no code that adds an entry to a full table, qpdf decodes the whole
+//!   codes, while mutool warns ("premature end in lzw decode"), and a mutool reading with a
+//!   warning is no reading (#985's rule, specs/core/filters.md); mutool reads a code into a full
+//!   table with a warning where qpdf gives no data. So no reading past item 3's is agreed;
+//! - each `lzw-initial` row (`256 c 257`) has the same `iso`, `qpdf` and `mutool` cells as the
+//!   `lzw-first` row `c 257`.
 
 #![forbid(unsafe_code)]
 
@@ -242,11 +244,24 @@ mod table {
         assert_eq!(rows.len(), want.len());
         let mut counts: Vec<(&str, usize, usize, usize)> = Vec::new();
         let mut omitted = 0usize;
+        // `lzw-first` cells by their codes, for the `lzw-initial` rows (`256` and the same codes).
+        let mut first: std::collections::HashMap<String, [&str; 3]> = Default::default();
         for (line, (w_family, w_early, w_lead, w_codes, w_tail)) in rows.iter().zip(&want) {
             let cols: Vec<&str> = line.split('\t').collect();
             let [family, early, lead, codes, tail, initial, iso, qpdf, mutool] = cols[..] else {
                 panic!("row: {line}");
             };
+            match family {
+                "lzw-first" => {
+                    first.insert(codes.to_owned(), [iso, qpdf, mutool]);
+                }
+                "lzw-initial" => {
+                    let c = codes.strip_prefix("256 ").expect("an initial clear");
+                    let cells = first.get(c).expect("its lzw-first row");
+                    assert_eq!(*cells, [iso, qpdf, mutool], "{line}");
+                }
+                _ => {}
+            }
             let early: u16 = early.parse().expect("early");
             let lead: usize = lead.parse().expect("lead");
             let codes: Vec<u16> = codes

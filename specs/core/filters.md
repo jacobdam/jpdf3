@@ -260,7 +260,7 @@ refuses that both engines decode alike.
 **A missing initial clear.** Only the 512 `lzw-initial` rows and the `lzw-first` row `256 257`
 begin with a 256. Of the 1,385 inputs item 3 reads, 1,126 begin without one (`OMITTED` in the
 test), and both engines read every one of them alike, with no warning; each `lzw-initial` row
-reads as the `lzw-first` row with the same code. So if a stream with no leading 256 deviates from
+reads as the `lzw-first` row with the same code, in all three cells (the test compares them). So if a stream with no leading 256 deviates from
 ISO 32000-2, it is a deviation both engines agree on, which P14 would admit as a tolerance.
 Item 3 reads it already, as before #997, with no kind; whether it needs one (P11) is #1339, and
 the "agreed where item 3 refuses" zeros don't cover it.
@@ -276,10 +276,9 @@ byte-aligned data the two give the same bytes and only the warning keeps it from
 (#985's rule above, which the table applies: `lzw.py` writes a warned reading as `x`). A code
 into a full table mutool reads with a warning ("tolerating a single out of range code", read by
 hand) and qpdf refuses ("table full"); a code past the table both refuse. Data after a 257 is
-not read (item 3): the table measures only a second 257 (the four rows ending `257 257`, one in
-each of `lzw-first`, `lzw-second`, `lzw-third` and `lzw-clear`, each read by both engines and
-this decoder as the bytes before the first 257); other bytes after it are unmeasured, and read
-the same way. Not covered (refused, unmeasured): codes past the table at next free entries
+not read (item 3): the table measures only a second 257 (each row ending `257 257` is read by
+both engines and this decoder as the bytes before the first 257); other bytes after it are
+unmeasured, and read the same way. Not covered (refused, unmeasured): codes past the table at next free entries
 other than those of the families above.
 
 ## Persistence
