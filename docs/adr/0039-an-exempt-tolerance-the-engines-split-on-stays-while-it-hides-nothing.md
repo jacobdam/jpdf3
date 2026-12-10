@@ -96,7 +96,7 @@ removes inputs from one must enumerate.**
    0025 Requirements on future callers 1 keeps its reading on an input of its pattern while:
    - (a) **qpdf or most engines read it so:** qpdf, or a majority of the engines on its row of
      `specs/core/recovery.md` (today qpdf, mutool and pdfinfo), give jpdf's reading (for a page
-     tree, the same pages, read from the same page objects; for a trailer entry, the same
+     tree, the same pages, read from the same page objects; for a trailer reference, the same
      object);
    - (b) **one reading:** it never chooses between two objects for one reference (ADR 0021
      point 1, already true of every listed tolerance);
