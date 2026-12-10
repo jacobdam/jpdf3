@@ -576,6 +576,7 @@ fn a_retry_overlaps_a_span_recorded_before_its_refused_attempt() {
         Err(MEMORY),
         "object 1 refused at its first read"
     );
+    assert_eq!(gauge.reads(), 1, "the refused attempt stops at that read");
     gauge.set_room(usize::MAX);
     overlap(doc.resolve(obj(1)));
 }

@@ -203,6 +203,10 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `a_refused_resolve_records_no_span`: object 2's entry points inside object 1's string (so
   object 2 overlaps object 1 once object 1 is read, the control); refused at each read of
   object 1's resolve, alone, and lifted, object 2 still resolves to `true`.
+- `a_retry_overlaps_a_span_recorded_before_its_refused_attempt` (item 5, #765): the same
+  file; object 2 is resolved first, then object 1 is refused at its first gauge read (the
+  memory error, after that one read); lifted, the retry of object 1 is the overlap at object
+  1's offset, as the control with nothing refused is on its first try.
 - `every_allocation_site_is_a_charge`: the charge count of an open (22, listed term by term),
   a resolve (6), a cached resolve (0), a free, a missing and an other-generation object (1
   each), and of one parse per decoded-byte path (literal, escapes, CR LF, nested parentheses,
