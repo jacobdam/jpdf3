@@ -60,16 +60,18 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      allocated through `jpdf-mem`. The previous stage's buffer is dropped once the new one is
      written.
 3. **The decoders.** Each follows its clause exactly; what follows its end-of-data marker is not
-   read. Every deviation is `Malformed` with the offset in the stage's input, except
-   ASCIIHexDecode's missing `>` below (the only measured tolerance yet; FlateDecode's Adler-32
-   reading is an unmeasured one; see Consensus behavior).
+   read. Every deviation is `Malformed` with the offset in the stage's input, except two
+   tolerances (Consensus behavior): ASCIIHexDecode's missing `>` below, the only measured one,
+   and FlateDecode's wrong Adler-32, which is accepted unmeasured.
    - **ASCIIHexDecode** (§7.4.2): pairs of hexadecimal digits (`0`–`9`, `a`–`f`, `A`–`F`), white
      space (Table 1: NUL, HT, LF, FF, CR, SP) ignored anywhere, `>` ends the data. An odd final
      digit is followed by an implied `0` (`4>` gives 0x40). `Malformed`: any other byte (VT,
      0x0B, included). No `>`: the input is read to its end, noting `FilterEodMissing` in
-     `Decoded::tolerances`, when it ends after a whole number of pairs and holds no NUL (qpdf
-     refuses a NUL anywhere, mutool skips it); otherwise `Malformed("ASCIIHexDecode: no > at
-     the end")` at the input's length. An empty input is an empty output, noted.
+     `Decoded::tolerances`, when it ends after a whole number of pairs, holds no NUL (qpdf
+     refuses a NUL anywhere, mutool skips it), and no stage of the chain has a parameter
+     dictionary (qpdf decodes no chain whose ASCIIHexDecode stage has one, even `<< >>`; a
+     null `/DecodeParms` or entry is none); otherwise `Malformed("ASCIIHexDecode: no > at the
+     end")` at the input's length. An empty input is an empty output, noted.
    - **ASCII85Decode** (§7.4.3): five characters `!` (0) to `u` (84) give four bytes, base 85
      with the first character most significant; `z` in place of a whole group gives four zero
      bytes; white space ignored; `~>` ends the data. A final partial group of n characters (2 to
@@ -195,9 +197,11 @@ streams yet.
 #### The engine table (#985)
 `crates/jpdf-filters/tests/engines/filters.py` builds each input as an ASCIIHexDecode stream in
 a file, reads it with qpdf 12.4.2 (`--json=2 --decode-level=all`, decoded when `/Filter` is gone
-from its dictionary) and mutool 1.28.6 (`readStream`; a warning with no bytes is no reading),
+from its dictionary) and mutool 1.28.6 (`readStream`; a reading with a warning is no reading:
+mutool may return the bytes it decoded before an error, in 256-byte steps, where qpdf, which
+keeps the stream unfiltered, gives none),
 and computes ISO 32000-2's strict reading (item 3 as it was before #985) on its own. Its output
-`filters.tsv` (2026-12-11, 16,554 inputs) is read by `crates/jpdf-filters/tests/engine_table.rs`,
+`filters.tsv` (2026-12-11, 21,284 inputs) is read by `crates/jpdf-filters/tests/engine_table.rs`,
 which first checks that the table holds exactly the script's inputs, in order, then decodes each
 through jpdf-syntax and jpdf-filters: an input ISO reads gives that reading and no kind; one ISO
 refuses that both engines decode to the same bytes gives those bytes and `FilterEodMissing`;
@@ -206,14 +210,21 @@ every other one is `Malformed`. The neighborhood (ADR 0025 point 2):
 | Family | Inputs | ISO reads | Agreed where ISO refuses |
 |---|---|---|---|
 | `hex-sweep` | the 256 values in 5 places: first, inside a pair, between pairs, last after a pair, last after a lone digit | 89 | 27 |
-| `hex-long` | the last two places after 130 pairs (260 decoded bytes, past an engine's 256-byte buffers) | 2 | 27 |
-| `hex-seq` | every sequence of 0 to 4 bytes over `4`, `a`, `F`, SP, NUL, BS, VT, `g` and `>`, alone and before 8 spaces | 3,300 | 352 |
+| `hex-long` | the last two places after 254, 255 and 256 pairs, so the decoded length straddles 256 bytes | 6 | 81 |
+| `hex-pairs` | every pair of the 22 digits, no `>` | 0 | 484 |
+| `hex-seq` | every sequence of 0 to 4 bytes over `4`, `a`, `F`, SP, NUL, BS, VT, `g` and `>` (digits by role; `hex-pairs` covers their values), alone and before 8 spaces | 3,300 | 352 |
+| `hex-ws` | every sequence of 0 to 3 of those bytes with 8 spaces in each gap, first and last included | 648 | 145 |
+| `hex-parms` | `/DecodeParms` null, `<< >>`, `<< /Foo 1 >>`, `<< /Predictor 1 >>` after the name; `[null]`, `[<< >>]` and `<< >>` after `[/ASCIIHexDecode]`; `[null null]`, `[<< >> null]`, `[null << >>]` after two stages; data with and without `>` | 10 | 8 |
 
-The pattern admitted: no `>`, a whole number of pairs, and no NUL, white space being HT, LF,
-FF, CR and SP (item 3); it matches every row. Where the engines split, the input is refused,
+The pattern admitted: no `>`, a whole number of pairs, no NUL, white space being HT, LF, FF,
+CR and SP, and no parameter dictionary in the chain (item 3); it matches every row, the two
+`hex-parms` rows with a dictionary on the other stage included (qpdf refuses those). Where the engines split, the input is refused,
 unless ISO reads it (a strict reading is not a tolerance): every strict input that splits holds
-a NUL, which qpdf refuses though it is Table 1 white space. Not covered: inputs longer than the
-sequences other than the `hex-long` lead (ADR 0025 Verification).
+a NUL (which qpdf refuses though it is Table 1 white space) or a parameter dictionary (which
+qpdf doesn't decode with). Not covered (refused when they hold no `>`, unmeasured): a chain
+whose other filters (FlateDecode, LZWDecode) have a parameter dictionary, and inputs longer
+than the sequences other than the `hex-long` leads and the 8-space runs (ADR 0025
+Verification).
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.

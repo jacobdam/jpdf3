@@ -89,10 +89,16 @@ fn is_white(b: u8) -> bool {
 /// `>` ends the data (what follows it is not read). An odd final digit is followed by an
 /// implied 0. Any other byte is `Malformed`.
 ///
-/// No `>` is `Malformed`, except where qpdf and mutool agree (#985's engine table): the input
-/// ends after a whole number of pairs and holds no NUL (which qpdf refuses and mutool skips),
-/// read to its end with `FilterEodMissing`.
-pub(crate) fn ascii_hex(input: &[u8], sink: &mut dyn Sink) -> Result<Tolerances, FilterError> {
+/// No `>` is `Malformed`, except where qpdf and mutool agree (#985's engine table): when
+/// `lenient` (no stage of the chain has a parameter dictionary: qpdf decodes no chain whose
+/// ASCIIHexDecode stage has one), the
+/// input ends after a whole number of pairs and holds no NUL (which qpdf refuses and mutool
+/// skips), it is read to its end with `FilterEodMissing`.
+pub(crate) fn ascii_hex(
+    input: &[u8],
+    lenient: bool,
+    sink: &mut dyn Sink,
+) -> Result<Tolerances, FilterError> {
     let mut high: Option<u8> = None;
     let mut nul = false;
     for (at, &b) in input.iter().enumerate() {
@@ -117,7 +123,7 @@ pub(crate) fn ascii_hex(input: &[u8], sink: &mut dyn Sink) -> Result<Tolerances,
             None => high = Some(digit),
         }
     }
-    if high.is_none() && !nul {
+    if lenient && high.is_none() && !nul {
         return Ok(Tolerances::NONE.with(Tolerance::FilterEodMissing));
     }
     Err(malformed("ASCIIHexDecode: no > at the end", input.len()))

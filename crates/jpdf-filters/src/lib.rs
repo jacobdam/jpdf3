@@ -142,9 +142,12 @@ pub fn decode<'s, 'd>(
 ) -> Result<Decoded<'s, 'd>, FilterError> {
     let mut data = Cow::Borrowed(raw);
     let mut tolerances = Tolerances::NONE;
+    // qpdf decodes no chain whose ASCIIHexDecode stage has a parameter dictionary, so a missing
+    // `>` is read only in a chain with none (#985; PR #1322 R2.1).
+    let parms = chain.stages().iter().any(|s| s.parms.is_some());
     for (at, stage) in chain.stages().iter().enumerate() {
         let decoder = match stage.filter {
-            Filter::AsciiHex => Decoder::AsciiHex,
+            Filter::AsciiHex => Decoder::AsciiHex { parms },
             Filter::Ascii85 => Decoder::Ascii85,
             Filter::RunLength => Decoder::RunLength,
             Filter::Lzw | Filter::Flate => {
@@ -189,7 +192,11 @@ pub fn decode<'s, 'd>(
 /// The decoders that take no parameters.
 #[derive(Clone, Copy)]
 enum Decoder {
-    AsciiHex,
+    /// `parms`: a stage of the chain has a parameter dictionary, so a missing `>` is not read
+    /// (qpdf decodes no chain whose ASCIIHexDecode stage has one; #985, PR #1322 R2.1).
+    AsciiHex {
+        parms: bool,
+    },
     Ascii85,
     RunLength,
 }
@@ -255,7 +262,7 @@ fn run(
     sink: &mut dyn ascii::Sink,
 ) -> Result<Tolerances, FilterError> {
     match decoder {
-        Decoder::AsciiHex => ascii::ascii_hex(input, sink),
+        Decoder::AsciiHex { parms } => ascii::ascii_hex(input, !parms, sink),
         Decoder::Ascii85 => ascii::ascii85(input, sink),
         Decoder::RunLength => ascii::run_length(input, sink),
     }
