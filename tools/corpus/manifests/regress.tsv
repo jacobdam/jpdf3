@@ -2,7 +2,7 @@
 # Spec: specs/tooling/corpus.md. Files are fetched, never committed (CONSTITUTION 18).
 # source pdfjs https://github.com/mozilla/pdf.js.git 62466e5b8f75e14f288abdc10fc2deda94c86c26 files=1103 license: Apache-2.0 repository; test files carry their own terms
 # source verapdf https://github.com/veraPDF/veraPDF-corpus.git bb75f4f0073d9350dfd058c0162a367e6fadf25e files=2906 license: CC-BY-4.0 (README)
-# source qpdf https://github.com/qpdf/qpdf.git 4eba95899886e851cc41d76886483b347612f2a8 files=686 license: Apache-2.0 repository
+# source qpdf https://github.com/qpdf/qpdf.git 4eba95899886e851cc41d76886483b347612f2a8 files=762 also=fuzz/qpdf_extra/*.fuzz license: Apache-2.0 repository
 # source pdfbox https://github.com/apache/pdfbox.git fdfeaa44e27340fbe57e0667c2ba7e01e069638c files=171 license: Apache-2.0 repository; test files carry their own terms
 # source poppler https://gitlab.freedesktop.org/poppler/test.git 0ef006dca68d2206387eca1d36ae06733812e387 files=83 license: GPL-2.0 COPYING in repository; test files carry their own terms
 # source tika https://github.com/apache/tika.git f1f785f533877ce7426f45b1460ed52e154bcaca files=60 license: Apache-2.0 repository; test files carry their own terms
@@ -11,6 +11,7 @@
 # source pypdf https://github.com/py-pdf/pypdf.git d0620116c87df3dcb97365ae3d631af2f8c8dfa9 files=62 license: BSD-3-Clause repository; test files carry their own terms
 # source pdfminer https://github.com/pdfminer/pdfminer.six.git a18de2a9c479b4c847538500017b449ddaec177e files=54 license: MIT repository; test files carry their own terms
 # source pdfplumber https://github.com/jsvine/pdfplumber.git 4c64b92d5caccd71c645e98e0fabb0c4dba7ff45 files=80 license: MIT repository; test files carry their own terms
+# source pdfpayloads https://github.com/luigigubello/PayloadsAllThePDFs.git 62acf18e9c6ee9cbe535c56a826726838a671d3e files=11 license: Apache-2.0 repository
 # source govdocs1 https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/ files=7759 archives=100 every=10 of=1000 modulus=3 sampled=7762 too_large=1 other=75214 skipped: directory=100 encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: Digital Corpora: freely redistributable to the best of their knowledge
 # source safedocs https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/ files=7581 archives=100 every=80 of=7933 modulus=13 sampled=7581 too_large=111 other=0 skipped: directory=0 encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: Common Crawl terms of use
 # columns: git_blob_sha1<TAB>size<TAB>url
@@ -431,6 +432,7 @@
 05325df393a8933e52b6aff4502f58eb93aa5e62	291285	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5200.zip#zip=5200247.pdf;data=360153328;csize=189393;method=8
 0533a800fffc64d8fd6f05ef844bc9316924c73b	20559	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2320.zip#zip=2320123.pdf;data=119729648;csize=12592;method=8
 0535ecf78b40a24bfc83ab744aeb57d8c5fe83c3	547961	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0720.zip#zip=0720603.pdf;data=943667001;csize=419436;method=8
+053735e61a4425205ad89f24deed2a3dfabecdea	20154	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/57639.fuzz
 053c21b7c9bb58c3e6c43ae5a64dc9b3d5821a2a	509396	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6480.zip#zip=6480877.pdf;data=1148771375;csize=449080;method=8
 053d96db0264357863f0b97c22c643cfedd6d245	3409	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.7 Metadata/6.7.11 Version and conformance level identification/isartor-6-7-11-t01-fail-a.pdf
 0545f8898ff3dfe3a9d6e78eced6a4a99695fda7	42502	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/880.zip#zip=880/880782.pdf;data=271273486;csize=39474;method=8
@@ -520,6 +522,7 @@
 064e66db60adfd50836c07099967ab36fadcf6ba	84239	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4000.zip#zip=4000217.pdf;data=255106143;csize=74321;method=8
 06631407fbe3977327c05e5620aa3852bd4f195c	12405	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/520.zip#zip=520/520788.pdf;data=198274637;csize=6765;method=8
 0667d7af2d51d149ead1b8dcd7bed258c368cb54	1702	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/pattern_text_non_embedded_font.pdf
+066c960b11f99e6eecc3b4b9832b271aa1814b7e	67	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/65777.fuzz
 06719b73b3fb3c0946201fb52305d0bfcfb7f705	765961	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4720.zip#zip=4720196.pdf;data=292547862;csize=571303;method=8
 0674a1cc8b889b65704e4bf03bc2e04431240214	16559730	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/470.zip#zip=470/470898.pdf;data=316341846;csize=12304709;method=8
 067aba2075bb33a552ef91c6eb814b7999f63fe0	1543401	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2640.zip#zip=2640742.pdf;data=1285476162;csize=1291757;method=8
@@ -580,6 +583,7 @@
 070675e7cf206b2b810305303b3ed5c6d42246ab	34138	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/830.zip#zip=830/830151.pdf;data=45426560;csize=27220;method=8
 070ca95ea7cf992796249ae1c104aaff36e3cc62	217248	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/650.zip#zip=650/650904.pdf;data=212124987;csize=195348;method=8
 071a23eb0a24d61eb2df1b7fb6e36187ca7fd629	112977	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0960.zip#zip=0960323.pdf;data=375030107;csize=75263;method=8
+071a2e3f5a235dab85769f67bae7497dd4c16f57	8630	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload4.pdf
 071d85508348343fed82c95a0f8a587568fbc2e6	1165526	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/410.zip#zip=410/410730.pdf;data=211543588;csize=965866;method=8
 071d8d7d4e2bd1c79e71a0ae4f38ebc7933f419d	799	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/unreferenced-dropped.pdf
 0720cfd1f5d3398011748c4c9b6343c7f2a17297	35673	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7840.zip#zip=7840391.pdf;data=546195189;csize=28336;method=8
@@ -618,6 +622,7 @@
 0782ac05e07becfe8d0e52656c61cf0b3144154c	4873480	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/440.zip#zip=440/440997.pdf;data=350284721;csize=4291422;method=8
 07851605ee926bbd26389adc5ae8102bc3915a45	73204	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1360.zip#zip=1360866.pdf;data=1140695109;csize=60590;method=8
 0789dc63be58c1b88360ba088a8c61dce1df187d	19653	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/030.zip#zip=030/030939.pdf;data=334760209;csize=12564;method=8
+078b23648c4e0b54cb5375d8fb7806f895d92131	4336	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/70055.fuzz
 0790d4c233dd1dab49a1248188155a62164a3499	63083	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.3 Composite fonts/8.4.5.3.1 General/8.4.5.3.1-t01-pass-b.pdf
 079319f6deb0c3d38c93139ee764f8c96049cd3e	23136	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/form_two_pages.pdf
 0798f3bc47149f85342b049634dd92f046a69de4	183532	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4640.zip#zip=4640402.pdf;data=451381023;csize=170695;method=8
@@ -991,6 +996,7 @@
 0c1f9ab0e9540ce47ad2bbc1c6f89ceaa318b24c	1380567	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/070.zip#zip=070/070413.pdf;data=357912663;csize=714793;method=8
 0c202956b4412a99080afddaceb71bca9937f675	264150	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2880.zip#zip=2880891.pdf;data=1497776196;csize=213599;method=8
 0c2822b57834fee98f3a67a63d414edcccba5660	11256	https://gitlab.freedesktop.org/poppler/test/-/raw/0ef006dca68d2206387eca1d36ae06733812e387/unittestcases/signature/valid/detached.pdf
+0c29ddc243bf50d4f85f656e7f57287811aa154f	56	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/15316.fuzz
 0c2ab92373d95c7794d5c2e422a1565f56a9f441	93289	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/410.zip#zip=410/410724.pdf;data=209318078;csize=85065;method=8
 0c3654fa1a5a4e9e160f94baec79dc8c05946477	782993	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/300.zip#zip=300/300846.pdf;data=225129621;csize=738070;method=8
 0c368d6e83f86fba288d3cc7044e98a82ddaa938	99656	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5840.zip#zip=5840172.pdf;data=338116143;csize=98419;method=8
@@ -1115,6 +1121,7 @@
 0dcb866a9c6e745cf2f31a5ddfaa92127742ff40	93495	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/750.zip#zip=750/750765.pdf;data=243033957;csize=80134;method=8
 0dd0afd67e6502386b1a74203154b8d147f84295	3372234	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4720.zip#zip=4720053.pdf;data=111415910;csize=3309099;method=8
 0dd5776ba9ed0e307555db6aefb04d3a6c77ca69	307545	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/830.zip#zip=830/830832.pdf;data=301121921;csize=233643;method=8
+0dd85a0fa601ffe832926179644553053b8e8a71	146	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/15445.fuzz
 0dd97f2fb21ce5a06a3a6f5639f65654c18d4247	553614	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/110.zip#zip=110/110550.pdf;data=147706449;csize=496113;method=8
 0ddd408c605fc0b10b42622ba2f31be92aca64dc	195557	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6480.zip#zip=6480851.pdf;data=1123437417;csize=177213;method=8
 0dde1e3d9c00b7c7131cc50842cca117aa44dafb	1760216	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5520.zip#zip=5520047.pdf;data=66324407;csize=1759798;method=8
@@ -3036,6 +3043,7 @@
 24f5fff609c51fad464f20dbdf64061846b2a486	23068	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/poppler-395-0-fuzzed.pdf
 24fac1fbe8b852b577fbf53f61a6a22dda39bf00	289699	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0560.zip#zip=0560781.pdf;data=1137994651;csize=264552;method=8
 24fb5b9f4e07191d959374de7b2efe0773f6cc7d	1266675	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/670.zip#zip=670/670842.pdf;data=285541324;csize=421852;method=8
+24fc7343fa7c60a280a6ccb60baf9aed8ea79efd	952848	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/398060137.fuzz
 24fcbdb323ca7be4a8231cab0bd98ec2fc1490f3	18640	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/830.zip#zip=830/830571.pdf;data=188896485;csize=12644;method=8
 2504928b6ef7712c9ab52ad6f02fa589c0eae115	5031383	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/740.zip#zip=740/740946.pdf;data=286137425;csize=4746057;method=8
 250b8efac2d488f66d63f9bdb5e1213dd279ac70	108512	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/890.zip#zip=890/890778.pdf;data=250539351;csize=102700;method=8
@@ -3059,6 +3067,7 @@
 254c4fb80fd1c3012e59f71e86d986a9f94c0ecc	35548	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0400.zip#zip=0400777.pdf;data=805739505;csize=30312;method=8
 255abb78837220049878f826f20c1255c43fe4e6	116592	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.2 Text/7.2-t34-pass-c.pdf
 255b3be72ada158b2c9482b6dccd5760a61dec61	62192	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/490.zip#zip=490/490989.pdf;data=437829436;csize=60195;method=8
+255bbfd9d72ae41e691c3056a4e56aea350901b5	378	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/376305073.fuzz
 25611e1066dfc8cc927784471ae9679672db5272	26335	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7600.zip#zip=7600411.pdf;data=413630086;csize=21905;method=8
 25651ee3931457054c80b1ce3e8f98ced6e0e88d	915844	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4160.zip#zip=4160962.pdf;data=1486707979;csize=882278;method=8
 256cc87c2b1b733da9e4544c2767ee812937e28f	149143	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/120.zip#zip=120/120204.pdf;data=51866540;csize=111963;method=8
@@ -3213,6 +3222,7 @@
 272980b3d5e9669c1fa61e83db9a82aef1ad3467	24395	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2a/6.2 Graphics/6.2.11 Fonts/6.2.11.7 Unicode character maps/6.2.11.7.3 Level A conformance/veraPDF test suite 6-2-11-7-3-t01-fail-d.pdf
 272afd8742c566c1b99645a09462d0890edfb13e	281409	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5280.zip#zip=5280886.pdf;data=1140381843;csize=261663;method=8
 272e55455f660d31643ec668f7c75e1d628719a6	3494	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t13-pass-c.pdf
+272e7d38221cc3a364bb33551792c19a42a7f123	2909	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/440599107.fuzz
 272efd7e455f11cac38a8b0de520b78fc6100def	174747	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4800.zip#zip=4800822.pdf;data=967770589;csize=146398;method=8
 2730deabb9c3c59e924c81de28286f212f17c7a1	535541	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4400.zip#zip=4400318.pdf;data=339130333;csize=510288;method=8
 2734f5f820e7cdb240800386d7bda2ac7996d4da	79232	https://raw.githubusercontent.com/py-pdf/pypdf/d0620116c87df3dcb97365ae3d631af2f8c8dfa9/resources/outline-without-title.pdf
@@ -3478,6 +3488,7 @@
 2adf0849e0da88b55b1b5080ed3911d773079c35	23024	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/810.zip#zip=810/810849.pdf;data=193105985;csize=17279;method=8
 2ae1a91de717ab3d09413626c3a659fd9fff55c2	1436734	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4080.zip#zip=4080843.pdf;data=1100128082;csize=1362763;method=8
 2ae56b67653abfcf2ac52fe03f4c04aa590a3ad6	69479	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/390.zip#zip=390/390012.pdf;data=2846244;csize=62020;method=8
+2ae60ffb9c47e8d4bbd8897bf7c7ccff9ddcee9e	871948	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/17630a.fuzz
 2ae7d3c1597ebddade3ee17376b660e9eecbd9ee	1121	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/090.zip#zip=090/090738.pdf;data=596909414;csize=806;method=8
 2aebeeb5277f3fa1d41a6ee67c01b4aeb4408531	1063900	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/970.zip#zip=970/970881.pdf;data=303283644;csize=918562;method=8
 2aed2239da2468a44e02e4d2be026f6c867f9b11	945389	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0720.zip#zip=0720226.pdf;data=595599679;csize=836423;method=8
@@ -3654,6 +3665,7 @@
 2cfca2149eb7fcd549b99048a19aa52388d73f7c	127886	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3120.zip#zip=3120325.pdf;data=501462272;csize=118435;method=8
 2cfd98fab225b9ee4913bdaf9deb41d426c865a0	2372003	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/480.zip#zip=480/480504.pdf;data=197368082;csize=2059437;method=8
 2d056062d42832980689aeb1289fbbc6072498a7	167494	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7600.zip#zip=7600281.pdf;data=291126435;csize=134524;method=8
+2d0aabf585d5bad210f17bc6dd577c2790d1bf3c	43	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/65773.fuzz
 2d0db2af7273b2e09ea87e0a0c88239c9176049b	2113	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue4260_reduced.pdf
 2d0dbb29b03b20375b1162279929c80fff74f837	70324	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/bug1708040.pdf
 2d1133ace33c988a47ac24ec926ccaad4ea6221a	36335	https://raw.githubusercontent.com/py-pdf/pypdf/d0620116c87df3dcb97365ae3d631af2f8c8dfa9/resources/git.pdf
@@ -3888,6 +3900,7 @@
 2fdefbf41f9887075da6ded8c73916cbd208c7d8	3924	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4480.zip#zip=4480710.pdf;data=992508111;csize=2577;method=8
 2fe51d03ff254bf132993ee5bb5ed91075102bdd	584254	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1760.zip#zip=1760850.pdf;data=1220422124;csize=561907;method=8
 2fed23d569dba5cce1499bc5c027711da1d9156a	279752	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3680.zip#zip=3680924.pdf;data=1234302502;csize=261804;method=8
+2ff35d2a637d5b554dd4c4d17ead31f16f9ea74c	554938	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/99999e.fuzz
 2ff3be556ca2c3ea348f3e468ca6e2a44cbbc286	3581	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t04-fail-i.pdf
 2ff5a471b583ee4c0bfbccf76e54ec082d3903dc	1314	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/bitmap-composite-and-xnor.pdf
 2ff60800f385279af532a6cd19df75e7b5241066	3654	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t16-fail-k.pdf
@@ -4026,6 +4039,7 @@
 3183f244cc330280a0a6afd7e0ddc1c6564f18c8	60223	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7280.zip#zip=7280429.pdf;data=824049616;csize=50721;method=8
 318526ad176f15bfafeee940f3d6e42c48f02420	1692881	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7600.zip#zip=7600450.pdf;data=437501625;csize=1567375;method=8
 31868e268585ab7ebed9cc0f8bbe29d35156e179	30497	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.2 Text/7.2-t10-fail-a.pdf
+31874cae0b8de1c9422cb607cdc3e014faf90c30	893256	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/388571629.fuzz
 318909320568ba44e9cc630996496a48514cc617	32696	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2880.zip#zip=2880241.pdf;data=600887000;csize=26172;method=8
 318e44578bde9417d82b6f85c1bc5977c6b9c8bb	354537	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4160.zip#zip=4160416.pdf;data=725098137;csize=340634;method=8
 318f993d665f352e59dbaad0e2e80d26c32f7c4b	3928	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.2 Content streams/veraPDF test suite 6-2-2-t02-fail-c.pdf
@@ -4264,6 +4278,7 @@
 345850a23bbcdab5ea9427fcbb2e9067664b9d2d	407729	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2240.zip#zip=2240212.pdf;data=209832057;csize=352297;method=8
 345886684011717944d162c8287b5d92ea2a3f62	3999827	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/760.zip#zip=760/760167.pdf;data=70793858;csize=3150769;method=8
 345ab10cc4784823204f490239c0b268a238e9e6	14806	https://raw.githubusercontent.com/jsvine/pdfplumber/4c64b92d5caccd71c645e98e0fabb0c4dba7ff45/tests/pdfs/test-punkt.pdf
+345d32cff5a9526cab10112c21db9a15c6081067	53677	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69857.fuzz
 34636cc2ff216e96517a46807c9461913df0a15a	403729	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6480.zip#zip=6480643.pdf;data=883669779;csize=377422;method=8
 34666ee871e8140197a79b09bb5d794ffafc0d0c	29361	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/130.zip#zip=130/130380.pdf;data=492839526;csize=7269;method=8
 346f0793d1d878b74f96d01f91fec87bb96452f3	174644	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2080.zip#zip=2080793.pdf;data=1335615225;csize=155486;method=8
@@ -4355,6 +4370,7 @@
 357844e0eec3f3768a610aba4c1e6635d4602e6b	788	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/bad40.pdf
 358002a5c03df5cf66b5cadf505055ccdd06c81e	1166	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/knockout_nested_group_alpha.pdf
 358561eff27806d1489d0d09f2e1d3aa080afcc8	161579	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0720.zip#zip=0720005.pdf;data=2484554;csize=156303;method=8
+3588139263bebf8635f2246773f6dc9d3c9c4357	569	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/18247.fuzz
 358c695a8c084825f0377433f618fc628221bcdb	3537	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t17-pass-t.pdf
 358d699a97680ea8d4f28b384816cd04463eaff9	270398	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/020.zip#zip=020/020619.pdf;data=109109214;csize=261380;method=8
 358ecda5316ee3d252c5483db20c481958109f7d	8100	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/960.zip#zip=960/960324.pdf;data=128092298;csize=5963;method=8
@@ -4660,6 +4676,7 @@
 3941a39e3771bd8666000692c7cf53f7fe38197c	26889	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/570.zip#zip=570/570138.pdf;data=26769566;csize=18548;method=8
 3948fe123cb107fdbc5561ac4e28aa73fd351ff3	6044	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.9 Validation/veraPDF test suite 6-7-9-t04-pass-s.pdf
 394963ad2f16f5fa035c5ad09b4d6dc164838479	199765	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/330.zip#zip=330/330798.pdf;data=237337356;csize=198827;method=8
+394ce2510ddd19e29e51b73b6a82912980b24316	16086	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/440747125.fuzz
 394daf93b567e309ca2db8c8b1ddd4c9c06fea47	1288318	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7680.zip#zip=7680413.pdf;data=693781298;csize=1172231;method=8
 3950c861c443082b74a1d9668c679ebd5bcb1a05	469291	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2640.zip#zip=2640755.pdf;data=1291737984;csize=338669;method=8
 3951bbc3a784179b5dfe95a2ef98ec58cd0b0eab	34706	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.18 Annotations/7.18.3 Tab order/7.18.3-t01-fail-a.pdf
@@ -4877,6 +4894,7 @@
 3c094a534038ff8fecc8bb2d7088776f168f1fe6	15946	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/280.zip#zip=280/280872.pdf;data=278449271;csize=10008;method=8
 3c098badb9c99ec83979cb955f3640cba01a0697	94537	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/970.zip#zip=970/970788.pdf;data=285812856;csize=88046;method=8
 3c0b7fb640acc14a903372fa38ae5ce2e5286851	515639	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/740.zip#zip=740/740676.pdf;data=237864238;csize=500460;method=8
+3c0e2658d6fbb6e4539e0f5b8bd606c7ec1fc51f	287	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/411312393.fuzz
 3c10159139774361fb8caf07d86439747cf9c57b	266636	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5680.zip#zip=5680467.pdf;data=799245660;csize=248720;method=8
 3c114f46a943c4399e2a42c14526b61590ccf0d2	763	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/pages-is-page.pdf
 3c1472f649b6976065a8cf763271e4a16940b329	47838	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/520.zip#zip=520/520074.pdf;data=12602722;csize=34835;method=8
@@ -5070,6 +5088,7 @@
 3e1ceb533434f08bcd88bb6228554e1199b6f3e1	23590	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/770.zip#zip=770/770121.pdf;data=52139659;csize=18948;method=8
 3e1dfe3c659b47c93970168c56fc73d05dea8da6	2548829	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6800.zip#zip=6800586.pdf;data=871293308;csize=1944074;method=8
 3e2139b6341d75ee17a48d522823d06cb0869b95	1699823	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/680.zip#zip=680/680430.pdf;data=160680687;csize=1556352;method=8
+3e2724dcb4c7aa4a4e53910ea722b00191e2b086	13348	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload9.pdf
 3e34c6eedfe3398050a67932977a99c566b716dc	7988082	https://raw.githubusercontent.com/py-pdf/pypdf/d0620116c87df3dcb97365ae3d631af2f8c8dfa9/resources/issue-604.pdf
 3e39616822b455bd6856537540cd2a1ea4791698	99901	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/430.zip#zip=430/430485.pdf;data=91771416;csize=91667;method=8
 3e3a4970cfd4e7e5251a3546de97010685c59b9f	3292	https://gitlab.freedesktop.org/poppler/test/-/raw/0ef006dca68d2206387eca1d36ae06733812e387/tests/fonts.pdf
@@ -5154,7 +5173,7 @@
 3f6577046cb6c5eee5583e4b089da84b7154865e	124836	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/740.zip#zip=740/740289.pdf;data=94217549;csize=103561;method=8
 3f65f191442515ffaa69a821c6fd3972c46d8358	47390	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6000.zip#zip=6000397.pdf;data=432305170;csize=43208;method=8
 3f6b69e2fecfd3477788aab9f75aae3dbfdb222e	218695	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3920.zip#zip=3920020.pdf;data=13565776;csize=175546;method=8
-3f6ee934070cd7f63f9076ff7549a9f369f4f111	1012	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/inspect.pdf
+3f6ee934070cd7f63f9076ff7549a9f369f4f111	1012	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/27393.fuzz
 3f6f8a1de6e5d127ddb3bafa7ccf19edc54933dc	8420	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/320.zip#zip=320/320049.pdf;data=15639176;csize=5743;method=8
 3f7081a4d9c6bdd678d5d422fbe0367441f0aae0	1219335	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/450.zip#zip=450/450993.pdf;data=167180355;csize=1084416;method=8
 3f7a6de41ac71ce22be5efa78429e8d9f1c0701f	56500	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/370.zip#zip=370/370890.pdf;data=282685614;csize=45320;method=8
@@ -5178,6 +5197,7 @@
 3fd4789f0e7950be61ec99a487f14b1a76974ded	221469	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060006.pdf;data=193696;csize=207489;method=8
 3fd89656bb243a75e9eaa50e526b2f92ed57e75c	3502	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t04-pass-q.pdf
 3fd99bb81a45f19cc8ba7421b399bf76a7da51b2	16009	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.9 Use of .notdef glyph/8.4.5.9-t01-fail-a.pdf
+3fdb635155d761b3bbdbe5091c722fad8ca2c4ef	11828	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69969.fuzz
 3fe29d2c68dfd0d0368357199d4d01450e14a48e	262594	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0480.zip#zip=0480610.pdf;data=787073245;csize=260888;method=8
 3fe3f4a6c719c7d674a2ea06e2400e516fc50daf	51528	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0160.zip#zip=0160147.pdf;data=111583277;csize=45463;method=8
 3feeb7e8b492659cf4a4d1731a5336c493c19d19	147958	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/150.zip#zip=150/150330.pdf;data=89719351;csize=117426;method=8
@@ -5392,10 +5412,12 @@
 42d6fd3212311193d4e5e931b407b7dcc28d0a5d	1277089	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7120.zip#zip=7120932.pdf;data=1178305748;csize=1227129;method=8
 42da352360106abb1fce2ebe93b024ede812f300	84377	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0720.zip#zip=0720174.pdf;data=487679103;csize=79909;method=8
 42de2ab3fb4b5ade2f5b4e14cb73a3d242828641	1906637	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/290.zip#zip=290/290682.pdf;data=201032032;csize=1550636;method=8
+42dfa263ff65eb7e244c21e8193b42843d05ca1b	506766	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/5109284021272576.fuzz
 42e24d87c44e31f30d2a834d2ad137d17abf37e7	3865	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.3 Annotations/6.3.2 Annotation dictionaries/veraPDF test suite 6-3-2-t01-fail-c.pdf
 42e6212a8509252537fd306bc6548472c93c661a	87	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/issue-148.pdf
 42e63d96113db17e9c45d63ed0423995b1785ad3	536038	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/550.zip#zip=550/550956.pdf;data=342983663;csize=505333;method=8
 42e82ec40402bbc330b02dce770b34eb909a2f58	150091	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3680.zip#zip=3680638.pdf;data=926803843;csize=147959;method=8
+42e9aa1fe190366983891d76d15530b6ff00c292	1354	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/464655077.fuzz
 42ee22bd45d8d23970a08395e643980724858bee	76767	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2320.zip#zip=2320500.pdf;data=709033754;csize=72849;method=8
 42efb891a4377d23933f5811e748e6c842d79093	172529	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1520.zip#zip=1520714.pdf;data=1238476517;csize=141016;method=8
 42f29cbcfff402cb00b8118d28462f354aad053e	290493	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3600.zip#zip=3600870.pdf;data=1102811759;csize=268168;method=8
@@ -5593,6 +5615,7 @@
 44fe115ca3c37c1d554cf57e331a1ab1875745c5	7253678	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1120.zip#zip=1120873.pdf;data=1393990318;csize=6405451;method=8
 44ffd8e82f26d0a8ace1cfd53806d019a39c1e75	165809	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7040.zip#zip=7040943.pdf;data=1264674829;csize=154234;method=8
 4500868844bf026205ddc467fbb8420c4d06a10c	1121127	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3040.zip#zip=3040349.pdf;data=427439500;csize=960320;method=8
+4504412f604a5fa072b153bf5f71488eabc137a8	5408	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/99999d.fuzz
 45067d52732aea0fff4b0e18aa6d7620f274e817	20029	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/340.zip#zip=340/340953.pdf;data=229560722;csize=12231;method=8
 45070e77f8052abd799499c44d3a748b9b218842	335663	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1040.zip#zip=1040403.pdf;data=556421441;csize=251935;method=8
 450b715a9b13a9cf9e596cbe817a0de441175bef	5879	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/bug1782186.pdf
@@ -5847,6 +5870,7 @@
 47f25e51058c7f0f360444f49c31d2e6fae98f79	3628	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t15-fail-n.pdf
 47f3e8640f2680f9a89cc673035056ceb71cfd4e	223339	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6240.zip#zip=6240286.pdf;data=368337105;csize=221329;method=8
 47f51ad0a725760bf11c81a3531dd040add0ef33	525842	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0080.zip#zip=0080093.pdf;data=61033141;csize=514924;method=8
+47f6cbcd6c199f2bd9cb292848f8f3f138ff83e9	40	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/16172.fuzz
 47fa3af1aa44686c3883b81545623c25b8c63d0e	48504	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.26 Table (Table, TR, TH, TD, THead, TBody, TFoot)/8.2.5.26-t06-fail-a.pdf
 47fa98a19e4133a540ac152f3797212c666c8bf6	458587	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3600.zip#zip=3600545.pdf;data=715973274;csize=428596;method=8
 47fc6c685248f957bc4b3258654541b74e4103bc	17305	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/190.zip#zip=190/190620.pdf;data=123330189;csize=14890;method=8
@@ -6194,6 +6218,7 @@
 4c2e03153a863837c613c36b277a3508e7cbcd21	955774	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1280.zip#zip=1280539.pdf;data=548941727;csize=649905;method=8
 4c33bb482e9f9b62771d5db315aff6f54293cc14	69324	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/appearances-1.pdf
 4c33c70ec74b57e36d18ea5e54184211d6de0b80	695559	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6400.zip#zip=6400329.pdf;data=667704123;csize=673112;method=8
+4c3b9b20b1424326744f9a143b33fb7f7d655320	44	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/15442.fuzz
 4c44aae6f5cf13372e20903dc50ed2993d8498c9	233111	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6000.zip#zip=6000462.pdf;data=513631687;csize=210108;method=8
 4c4533db2706d26137d76e68d71432cb80bdcf3c	75814	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5680.zip#zip=5680779.pdf;data=1213556748;csize=70648;method=8
 4c48cc6ebac31512a6b56a1f6aad6e3e889c3a0a	3545	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t13-fail-n.pdf
@@ -6350,6 +6375,7 @@
 4e2e1fe2fdc554294565c1eca196109812244582	533850	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.18 Annotations/7.18.6 Media/7.18.6.2 Media clip data/7.18.6.2-t01-fail-a.pdf
 4e2ed3b273c8317bae619c9a94ee3e53f604f5c2	3788	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t09-fail-k.pdf
 4e2f3312306c696af4bbded7e61556f698d40703	270419	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1760.zip#zip=1760148.pdf;data=222250235;csize=232474;method=8
+4e2f534ba7e72139c86eb23450bfe7b8b6229b11	822178	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69977e.fuzz
 4e3126edb48a8247890181e3a770d4518db200fc	787302	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2720.zip#zip=2720913.pdf;data=1138817749;csize=743505;method=8
 4e3b0fd91400fa01d6a5e2fa0606760df6120fbb	1116474	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2000.zip#zip=2000180.pdf;data=529714975;csize=1060446;method=8
 4e425f94ba7929d61717d2c28ec8603cf1218040	47850	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/020.zip#zip=020/020187.pdf;data=41307037;csize=36605;method=8
@@ -6371,6 +6397,7 @@
 4e7bd74199aedb791da5c8718bdebe62c2ad2a97	557459	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7120.zip#zip=7120074.pdf;data=72690440;csize=439410;method=8
 4e8243b4a63a5313047a6ff62258887ed320b6f6	10467	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.10 Fonts/6.2.10.5 Font metrics/veraPDF test suite 6-2-10-5-t01-fail-b.pdf
 4e8352a145f65eb9c1265f6e52cc740b29ceeffd	3642	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t01-fail-t.pdf
+4e872ba414db50c17dd8725c2d467df44ac6ea58	40395	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/28262.fuzz
 4e8c3537d0b8e5dd8c6cba2d5699e6fd7ff5c2c6	3216	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.7 Metadata/6.7.3 Version identification/veraPDF test suite 6-7-3-t05-fail-a.pdf
 4e8e0ff3096210487b6895defeba2dc3b0f42c95	334971	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1680.zip#zip=1680926.pdf;data=1625783994;csize=310241;method=8
 4e8e30d24a739a8d161c1b1b7fd6563ca6bff30b	220214	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/350.zip#zip=350/350619.pdf;data=133492670;csize=204880;method=8
@@ -7050,6 +7077,7 @@
 56c129cc37a8925a9cdc67c62a8edef36b90a486	270598	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4000.zip#zip=4000334.pdf;data=377919354;csize=262022;method=8
 56d0774d1f6f73c384ce643ec792a56396886ef9	18050	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-2/8.4 Text representation for content/8.4.4 Declaring natural language/8.4.4-t02-fail-m.pdf
 56d20f43263208050b77d175f081c8e0668bef90	268609	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6480.zip#zip=6480773.pdf;data=1002047263;csize=245918;method=8
+56d2295a2c1924592f6f05cf6d10f3e706e16f30	164	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/16953.fuzz
 56d47aed375961bcfba2b89ab15e37d1da6d72b3	603653	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5440.zip#zip=5440305.pdf;data=477930765;csize=551123;method=8
 56d4b914af97c0be078f05b75f61500616392adb	5607	https://raw.githubusercontent.com/pdf-association/pdf20examples/c20f2c17bfcc4baab7cfe62e70fae64caf14d5fa/PDF 2.0 via incremental save.pdf
 56d84fb398e41880c5a572a5c0609f8d56a8455f	75150	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/530.zip#zip=530/530223.pdf;data=311211628;csize=67618;method=8
@@ -7398,6 +7426,7 @@
 5b3026b7227928e82ac17251c21407cf609fd848	332173	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2240.zip#zip=2240888.pdf;data=1157107963;csize=276365;method=8
 5b311f19153fb15702df3b640409b2c4d1f638ee	221183	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/940.zip#zip=940/940287.pdf;data=98883816;csize=181203;method=8
 5b3a2422ccc8c11a0fa5441589829edcedc927e8	15832274	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1840.zip#zip=1840826.pdf;data=1318860763;csize=13474607;method=8
+5b3a7d04a41a38815407a8dbee3b7f4feea6948c	8592	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/starter_pack.pdf
 5b3b0d789222eadf36dea78a8e77ccdf0bdab969	388170	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.4 Colour spaces/6.2.4.2 ICCBased colour spaces/veraPDF test suite 6-2-4-2-t02-pass-b.pdf
 5b3f21665ac87292f432875b2b8a541fe19ed924	3662	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.6 Actions/6.6.1 General/isartor-6-6-1-t01-fail-b.pdf
 5b405f0c41913afea9c6ab17e85516138c0c52f8	54870	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/form-bad-fields-array.pdf
@@ -7638,6 +7667,7 @@
 5e4dd743be527b32c58373d8e5a78b835a702038	291421	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/360.zip#zip=360/360435.pdf;data=81966840;csize=272687;method=8
 5e4e11898ab43d75f88d7182124c8367263bc159	3530	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t01-pass-j.pdf
 5e5311d8c7b4a4538166a50cf06fb3e4429dc398	113717	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3040.zip#zip=3040570.pdf;data=651768813;csize=105439;method=8
+5e53d5eec5c628ce538f520a9059fa6ac4fa67d4	374	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/389974979.fuzz
 5e581c426f0054ad9c8ed005dcfa33a6cf638d93	6384916	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/700.zip#zip=700/700341.pdf;data=148303217;csize=5126600;method=8
 5e5e04ca17b465527dba39fc554b28f693e621b3	3579	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t14-fail-j.pdf
 5e60d50ffc18aa2bb6c2c668e218baf711918a73	123527	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3600.zip#zip=3600064.pdf;data=51862098;csize=85410;method=8
@@ -7914,6 +7944,7 @@
 61c58cadd4c3ba495523f6c42f50b0970e3fb42d	1259475	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7120.zip#zip=7120113.pdf;data=117143008;csize=1158369;method=8
 61cace7690a2b463f319a7a63bf6ebe3efaedab8	257911	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3200.zip#zip=3200054.pdf;data=85000424;csize=204678;method=8
 61cc712eb4abd978f27364e998d1cb582535b327	3251	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.2 Graphics/6.2.3 Colour spaces/6.2.3.3 Uncalibrated colour spaces/isartor-6-2-3-3-t02-fail-h.pdf
+61ce0e221693693eb03e82db597b8a558008b02e	124	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/68377.fuzz
 61d71380e444a9479535de2bf644ff1e58bf35a5	516537	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/260.zip#zip=260/260106.pdf;data=49021570;csize=186439;method=8
 61d7b30438c2c9e83b04b27d5987d900152944f4	1050875	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0880.zip#zip=0880737.pdf;data=963975829;csize=1007435;method=8
 61db119bc6345ac88da66f925c58e4a2f1e3daf2	73249	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/360.zip#zip=360/360402.pdf;data=75037351;csize=68841;method=8
@@ -8093,6 +8124,7 @@
 641435d8a46f94aaca845fb89c3f0c177ab518a4	318536	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2160.zip#zip=2160418.pdf;data=579720916;csize=203250;method=8
 64145db37c1c017747747c2227e761acfdeea4c6	194705	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/210.zip#zip=210/210441.pdf;data=277687343;csize=166489;method=8
 64188ba72cfb32f26d81dfbc6e247cedd916d780	23537	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/930.zip#zip=930/930720.pdf;data=204667020;csize=20393;method=8
+64189f69c1d59a3f3d3b136de2ceb6db9b38c587	12948	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/37740.fuzz
 641f6df57d9c79f79a5db7fb148dd5b58325443b	7127173	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3680.zip#zip=3680469.pdf;data=702924314;csize=6830680;method=8
 6424fe2a90434664423b8632d45a7b857eabb111	285026	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2640.zip#zip=2640209.pdf;data=623615279;csize=272911;method=8
 642624707fe690d60dfdca78870ea9350e381575	306449	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1360.zip#zip=1360658.pdf;data=826303858;csize=217123;method=8
@@ -8132,6 +8164,7 @@
 6486ac0c537e779d6365ef0d45f6336269c15cc7	104100	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/990.zip#zip=990/990066.pdf;data=10989121;csize=87387;method=8
 64898fe41ef17b03431b1ff702804d438e907643	4782	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/form-xobjects-no-resources.pdf
 648c4f2ab828b8468cd99556ba184803016dc6c7	260279	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6720.zip#zip=6720454.pdf;data=632102481;csize=232042;method=8
+648fcb3dc8597c8ba633d34ebd89aeeba92cc725	52851	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69977b.fuzz
 649ea657f1923c141cb67f12ca3a487ac1207c42	9780	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.3 Fonts/6.3.4 Embedded font programs/isartor-6-3-4-t01-fail-f.pdf
 649ff7a80a053a6965eb8a48dd6a8d5623971838	45755	https://raw.githubusercontent.com/apache/pdfbox/fdfeaa44e27340fbe57e0667c2ba7e01e069638c/tools/src/test/resources/input/ImageIOUtil/JPXTestGrey.pdf
 64a520359cbf8b738ea174c6fffb74156898f8e0	3774	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.6 File provenance information/veraPDF test suite 6-6-6-t01-pass-d.pdf
@@ -8591,6 +8624,7 @@
 6a5e2d4d30e6679e7b2cdfb779624d30e6f18192	64324	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/540.zip#zip=540/540456.pdf;data=100576284;csize=52363;method=8
 6a68825b326c67fadfd9dd6956b700a1f4b480e0	43672	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3600.zip#zip=3600909.pdf;data=1125394770;csize=40363;method=8
 6a6bfb22fa02a8824339c67beff9dc176154404c	474158	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/730.zip#zip=730/730374.pdf;data=81811838;csize=472247;method=8
+6a6c17f72a1dd0b0bba7c6d1c72a1f0c55932d71	262144	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/70306.fuzz
 6a6d01f26b8c1ac6f3c14638e26f747c594e33bb	1573797	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/480.zip#zip=480/480471.pdf;data=172270507;csize=1362021;method=8
 6a6ec052f3ef8b8cbff8a46c9b24a66a2bfd90d3	2273021	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/410.zip#zip=410/410595.pdf;data=161676015;csize=1881019;method=8
 6a6f828b3b87181bff5cff63d2998689970947af	135761	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4160.zip#zip=4160832.pdf;data=1336319372;csize=130797;method=8
@@ -8806,6 +8840,7 @@
 6cff0ea857ca81c1e4fc150bb32dcbcccda6205a	74203	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4240.zip#zip=4240834.pdf;data=1107102304;csize=71845;method=8
 6cffc528bc48d0d70a478870bdabde0f8d21c4b1	139334	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/910.zip#zip=910/910512.pdf;data=189816581;csize=124880;method=8
 6d05fc763d484aabd6e902dc49af6896660075e8	78518	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4960.zip#zip=4960189.pdf;data=156168986;csize=57995;method=8
+6d0635af534059204906b0856b00e7c35fc6279a	1048576	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/17630.fuzz
 6d081a6d874da9af389b8a1b773fe4c7259f5977	54563	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4160.zip#zip=4160884.pdf;data=1393779022;csize=47760;method=8
 6d0b999d474d5d33da9e528ff2efd28175a55249	288376	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/330.zip#zip=330/330444.pdf;data=135232640;csize=275368;method=8
 6d0e1c5ec86b46001ba9d2a457ade911bc3a1821	76709	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/430.zip#zip=430/430941.pdf;data=205848798;csize=64828;method=8
@@ -9421,6 +9456,7 @@
 747ba0eaf942177eed23e95b43f1fe225b0aa9b5	1336756	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/740.zip#zip=740/740844.pdf;data=269457073;csize=1330207;method=8
 747db403057dc0c8606ef6fde666e3f3374c676b	114785	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0800.zip#zip=0800826.pdf;data=1140212387;csize=101474;method=8
 74854ff18683a9833fe7eac447c4cac0f5bb9f7f	62965	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/630.zip#zip=630/630171.pdf;data=63812778;csize=37205;method=8
+748bad9283ec7892e530020df9441fc001c6f4f9	392	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/68374.fuzz
 748ca88e19720c3b92346c77b20e8cd743276951	21031	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3520.zip#zip=3520855.pdf;data=1177110267;csize=19518;method=8
 748d04b17442693dfce3a6651787304e8c8f19e6	40902	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/540.zip#zip=540/540285.pdf;data=51138068;csize=21596;method=8
 749385413265825f67c00fb94cdcaa09c46523f2	543367	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4640.zip#zip=4640168.pdf;data=222645779;csize=507822;method=8
@@ -9777,6 +9813,7 @@
 788db7d88af7144be45765e47cff069c2cf2630b	901060	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4080.zip#zip=4080167.pdf;data=205170867;csize=894251;method=8
 788e165b0f03ef47d3e368408316db2ad77d280f	32165	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060288.pdf;data=80316799;csize=23411;method=8
 7890e70c8a6ad812b3576a7e31402dc7ed467d28	239167	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0480.zip#zip=0480116.pdf;data=218774388;csize=213380;method=8
+7892f7c0dee75a5a76cd77091888948a07934f1d	60590	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/65681.fuzz
 789354cd2f905b0679ae0122c0771bacae3f5dfa	145615	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2320.zip#zip=2320084.pdf;data=95972928;csize=132811;method=8
 78955099c68594f0e67f8794df2bac24ea50532f	24433	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2a/6.2 Graphics/6.2.11 Fonts/6.2.11.7 Unicode character maps/6.2.11.7.3 Level A conformance/veraPDF test suite 6-2-11-7-3-t01-fail-c.pdf
 78973b03c2d913b2c7c49d9db4a7c872bad00f8b	7068	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/bug1796741.pdf
@@ -9798,6 +9835,7 @@
 78cf6b086abdfa663fc358eac24957c11e2d97e2	281008	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3760.zip#zip=3760276.pdf;data=311326009;csize=195699;method=8
 78d2f3f316a1506a1a66029c0ef11986bb6fa0b4	136559	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6400.zip#zip=6400498.pdf;data=867198409;csize=112717;method=8
 78d47ce92851f4f02469a1b866eb81014c46b07f	3641	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t15-fail-q.pdf
+78d56cdef9bfb2d02999b7ef9859d313878b4344	672027	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/17630b.fuzz
 78d5bbe6ea73145971abbd7111c312aae6daef36	131885	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6480.zip#zip=6480019.pdf;data=6592338;csize=115346;method=8
 78d920f02a4bdd2f818fa6082032e6e980259eda	67007	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6720.zip#zip=6720324.pdf;data=451231008;csize=53816;method=8
 78dd297a643aefe430053fe683411cd7e845d0bb	67785	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0320.zip#zip=0320411.pdf;data=436941180;csize=65290;method=8
@@ -9939,6 +9977,7 @@
 7a69c7fa94148a86c8bbc97d1a5ff030f6e2293a	1200159	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/280.zip#zip=280/280197.pdf;data=90459696;csize=1076766;method=8
 7a6ee67549e28965bde91e8fb0fc1d0dbe887382	5091	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.2 Graphics/6.2.3 Colour spaces/6.2.3.3 Uncalibrated colour spaces/isartor-6-2-3-3-t02-fail-e.pdf
 7a74a5ad82a93685c6a91b0582c0e5cefef23d8e	501931	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7840.zip#zip=7840612.pdf;data=840393527;csize=459442;method=8
+7a74fe320c4b3702842ef55b0b61191e53b789f9	143	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/394463491.fuzz
 7a7c12e356802a45b5847844eeecb94ad5e73730	932536	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/110.zip#zip=110/110250.pdf;data=71382133;csize=840970;method=8
 7a82d5f5bc3fe0f60ab67f492465b30d34199c71	133325	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/550.zip#zip=550/550239.pdf;data=110774416;csize=69717;method=8
 7a83ea2c63304502e042f61c588a8c3bebcfe0ac	926	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/c-info2-in.pdf
@@ -10065,6 +10104,7 @@
 7bc84b681ac35be67346b7639537634efba27f58	165237	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/410.zip#zip=410/410523.pdf;data=153343172;csize=149050;method=8
 7bc8687dc1c545287d0a3d8398e7ab163c734d96	530021	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6480.zip#zip=6480578.pdf;data=789697539;csize=433356;method=8
 7bca1d0449f0f91f922f28c36735eea87f3f9133	3519	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t15-pass-y.pdf
+7bcc4758963096053e0f07cd6030209bd6af3927	3542	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/389339260.fuzz
 7bcdb34dedbdfba8beaeeef81de6267f6f069123	3496	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t04-pass-n.pdf
 7bcfe22b78c8c7d02b78055558e63c9bd8d712a8	567996	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/420.zip#zip=420/420510.pdf;data=163373517;csize=536775;method=8
 7bd32041db8fbb8cca29155a725ba4265a4d69d9	156407	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6240.zip#zip=6240455.pdf;data=617639060;csize=150094;method=8
@@ -10257,6 +10297,7 @@
 7e2387fc6f6a72c6b0480824aec9b0fdbe1ef9b5	47768	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4560.zip#zip=4560374.pdf;data=537418550;csize=31061;method=8
 7e25a0391343d6ce9f46286147476bdd1bd3baef	3637	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t17-fail-z.pdf
 7e33531867ade6533861f41f4f25c3cbd8fb44ef	3520	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t13-pass-i.pdf
+7e3366df6079ad911c7fd6df8e8b01eb4ee67974	830412	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/15983.fuzz
 7e3a2b9a8cf4287a00725f3261622f523811fcfa	5116651	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5440.zip#zip=5440825.pdf;data=1206914288;csize=4863794;method=8
 7e3e5b326f2a16423df2bcc799fd291556c83664	25581	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/920.zip#zip=920/920673.pdf;data=290764537;csize=21546;method=8
 7e4703ba0ab1947bbfb8a932c28598408a88d7ba	3185	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.1 File structure/6.1.2 File header/veraPDF test suite 6-1-2-t01-fail-b.pdf
@@ -10418,6 +10459,7 @@
 801be607879e2b2ec6be94dcf60336924eac1381	5297	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.3 Fonts/6.3.4 Embedded font programs/isartor-6-3-4-t01-fail-e.pdf
 801c07548590ed643f8c5c6a713e29cbd78a1fbb	92410	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1600.zip#zip=1600781.pdf;data=1045715925;csize=82919;method=8
 8021c8f468ce381f58d7c385380a7a9f0b3f4465	94527	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/620.zip#zip=620/620004.pdf;data=559884;csize=88561;method=8
+802711cb9e336d4c496343a540bc183368ffc614	26638	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/23172.fuzz
 8028c58d79f8b9efdab94b66ee02ad77aa2e7a38	2079911	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5600.zip#zip=5600270.pdf;data=361848196;csize=1973355;method=8
 8029691ab2844bb9b2ebb349226eacd5b8e90ff6	30798	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6720.zip#zip=6720285.pdf;data=380162800;csize=17143;method=8
 80298b4ff98504e3dcb4818ee726b697eb85a538	383313	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/910.zip#zip=910/910701.pdf;data=260571933;csize=348777;method=8
@@ -10517,6 +10559,7 @@
 81410fdbc468366c2d41e64e28d2a4b1284ff3d1	74324	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/480.zip#zip=480/480138.pdf;data=53324451;csize=59667;method=8
 8142aa0135b1bb970bfac8371f1895d994e26ed4	62956	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/940.zip#zip=940/940590.pdf;data=176996296;csize=37010;method=8
 81447a9a025ad6827f64f8c0c8e2926e52daed21	49420	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2000.zip#zip=2000973.pdf;data=1513234261;csize=44818;method=8
+81454398f5c8ba060d976620a9820147ffc38c8c	13424	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload1.pdf
 8145e99f5d75389cfb02f978bf0af696b1eeca70	14336	https://raw.githubusercontent.com/apache/pdfbox/fdfeaa44e27340fbe57e0667c2ba7e01e069638c/pdfbox/src/test/resources/input/merge/PDFBox.GlobalResourceMergeTest.Doc01.decoded.pdf
 81511115eb96de8cd25501d2339d325c01e201c2	4681	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/bad-jpeg.pdf
 815460545ba358e478af540dbe251c954f48e209	911107	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4560.zip#zip=4560348.pdf;data=492707941;csize=807550;method=8
@@ -10535,6 +10578,7 @@
 818aac2a17513cdc41f521c21fa918cbed9bf0ca	4626	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/crypt_filters.pdf
 818b67c6a518f93cc7c6f7ee10730c328d199865	25923	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/330.zip#zip=330/330480.pdf;data=156397552;csize=22383;method=8
 818e51d7ccb9f88a9ef24a1e76cf3c30337d708e	204351	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4080.zip#zip=4080193.pdf;data=250619970;csize=189325;method=8
+81911b9ceff67cfa24dca0f2ec8a3f44de24a0b7	205987	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/71689.fuzz
 819365211afac1dcae225188e58e5e6e24494f69	167249	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5680.zip#zip=5680701.pdf;data=1141503273;csize=152471;method=8
 81955337ec56162f06cd9d5c451c751dfefc957c	82900	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/090.zip#zip=090/090543.pdf;data=513935388;csize=78296;method=8
 819784b8a22602a872f0178328f1856845d2fe18	263389	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6400.zip#zip=6400901.pdf;data=1296839051;csize=239155;method=8
@@ -11305,6 +11349,7 @@
 8b489ef211f6af7d382bc60586cd72dcedb927ec	4010934	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.1 File structure/6.1.12 Implementation Limits/isartor-6-1-12-t01-fail-a.pdf
 8b4e39e897be7307e342cb6a9e511e932ba9e7fe	287802	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1520.zip#zip=1520298.pdf;data=475546138;csize=273467;method=8
 8b52388b45a634d7b4bf6a7cc14b17aeb7615ee6	200108	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7920.zip#zip=7920263.pdf;data=396232112;csize=184686;method=8
+8b58cd3df81270a31f1bf6d43dc445f85e0868cf	230121	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69977a.fuzz
 8b5a06aab3a3fcd7a172f9911c020157573ef17f	118396	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue1350.pdf
 8b5be4d9707bd07e5cd68545b009300666174575	6702439	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3520.zip#zip=3520179.pdf;data=296621495;csize=6176980;method=8
 8b5d096502dc4060f1e0b3b81146555d3e7e3fe2	3348	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/field-resource-conflict.pdf
@@ -11465,6 +11510,7 @@
 8d3a76a51a590984bd37ff6d0d24c9cd1cb60b8f	390787	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/260.zip#zip=260/260571.pdf;data=256498761;csize=349855;method=8
 8d3d67bf042e938e85755f66dbac91396113a811	2886058	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/070.zip#zip=070/070293.pdf;data=305724026;csize=2358511;method=8
 8d4d6457caaf4bb090722aa8b33df0e3993c627b	184515	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3200.zip#zip=3200561.pdf;data=704678104;csize=179081;method=8
+8d5361ec1e83f5fd689c8ee1a1e6e1409edad1ec	2613	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/409905355.fuzz
 8d5a91f3719f20c607a1045f94e939370b3ad8a1	5298551	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6080.zip#zip=6080490.pdf;data=661235268;csize=4569680;method=8
 8d5b25ec65601ce50e3ccaa0e25545ba1cefe413	4797352	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5760.zip#zip=5760664.pdf;data=938663186;csize=3956224;method=8
 8d5b488b676d80943f53db60f0f9883a7b674345	50918	https://raw.githubusercontent.com/jsvine/pdfplumber/4c64b92d5caccd71c645e98e0fabb0c4dba7ff45/examples/pdfs/ag-energy-round-up-2017-02-24.pdf
@@ -11560,6 +11606,7 @@
 8e6cbf93b7cefd421d4ec79518a910a2dd34a3ff	6513541	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/300.zip#zip=300/300099.pdf;data=38536105;csize=6177305;method=8
 8e6cdad79cfe44a6f7542c8e46991235b20e0fb9	154417	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/800.zip#zip=800/800937.pdf;data=347400521;csize=86547;method=8
 8e6d5d7b518c4b2ba66a726cb9e786e5050c662e	4432393	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4800.zip#zip=4800367.pdf;data=474775078;csize=3001675;method=8
+8e740ab87919d264993e4e674d806749ef96340b	55	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/4797504999981056.fuzz
 8e76b1fc0fd20b6c52e9e0e777f21932081d9f7e	180224	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5040.zip#zip=5040828.pdf;data=1044993628;csize=174755;method=8
 8e7c1f5491419c8fc05c0e76994861538bcd400a	558403	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4480.zip#zip=4480463.pdf;data=647367225;csize=411705;method=8
 8e8235412e93bcb335075818ec99a6ac5b27ab65	229885	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1040.zip#zip=1040026.pdf;data=21902928;csize=220217;method=8
@@ -11918,6 +11965,7 @@
 92f7174609901617d654924cefa204e1e2e65fc5	190260	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1120.zip#zip=1120548.pdf;data=779404674;csize=171478;method=8
 9304e3e0e039301f2d8a5a1df66780b1506a97e2	56202	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue6931_reduced.pdf
 930a2d314a774b613cc0a45d17133771b3caf6e5	1761265	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3360.zip#zip=3360981.pdf;data=1242145461;csize=1370054;method=8
+93132967f27369532636ee14c7314557641f1419	8707	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload6.pdf
 93142154a2fb87da169fe716f4114e0240b16451	4006761	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5760.zip#zip=5760378.pdf;data=600917585;csize=3837439;method=8
 9314b5d84f9188ebef8cf2da3fdd4747dee6f42b	1169181	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/280.zip#zip=280/280044.pdf;data=8415254;csize=1115828;method=8
 93161dc68a8b7d8bef1c064e588b7a2a271eb888	98985	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060984.pdf;data=307329892;csize=79753;method=8
@@ -12269,6 +12317,7 @@
 977fd2df1408e68309e8a52a00e87da67ec311a2	432366	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/920.zip#zip=920/920070.pdf;data=35172680;csize=333785;method=8
 97831d00536621e2e61ad16729599c37115917e5	4225445	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0080.zip#zip=0080158.pdf;data=123284124;csize=4143053;method=8
 978a659d04ea0108592bc84757a1910c21c9ec67	1181	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue18768_stateful_spacing.pdf
+978ade90aa66133b60a33ce145673c8c44c8275e	918	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69913.fuzz
 978d36acc2abd9f7a4cba06ff933b06aaae5ad7d	9918622	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7760.zip#zip=7760298.pdf;data=422037407;csize=9376135;method=8
 97981e5c18ea5879827d7cd96394600a16269259	29358	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/230.zip#zip=230/230817.pdf;data=223689084;csize=16323;method=8
 979b257a522e4c5270d4ea6d30f2ee7e6eb7d1ce	862544	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0800.zip#zip=0800683.pdf;data=955840058;csize=651403;method=8
@@ -12749,6 +12798,7 @@
 9d6c779462c2243b48bcbbef56cd5f2623ecba5d	14151	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/960.zip#zip=960/960066.pdf;data=7763417;csize=8511;method=8
 9d732d64cc32eb5dc48dd8a36146370d9e4f1f34	957754	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2080.zip#zip=2080052.pdf;data=128502213;csize=883876;method=8
 9d7659912945e5a68e664dbf4ceed5dd8a1e5628	3568	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t16-fail-r.pdf
+9d7851a5edde1a69172693e6ce734ad6d42ce6ac	950	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/6310410941956096.fuzz
 9d7a9a7ab3e474cc29cc8ccb9402dcb0a1bd60ff	3501	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t06-pass-g.pdf
 9d7ae3622e451cb7007c6d6c90a54e12a4452d64	15010	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/450.zip#zip=450/450681.pdf;data=129550244;csize=13691;method=8
 9d81e6e79e0b754391db8e3e553e3e465f19b339	126083	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3920.zip#zip=3920202.pdf;data=327809140;csize=118031;method=8
@@ -13297,6 +13347,7 @@ a4a8ef234a3b579237662fc9d65c94689cc10aef	81893	https://digitalcorpora.s3.amazona
 a4ac44b22eb0a6ed333e75acdef4038ccc946dc7	1152	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue5238.pdf
 a4b07c3e54576d680f3b210fc16badca1782a436	219859	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6080.zip#zip=6080113.pdf;data=139536225;csize=209224;method=8
 a4b84196bb96ba895f65d20153e271aca0957918	69552	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.1 General/7.1-t10-pass-a.pdf
+a4b918b2321a64c040698a91483aa8853ceacce4	210041	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/391974927.fuzz
 a4ba766d40692c18a86921ffb6c65ae60fed816e	39900	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/540.zip#zip=540/540288.pdf;data=51193906;csize=32950;method=8
 a4bdf2d88958a08a9d956e2ffa0d85410b1179db	629440	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/400.zip#zip=400/400896.pdf;data=648167553;csize=618483;method=8
 a4bf387b61e065d6085e2c0cbd6e8cfd5c3b51f5	480098	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060585.pdf;data=172292599;csize=430790;method=8
@@ -13705,6 +13756,7 @@ a98f2b3b6c17bf3d66f496fd1dfb822d28ce0cb5	4124776	https://digitalcorpora.s3.amazo
 a998dec49a8f97663b6bc27340c4b387822e6a82	133997	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0240.zip#zip=0240448.pdf;data=806017921;csize=115540;method=8
 a99d36d7bdfc4c33f5c90f2b61848f95f17c8034	87288	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1680.zip#zip=1680120.pdf;data=249748054;csize=82430;method=8
 a9a05f85857a0d85f69407c0e0b8d518cc834801	3523	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t04-pass-z.pdf
+a9a066bb101e570cffb6fd90a238e9926141048a	249	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/16301.fuzz
 a9a094dd6ad4c3833bc7ff46acfffc685a24875a	3511	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.3 Output intent/veraPDF test suite 6-2-3-t01-fail-a.pdf
 a9a86cdf4c66e04879bf33082e9600ec06724d05	171252	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3360.zip#zip=3360409.pdf;data=510585556;csize=164015;method=8
 a9aeeb0eafcf7110b437003b81404d8c66171aea	234290	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/160.zip#zip=160/160461.pdf;data=272709464;csize=223976;method=8
@@ -13927,6 +13979,7 @@ ac23b26934d9ef102cdb9bd8203de91a6d67f46d	97867	https://raw.githubusercontent.com
 ac2be9320f857970b986cace883e60b365de4a28	1229785	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/030.zip#zip=030/030825.pdf;data=314607887;csize=976880;method=8
 ac2ec07b478f0fb26bcc5d21a1e31215593c5c5a	5374	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.2 Content streams/veraPDF test suite 6-2-2-t03-pass-a.pdf
 ac338114c1c2c1a7ed8b327a0bed7a94e329ab07	1121845	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/560.zip#zip=560/560454.pdf;data=105407820;csize=1106385;method=8
+ac36d74100beb14d143fc23809ad90f79e8eb38b	2257	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/6322553212960768.fuzz
 ac3a6ae02d079ba8bb9a394c90b8dc071cd7db07	75231	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/940.zip#zip=940/940491.pdf;data=143015972;csize=66713;method=8
 ac3abe21f806703957e9e215a3d0249a14446079	117266	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4080.zip#zip=4080206.pdf;data=257992939;csize=109511;method=8
 ac3dcbbb4d3010f4183f10786cc3557dae3a1b0a	223208	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1440.zip#zip=1440153.pdf;data=182956943;csize=206492;method=8
@@ -14043,12 +14096,14 @@ ada0b55d01e881beba660b076fb1e8737a118c8c	436990	https://digitalcorpora.s3.amazon
 ada11c4b0accac3ac0e831a8782e387aa2bad671	74702	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/140.zip#zip=140/140289.pdf;data=68228994;csize=67303;method=8
 ada5220476dfdb9fd49d5d5b80df8d608cf1bed1	60621	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-a.pdf
 ada5c364065d441bfabcc0bd8018be065fc08d22	71884	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/500.zip#zip=500/500373.pdf;data=118298235;csize=55663;method=8
+ada9e97a0538e2e876304b5b0b932ee17b4e59db	8587	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload2.pdf
 adb0bc44736d1a9af913e476bcfb1ce7e4ec99e3	1739243	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5760.zip#zip=5760560.pdf;data=828610736;csize=1609565;method=8
 adb16f16deca63adaedd93016c0c8f2bdc20dbea	440647	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/520.zip#zip=520/520500.pdf;data=138897366;csize=398123;method=8
 adbfd1e7c14bc5ead9c5df7d00673a7bf1fe8e6f	30640	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/560.zip#zip=560/560223.pdf;data=49308870;csize=23760;method=8
 adc2643427abd4dc94eea2434957fe88a7471bd2	61700	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/910.zip#zip=910/910419.pdf;data=158396573;csize=50828;method=8
 adc82f3a21a8cda32610af34f140883389c67f54	141526	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/250.zip#zip=250/250038.pdf;data=22327493;csize=134479;method=8
 adc8989018faae7ea04b6495d2ceadff5da61c60	375224	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4640.zip#zip=4640727.pdf;data=932991577;csize=221843;method=8
+adcbd408bf08fcf458517ad7207958fae41ab3ab	1707	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/5828408539152384.fuzz
 adccf3405c5dc890d5cf78d73eeb919ecd686ca4	6788	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.2 Graphics/6.2.2 Output intent/veraPDF test suite 6-2-2-t02-fail-a.pdf
 add5f5696f896e92b4e173a812103c670e63f638	104965	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/000.zip#zip=000/000813.pdf;data=317697970;csize=89462;method=8
 add85edbe538c1a52489f76b93993c4165ff6d6f	108935	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4560.zip#zip=4560855.pdf;data=1179154477;csize=98134;method=8
@@ -14141,6 +14196,7 @@ af1b43442e7e7e26d37e69f1fec4ba472e7802dc	824445	https://digitalcorpora.s3.amazon
 af1cf1939bbac127646afc1383f83bed78dca79a	1509425	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/240.zip#zip=240/240753.pdf;data=210798221;csize=1435124;method=8
 af1dde7c312d447a36d00bb2f781097d35c28b06	113451	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0640.zip#zip=0640276.pdf;data=467948458;csize=99505;method=8
 af2038ddd55a8636208b3bb084fb75b65d527950	32958	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/650.zip#zip=650/650331.pdf;data=84800670;csize=28448;method=8
+af22a59b55f61218384a108d5eca5fea07d98ff7	45240	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/23642-mod.fuzz
 af2361b4faceb461b618c7f3e977219191244347	333129	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2560.zip#zip=2560883.pdf;data=1434125400;csize=313435;method=8
 af259129374a1e62140a96f12299fa6dd3da028b	3575	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t06-pass-o.pdf
 af25a44bdf169143205caaa5799a350284d22af5	2776345	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/170.zip#zip=170/170004.pdf;data=2394192;csize=2205707;method=8
@@ -14420,6 +14476,7 @@ b25abcecba40c7ab89461c29e60e585646370ad9	250158	https://digitalcorpora.s3.amazon
 b26026bb2b9be26ebc82ab758c02521ffb32ab28	36346	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/170.zip#zip=170/170910.pdf;data=854846099;csize=27572;method=8
 b2644226fea25f96e76e9a26cbc327cde6a053fd	29668	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.2 Text/7.2-t21-fail-a.pdf
 b266a93f1e0283b4434a90f76cafcf93caeb9339	378303	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/430.zip#zip=430/430761.pdf;data=146317363;csize=360569;method=8
+b26cb7aa84f95899a8bcf69639511e55857a4e95	207	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/369662293a.fuzz
 b26f37fb3aa80f75aaee45a7a7c2be750a1229a6	1180268	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5680.zip#zip=5680402.pdf;data=721417104;csize=1145907;method=8
 b277c4effe250b795a8e29b9d7a6dc5ba8a0f9c2	590811	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1600.zip#zip=1600118.pdf;data=211406162;csize=566063;method=8
 b27bd66cff110d30d9909d9d48ad4ae7f09a0753	1243085	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/400.zip#zip=400/400038.pdf;data=24669983;csize=932700;method=8
@@ -15170,6 +15227,7 @@ bb2d20bd83ddf45e7efac37b5a3f24d5bb903398	155328	https://digitalcorpora.s3.amazon
 bb2dbe3718f13fdfba2125888b630b339fd9be0f	105525	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4160.zip#zip=4160143.pdf;data=249722948;csize=95060;method=8
 bb33271ca9af5a18010c17347496a8b39adbb213	51868	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0800.zip#zip=0800397.pdf;data=565058768;csize=34529;method=8
 bb3401f2dc9ed36caf98bc8cc5e54de38b4ad242	1077993	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3760.zip#zip=3760601.pdf;data=613908693;csize=947039;method=8
+bb35598490f9d847ba22d847871044e7c03602a7	1041	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/377977949.fuzz
 bb3647c7b6029c53553b2e42f48121475aef3c6a	5301508	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1680.zip#zip=1680848.pdf;data=1307684237;csize=4860773;method=8
 bb3ec1023e2d2bfa48887d0a100c514f6ed358e7	10080	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/bug1872721.pdf
 bb3fd1324588832af873ec2c151b8bcef6de1cb2	110223	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6080.zip#zip=6080477.pdf;data=652465360;csize=99292;method=8
@@ -15583,6 +15641,7 @@ c09cb93091ed49c799ffb2c32d32f8e53784e9ad	42939	https://digitalcorpora.s3.amazona
 c0a1fab20cdbb64615e0dc7584b838f9649b1eac	260515	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/550.zip#zip=550/550035.pdf;data=16893625;csize=206343;method=8
 c0a64c5c7b419063a906df94992cf4b97c668857	1052468	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/400.zip#zip=400/400587.pdf;data=578134653;csize=959351;method=8
 c0a6a5424dc961b381f7bbd9b34dece1a9a175a4	3527	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t15-pass-g.pdf
+c0a71474aada05a57db8049800ae808a7a3222ce	132856	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/68915.fuzz
 c0a880690df388a52cfe271806f7fc50bcd8c70d	80944	https://raw.githubusercontent.com/apache/pdfbox/fdfeaa44e27340fbe57e0667c2ba7e01e069638c/pdfbox/src/test/resources/input/PDFBOX-3127-RAU4G6QMOVRYBISJU7R6MOVZCRFUO7P4-VFont.pdf
 c0aa084e24678f2185ce3056f12d0129a3822174	923949	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/980.zip#zip=980/980139.pdf;data=46059787;csize=808409;method=8
 c0adb1e452b1d809b7ecd03bd09fbcef12b02e1e	54808	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1120.zip#zip=1120847.pdf;data=1310035699;csize=50492;method=8
@@ -15651,6 +15710,7 @@ c180b3cdffa4e80326761d4375eb9bc825bab7a6	295664	https://gitlab.freedesktop.org/p
 c1845f00c44884d4d2d54edbd8f6a04f3beff7a3	10251	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6880.zip#zip=6880666.pdf;data=1170989963;csize=8543;method=8
 c18b37769ff839738eeac9778deb10abbc40b5c9	152595	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6800.zip#zip=6800859.pdf;data=1219157152;csize=146828;method=8
 c18c710c0ce7dbc8ab2114ebab0e2bceb807de9e	15816	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/Isartor test files/PDFA-1b/6.5 Annotations/6.5.2 Annotation types/isartor-6-5-2-t01-fail-b.pdf
+c18cfe6c6c4c0f5815170160170da6d9d1734036	73	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/18241.fuzz
 c18e4066b510aff7094b0027a448b6349bd28bb1	3771	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.9 Transparency/veraPDF test suite 6-2-9-t01-pass-c.pdf
 c18fe4ddef2d5a8f14c29720b3a5f411028e85a8	60444	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/500.zip#zip=500/500376.pdf;data=118486118;csize=54967;method=8
 c197d90d5f93a6e229b23cb78cd51bb0efdf2430	654730	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7520.zip#zip=7520110.pdf;data=148248590;csize=642126;method=8
@@ -15879,6 +15939,7 @@ c435588460589fa5abdfd99a666d0a766a729828	93189	https://digitalcorpora.s3.amazona
 c435949044f5e4d91dc93416b5f4c4f055b12bcf	1023690	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/350.zip#zip=350/350214.pdf;data=53769056;csize=958352;method=8
 c43e84563108962646eb84d1ea1a1826a007099f	244374	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1840.zip#zip=1840774.pdf;data=1224766158;csize=216575;method=8
 c43ecaf6af6587906646cbd4a594c1ff0ea4b593	3182216	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060303.pdf;data=84573739;csize=3101498;method=8
+c44202d710e6bc3ff16e1bd9f4909812724f9295	25750	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/23642.fuzz
 c4451eeaed6ad170557d086b28050419074abc31	33412	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-2/8.10 Forms/8.10.1 General/8.10.1-t02-fail-a.pdf
 c4482ed3cab08e416b8915cb8f54317f0e8a9a45	166886	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3600.zip#zip=3600597.pdf;data=785735323;csize=148261;method=8
 c448a6b23c9436d4f92f32d07079fabea4a6234d	268254	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/490.zip#zip=490/490494.pdf;data=302352446;csize=228180;method=8
@@ -15939,6 +16000,7 @@ c4fbce8411e0d120c5299b7fad44caec35eb327b	4866	https://digitalcorpora.s3.amazonaw
 c4fd3716f833f6f9731f2783a7b845aacc73b1bb	1652766	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/490.zip#zip=490/490062.pdf;data=65539601;csize=1516667;method=8
 c4ff346c025124fc3c33a9cbba15d605e108843b	44273	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/freetexts.pdf
 c506ef34bf96e228f8565948a7fb5bc57a4e47e4	22928	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.18 Annotations/7.18.5 Links/7.18.5-t02-fail-a.pdf
+c50e8a7cef30c99e1f1b51e7af00930fe5f31fcf	152	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/547975127.fuzz
 c515aa24b2f5127739dc04428930c6f8813ef3ce	4514264	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7680.zip#zip=7680309.pdf;data=333503628;csize=4490441;method=8
 c518a727406e4687a582517b36cbda127fa6db39	408480	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/710.zip#zip=710/710106.pdf;data=15928959;csize=226340;method=8
 c51c3ce0c4ec5af6748495961a94ee4848487a56	1250245	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/950.zip#zip=950/950328.pdf;data=120383003;csize=1161453;method=8
@@ -15973,6 +16035,7 @@ c55c71e83643bebc8c81021c1cab85028b5beb1d	149495	https://digitalcorpora.s3.amazon
 c5630512e5816360c31ed8c5f8a7b57eea868727	1767708	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/470.zip#zip=470/470985.pdf;data=356572876;csize=1235899;method=8
 c5631c502420bb637c986f1a6324702801e5e1f6	284514	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0800.zip#zip=0800553.pdf;data=722196762;csize=268151;method=8
 c56495f73439e8929274c55e3d9a98b3b78290cd	120464	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/320.zip#zip=320/320013.pdf;data=245426;csize=104560;method=8
+c565895cddac589f725ebde6740051c443ac9316	793	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/26761.fuzz
 c566b8e1961a3753d9a1d752c85c98e25e8a75e2	214749	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4560.zip#zip=4560816.pdf;data=1129217657;csize=206709;method=8
 c566d462842e7bd58c9b785d66669e4997eab548	5601	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/TWG test files/TWG test suite A012-pdfa2-fail-a.pdf
 c572f662df9c0b60381a5e0d9bb20f46f53784b2	8225748	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0320.zip#zip=0320827.pdf;data=1023355999;csize=6771646;method=8
@@ -16293,6 +16356,7 @@ c95c3119ebaef8c342a4e94fcac371eabafc6097	134357	https://raw.githubusercontent.co
 c95d1fa91aceb682959d2ebdc94a36dbe4540b46	333175	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7680.zip#zip=7680205.pdf;data=224267114;csize=305226;method=8
 c95ef451e3b8991e9541fc3d18349783eee99551	332535	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/400.zip#zip=400/400029.pdf;data=22625052;csize=312052;method=8
 c9622bc03fb729f4049a9a9ca47cb95cf9210469	1611540	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0720.zip#zip=0720915.pdf;data=1300776725;csize=1126330;method=8
+c965cf97d46f22963f3c24f25dfddcd1bb35ff73	8675	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload3.pdf
 c968622b2aa4200254450b245044f104beda0282	2542	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.1 File structure/6.1.8 Indirect objects/veraPDF test suite 6-1-8-t01-fail-a.pdf
 c96db4457bc16f9f36971d46af5f4ccca767447f	138604	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/360.zip#zip=360/360588.pdf;data=144519464;csize=120341;method=8
 c9711178959dd4b1a81023d4e3f35a4b5abf2a37	2680	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.4 Colour spaces/6.2.4.3 Uncalibrated -Device colour spaces/veraPDF test suite 6-2-4-3-t01-fail-g.pdf
@@ -16593,6 +16657,7 @@ cd16b1fabd24f7105bcc290459becc942bf87670	3565	https://raw.githubusercontent.com/
 cd1c5492674135c9fa8e66a12b226b511d94b0fb	260862	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/360.zip#zip=360/360036.pdf;data=17130802;csize=220109;method=8
 cd1f5fb2fdabea54f9c917db28d5450c94d420e1	3544	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t15-pass-k.pdf
 cd25e8392626f2af884d2763e5d660469783c6d7	4129171	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/010.zip#zip=010/010926.pdf;data=209400502;csize=2605205;method=8
+cd290b1a04fa366717a3bcc93df4b29cf854c618	369	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/23599.fuzz
 cd2a10a5ae4a1c120b53e6be525469a4d52a831d	3605133	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6960.zip#zip=6960759.pdf;data=1160281801;csize=3241014;method=8
 cd2ddf083c212d4b6650f1b1fa61d3d522ecb1e3	628413	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/840.zip#zip=840/840861.pdf;data=265714703;csize=512131;method=8
 cd3195910bc5352cbf1f673a70f6c4bdcb0a2961	799	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/examples/qtest/parse-content/input.pdf
@@ -16659,6 +16724,7 @@ ce1cc64f403672e8f95c13e512b82b460f156abd	33956	https://digitalcorpora.s3.amazona
 ce1eb8a44fe5a903d4e256a7f7de2686ca81fa04	23830	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/420.zip#zip=420/420426.pdf;data=134664426;csize=16037;method=8
 ce1ffd91365b7e2a5eda6841a54156bafa3c7c41	59012	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/240.zip#zip=240/240471.pdf;data=144212233;csize=51657;method=8
 ce2351b9ea90f2f1df25944e207c67f147ef83b9	128715	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3840.zip#zip=3840057.pdf;data=60360146;csize=119187;method=8
+ce2860bb89a11b464da82e120b027f3a51e2895a	40088	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/26994.fuzz
 ce28d0aa6414acab1f5563d544e010b327a3adc4	8527	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0000.zip#zip=0000429.pdf;data=577455463;csize=3927;method=8
 ce28e362a524c52a0baffe3e250afdad0ee3c867	23656	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/030.zip#zip=030/030777.pdf;data=294874954;csize=15613;method=8
 ce29ab3cdd3f54912c26fb8b87994f20a422c17b	419768	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue14814.pdf
@@ -16969,6 +17035,7 @@ d24b6a91d5d6661433ee109b9bf598c13cfe15db	131042	https://digitalcorpora.s3.amazon
 d24cd6fc6bce989de971dd5f81704c9172f30d9c	403065	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/680.zip#zip=680/680736.pdf;data=238097921;csize=336275;method=8
 d24d50d55dcd76ea1fb72399ee2011470fad6d1c	1562993	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0160.zip#zip=0160979.pdf;data=1386807064;csize=1414250;method=8
 d254cfd00cf073c6d75f2baeba409c6f2908de0e	3650	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t08-fail-e.pdf
+d26fccf34546b062ac8370091ede99ab38ad7b91	20540	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload8.pdf
 d27390f50dd72de352fca572eb76263a4d1338c3	3814	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.3 Annotations/6.3.2 Annotation dictionaries/veraPDF test suite 6-3-2-t02-fail-c.pdf
 d27652f8c29ea57e8e1439415c6059be8f15064a	1637963	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7680.zip#zip=7680088.pdf;data=99616734;csize=1283937;method=8
 d279d74468987bff76aed6000d4333c32aabcf2b	246700	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/310.zip#zip=310/310713.pdf;data=150043025;csize=89624;method=8
@@ -17094,6 +17161,7 @@ d3d6529e2851165f3fe8bfba8b7f4f8d4b4b57aa	213194	https://digitalcorpora.s3.amazon
 d3d8c329e90832cb59884323816edb9aae116f0c	13388	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/980.zip#zip=980/980190.pdf;data=60897130;csize=10625;method=8
 d3dbbfbeaabb892ee8a43769e1e50f65c888a501	74513	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3040.zip#zip=3040505.pdf;data=600538470;csize=71004;method=8
 d3e30320cd79572f820c8bb39d6e67137c9b6671	66679	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7680.zip#zip=7680166.pdf;data=173149874;csize=61946;method=8
+d3e709010dce550abd0284562d4d526b88d24ca0	7599	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/4720043549327360.fuzz
 d3e99facb03a34b58fc5b1cbe10b9deb9c3cde1b	181287	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/420.zip#zip=420/420135.pdf;data=30818159;csize=165114;method=8
 d3edffa9c13fa574fc0881f6b8357a32f18af092	648513	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1760.zip#zip=1760525.pdf;data=780921847;csize=584901;method=8
 d3ee6c2e21fb50fc6b107c007212ac8205e308da	3225	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.1 File structure/6.1.2 File header/veraPDF test suite 6-1-2-t02-fail-d.pdf
@@ -17331,6 +17399,7 @@ d6b973ee8fbaa5c6fcaadf3d1818a8b3efaed6a2	233554	https://digitalcorpora.s3.amazon
 d6bef41c0c46f6ae6b8faa8d1b438778a0d059c4	597076	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1200.zip#zip=1200264.pdf;data=319223542;csize=560808;method=8
 d6bf694c326a3e160be8fcfb92ffaf020563bfe1	277	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/issue-263.pdf
 d6c01a9e00cb86549815a85c91adfb3e24519838	66232	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7360.zip#zip=7360730.pdf;data=1046306729;csize=63578;method=8
+d6c57a1478249be6bed51b4f04e13f580b22a2b3	55	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/15387.fuzz
 d6c8f8ce3169d7e9128f51605f3122433123885e	185998	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/150.zip#zip=150/150846.pdf;data=228468182;csize=157056;method=8
 d6d144f529bc8bc26eb2e3248acd70a0ba3bf67f	4920	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/empty#hash.pdf
 d6d66ead4884cd33842529cfde5f9673370ddf64	559205	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1360.zip#zip=1360463.pdf;data=599388668;csize=407846;method=8
@@ -17850,6 +17919,7 @@ dd497fe9048522f9c37b518adb047962dc825caf	1104230	https://digitalcorpora.s3.amazo
 dd4a2f7574a3a1e9fa298ef3c8bb67099d229e38	5353701	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4480.zip#zip=4480645.pdf;data=901891254;csize=5110183;method=8
 dd508b2b04a1ecb9c2527d540dd4681934c60fa3	40866	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.21 Fonts/7.21.6 Character encodings/7.21.6-t02-pass-a.pdf
 dd5a873366017a9c99e495ebede0738478bcffda	3552	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t14-fail-f.pdf
+dd5ab81c2dcf68a1e798e427a847593d2a4de52d	160	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/369662293.fuzz
 dd65f4a2b1ca7d4cf291c9c65f1f7c2ae4929a1c	96488	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4720.zip#zip=4720443.pdf;data=665703362;csize=90937;method=8
 dd679885e74da9b66c132fc63a506f8e250a3ca8	90052	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2480.zip#zip=2480855.pdf;data=1352415847;csize=85049;method=8
 dd6c422d5fb29426d9090b27819943ee4b5976d9	35571	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.3 Composite fonts/8.4.5.3.2 CIDFonts/8.4.5.3.2-t01-fail-a.pdf
@@ -17989,6 +18059,7 @@ df27c99b44d76ea65120cd9a416bdf7624721cf1	819008	https://digitalcorpora.s3.amazon
 df27fd1dfa81536f6d884baa89198886389f0f7d	479346	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0720.zip#zip=0720239.pdf;data=605271560;csize=384883;method=8
 df295056148bb7a853dad6932ab6ed78d3a0af33	2922	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue11362.pdf
 df29d912abc469f41b62324e7ae88d80ac3069cb	1887	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/bitmap-trailing-7fff-stripped-harder-refine.pdf
+df2acac2d64f80abcf9a73124a8a4e3237853910	1516	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/foxit-reader-poc.pdf
 df2c458bfea7b43c103225a2f586ed0569596ea7	194469	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2880.zip#zip=2880007.pdf;data=2905223;csize=187280;method=8
 df2e81302e922c36a62af77a3f800e1009852615	236433	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/780.zip#zip=780/780408.pdf;data=119994877;csize=216751;method=8
 df2fbf47aedc89162cb166d6e33ce4020ae486fb	47541	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/610.zip#zip=610/610353.pdf;data=128094019;csize=41099;method=8
@@ -18103,6 +18174,7 @@ e06d174f59a8b166f07cb0925d5ce9facacab173	71252	https://digitalcorpora.s3.amazona
 e06ef671650ec373fcaaacc7c09de241d39314c5	1110	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/bitmap-refine-page-subrect.pdf
 e06f72348c9b5c1e748344d2922c12d0a4a84ed9	336551	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060318.pdf;data=92730763;csize=317399;method=8
 e078df7e20d09d4ec9f0c870120106b8fffecc13	37350	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4000.zip#zip=4000919.pdf;data=1214578094;csize=35454;method=8
+e08073c66fbc08edea1dcb92fb527c8b8a2a9046	749	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/5344352869351424.fuzz
 e09149c1c5a883647c34f0db8ad7544d4cdac8ed	326105	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2880.zip#zip=2880670.pdf;data=1152162230;csize=266886;method=8
 e0981c2c78364e3bc6ef901282d26e12ea9d10ea	516554	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060678.pdf;data=210895839;csize=477802;method=8
 e098aecbc916fcf8dd3ec56505c1905f8b784547	61822	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/540.zip#zip=540/540570.pdf;data=388215244;csize=56064;method=8
@@ -18272,6 +18344,7 @@ e26f1702a3b503a9ca16810e18b5bcbacd6b75e4	3032	https://raw.githubusercontent.com/
 e26f8262f417ca4807f649cdf1970e452cd7bbcf	1265686	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/530.zip#zip=530/530232.pdf;data=312522318;csize=1103339;method=8
 e2708a240d08070ceec44fddfff0334d83cd4404	11817	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/790.zip#zip=790/790059.pdf;data=12199737;csize=5995;method=8
 e2746850cba11b54efc0821929e71e929437d753	40111	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/460.zip#zip=460/460278.pdf;data=179585462;csize=29587;method=8
+e279d0b3b57f32612c392bbe411fad8c4977aa98	92316	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69977c.fuzz
 e27b6772e9951cd717c6c9e5c58be0f790001a4b	2694172	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4480.zip#zip=4480580.pdf;data=718485906;csize=1680018;method=8
 e287df9ce84cb79a75f96c24c568ba581d46af15	199020	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3280.zip#zip=3280446.pdf;data=591764743;csize=194789;method=8
 e288f13eec04b4643d1c20bf441c1a913a1ec98e	98019	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/080.zip#zip=080/080370.pdf;data=123595447;csize=85821;method=8
@@ -18347,6 +18420,7 @@ e37d4b5668a7cd5d3941665260081aba1ff468aa	77654	https://digitalcorpora.s3.amazona
 e383f499a8d732ef728cac67da20e479ce7735c5	109413	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/560.zip#zip=560/560481.pdf;data=139043041;csize=73854;method=8
 e3859231f6df203aadf0540d0a5ff42b7b0bb8c0	3674705	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/480.zip#zip=480/480885.pdf;data=322739674;csize=3667284;method=8
 e38695c590f5bc7465e125d8893727a30cd51131	1537	https://raw.githubusercontent.com/py-pdf/sample-files/80d67b91f3e28909756ca7807bbe8f43b599d12f/008-reportlab-inline-image/inline-image.pdf
+e386b25c37a6b5a41093fff2cafd00d8eb1dae3f	318844	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/6489005569146880.fuzz
 e38728fcbcb5ed655da819d204469512151b38fd	58916	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/970.zip#zip=970/970293.pdf;data=91731051;csize=49292;method=8
 e3881d380f3107550ea2a19dec40ac7398dd2326	388613	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.2 Graphics/6.2.4.5 Indexed and Pattern colour spaces/veraPDF test suite 6-2-4-5-t01-fail-b.pdf
 e389747482d3b7ac9f2d74f4077bafb25cbe5e15	832453	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2320.zip#zip=2320799.pdf;data=1253544904;csize=655402;method=8
@@ -18639,6 +18713,7 @@ e6fd796f8ce5d1be70f6aca0057f55d555ccb3c6	2625010	https://digitalcorpora.s3.amazo
 e7017b7d3e95f24892dfaea4e5128cd26075b1cd	33577	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue11913.pdf
 e706bacd5a8fcbdc81c2e73a43a68e064bdf3a61	2323	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue13343.pdf
 e7089602c50ca60dd8be9fd7d792004f290ec5f3	612850	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/680.zip#zip=680/680274.pdf;data=114665135;csize=494791;method=8
+e70d3fbf8ea42270325996368d16920fef7ce56c	341159	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/70306a.fuzz
 e714900ca8802e6e3bc28c80d2f9028065f1a6c4	491877	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.2 Graphics/6.2.3.4 Separation and DeviceN colour spaces/veraPDF test suite 6-2-3-4-t01-pass-b.pdf
 e714f52874fc7a394904e1988a10d152f66d7260	7243	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-4/6.2 Graphics/6.2.4 Colour spaces/6.2.4.4 Separation and DeviceN colour spaces/veraPDF test suite 6-2-4-4-t01-fail-g.pdf
 e7175944741a1d7f29846179a4cc021763f4dfc6	10133	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.3 Document information dictionary/veraPDF test suite 6-7-3-t03-fail-a.pdf
@@ -18712,6 +18787,7 @@ e819b6204af4f25af7f5bb946c9021639a03aec1	13854	https://raw.githubusercontent.com
 e81a02cbd5cb4b40cb730829687078c31b502c81	3635	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t15-fail-t.pdf
 e81d2f9a57a0fa2752b0588bafbfcfe2761518e9	43447	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5280.zip#zip=5280340.pdf;data=501332619;csize=26544;method=8
 e8231ff078197eec169d8c0e015e5502cbb58e2a	8211426	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1440.zip#zip=1440816.pdf;data=1095642049;csize=7877794;method=8
+e8233c9a202ad368b299bfe7f8ff7f1a06bd8dd8	821	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/15390.fuzz
 e825d419acec671afcf2fbcad853c28cce139c21	13977	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/930.zip#zip=930/930924.pdf;data=263589272;csize=7810;method=8
 e82d5bad8014e8b601cfa98c93314f5ebb194862	8375	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue4801.pdf
 e82efe9e5e14fe429f2f09843b0877c57b59b1eb	114164	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/630.zip#zip=630/630504.pdf;data=134330808;csize=84829;method=8
@@ -18761,6 +18837,7 @@ e8b9a761d052ea7c8ad73ae53ccb23ee5ca6fc27	32614	https://digitalcorpora.s3.amazona
 e8b9b46673a3f85a568c7bfca3a981f95452328c	9920	https://gitlab.freedesktop.org/poppler/test/-/raw/0ef006dca68d2206387eca1d36ae06733812e387/unittestcases/WithActualText.pdf
 e8bd1a083a7541d6355700a0ad66204d2a31d8d6	44326	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/820.zip#zip=820/820893.pdf;data=281440368;csize=34688;method=8
 e8beba7db45b89543006ce81acadb6cd1994fa15	192207	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/perf_text_cid_truetype.pdf
+e8c28d04502bd13cf81a66cd2739a795b667ca38	9548	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/30507.fuzz
 e8cba575787beef2934a88d0804428d759ccebc2	157025	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1680.zip#zip=1680328.pdf;data=707865649;csize=131420;method=8
 e8cbcb9cb6cba84926b6df18631f09ced811d7c0	8928	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0960.zip#zip=0960557.pdf;data=632353505;csize=4120;method=8
 e8cfb736c6a90e0931d7c386602ed3b05113873a	1028631	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5200.zip#zip=5200598.pdf;data=748233778;csize=853830;method=8
@@ -18882,6 +18959,7 @@ ea79dec550e18c130164f47b437cd2bd17802948	45414	https://raw.githubusercontent.com
 ea7c6bfe0af0402ede9aca4990e3bda9df20cab8	219428	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7120.zip#zip=7120620.pdf;data=779594622;csize=204664;method=8
 ea800822733400450c6fee5f0a322d57b23d66c2	173822	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/400.zip#zip=400/400299.pdf;data=509741777;csize=150461;method=8
 ea81ac6f9b04583b000b6c3e4b84366e0277b4b9	190131	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/380.zip#zip=380/380520.pdf;data=133732874;csize=181859;method=8
+ea84c27bb24a77f5204a6623692cefa27df470a8	280982	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/433311400.fuzz
 ea8884c5f28a1a8c84cd431d31ce10edb9f3c42c	26820	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/040.zip#zip=040/040896.pdf;data=340083230;csize=19798;method=8
 ea8ad8436fb452c6b32d9b2bb2c28e6c1dcea231	10644090	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4800.zip#zip=4800640.pdf;data=784675809;csize=9473446;method=8
 ea8d8ee0a0e90eb3e5a6fc43165ad4b553d363ce	190568	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/360.zip#zip=360/360033.pdf;data=16764752;csize=170390;method=8
@@ -19237,6 +19315,7 @@ ee913bb089c2a593518581c288ea06b73fb1690e	796005	https://digitalcorpora.s3.amazon
 ee92088483dcd7af465df61a6b93c298a5314993	135069	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/540.zip#zip=540/540117.pdf;data=23115906;csize=126470;method=8
 ee9314a9bf50aa482c2c4355e0cc9995b2bec681	294523	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/060.zip#zip=060/060990.pdf;data=307594676;csize=283829;method=8
 ee934e1c9f10df0b406f1551d9f809da4b8096da	3598	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t01-pass-w.pdf
+ee9ecb7fb2e65f31be3f4a4face8ef181ceafc78	33453	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/68668.fuzz
 eea0d5e03e52d2beb83ab0e25049c4c7eecf5a44	53333	https://raw.githubusercontent.com/apache/pdfbox/fdfeaa44e27340fbe57e0667c2ba7e01e069638c/pdfbox/src/test/resources/input/merge/PDFBOX-4417-001031.pdf
 eea1089c6f40d9232a85fe73e6985da90815ee9e	219452	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/500.zip#zip=500/500922.pdf;data=253430224;csize=165109;method=8
 eea596039ced463a232905917df1087a0a416652	3263	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/perf_transparency_groups.pdf
@@ -19481,6 +19560,7 @@ f147c47052c20ae89f1d54e50d1dbc584274f2df	133458	https://raw.githubusercontent.co
 f1520fc7fd67627f287523380737791a7cd5a154	72530	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/770.zip#zip=770/770652.pdf;data=217284028;csize=62514;method=8
 f15293d21d6f13becf81a583349698394883e706	103150	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/500.zip#zip=500/500082.pdf;data=33681108;csize=90338;method=8
 f154bbcc1855327c92d90df33f3b2b22bd2ed7e6	7196695	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5440.zip#zip=5440448.pdf;data=677373966;csize=7093904;method=8
+f15c5c985c2a036ab44174ab8caf247ea60a9ac3	28858	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69977.fuzz
 f15d02decf1bb06b553874724f70dbec3bfc354c	619542	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7120.zip#zip=7120022.pdf;data=44854713;csize=172848;method=8
 f160d18c28e6b4ef2d178c0bdfe515272cabb36b	1162342	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/5000-5999/5840.zip#zip=5840731.pdf;data=1223806504;csize=1043741;method=8
 f16147eb3cead89f26005040e88e9814977ffecb	219831	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6640.zip#zip=6640088.pdf;data=103252861;csize=212325;method=8
@@ -19577,6 +19657,7 @@ f2bd5785a01a4b2997f7d37338801a2fd38eb90b	545935	https://digitalcorpora.s3.amazon
 f2be3224b44baef48a25daa7a9e98a896ba93f88	101406	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/900.zip#zip=900/900588.pdf;data=203964200;csize=96022;method=8
 f2c1cbe63405a6fd4772f2ea3f48011015770345	137424	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7120.zip#zip=7120347.pdf;data=432886201;csize=124568;method=8
 f2c1f5ebd871954dd69304a03b7e76ae45fac008	41667	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/790.zip#zip=790/790254.pdf;data=70438740;csize=40250;method=8
+f2c2654cbbce86c6340027a70259d1d17202850c	234	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/376305073a.fuzz
 f2c3b3a0e1242bece4933752cb2e83a25ffff6d9	306445	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/720.zip#zip=720/720129.pdf;data=29525946;csize=247128;method=8
 f2d144b3f9a24c8799f51933bd8c4685585c2376	3508	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.2 Graphics/6.2.4.5 Indexed and Pattern colour spaces/veraPDF test suite 6-2-4-5-t01-fail-a.pdf
 f2d56f7177d975f7666787dfb6f4c0cc996b4539	14699	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/830.zip#zip=830/830973.pdf;data=325198586;csize=13367;method=8
@@ -19658,6 +19739,7 @@ f3f28126ee0163288cede9ddc90ac517c043f157	1075461	https://digitalcorpora.s3.amazo
 f3f50a9543b99d52aa25f483ba9607a84d7c2506	18038	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/520.zip#zip=520/520575.pdf;data=163577939;csize=13388;method=8
 f3f70c222a0bbc0392ac75062aa524fd60efeb72	384626	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/250.zip#zip=250/250926.pdf;data=336786578;csize=341222;method=8
 f3f92f58b66b9407465307cf2901f2801f3556f7	752776	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3760.zip#zip=3760926.pdf;data=1036487538;csize=687160;method=8
+f3faac4120ba64adafc437d786e1bbf6a57a263d	8687	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload5.pdf
 f3fbc079797f7c1bd446037558c786f5a95ea7f4	114492	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/930.zip#zip=930/930498.pdf;data=118418617;csize=108622;method=8
 f3fbf24ec03ea856a8e460b0be8cabd04ca06a46	807959	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3120.zip#zip=3120065.pdf;data=36547299;csize=567825;method=8
 f4018e38178d59028254e588e9ac5fa4482e5abe	1028114	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/2000-2999/2480.zip#zip=2480725.pdf;data=1070776947;csize=1020156;method=8
@@ -19683,6 +19765,7 @@ f4454cfcc72ecd4407c27a779994e291045dfc81	982290	https://raw.githubusercontent.co
 f44a17ec26617d0f4a6625b5677d9e9642caac4f	52384	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/810.zip#zip=810/810297.pdf;data=61587802;csize=29958;method=8
 f44c1e660089655c3f9b65d42a5403e437400e83	751	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/bad7.pdf
 f451128c7280fa9954028b0b74374938bcff3582	49807	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.2 Text/7.2-t23-pass-a.pdf
+f455261e0936eab73f577bb5be18443e35745c56	1571	https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/62acf18e9c6ee9cbe535c56a826726838a671d3e/pdf-payloads/payload7.pdf
 f45743258a72c301fe2d1e7f6f47d8223347d946	27741	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/240.zip#zip=240/240048.pdf;data=8430718;csize=19107;method=8
 f457b7f3e89a61971da43e758ecd1572e54868fa	556441	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/4000-4999/4080.zip#zip=4080986.pdf;data=1232489233;csize=424743;method=8
 f45af5f7612d135227fe76703e8ef868eb621009	170599	https://raw.githubusercontent.com/apache/pdfbox/fdfeaa44e27340fbe57e0667c2ba7e01e069638c/pdfbox/src/test/resources/org/apache/pdfbox/pdmodel/interactive/form/AcroFormsBasicFields.pdf
@@ -19720,9 +19803,11 @@ f4c47fff1fbd785123f0f86028eeac037b5974ca	286372	https://digitalcorpora.s3.amazon
 f4c5a1c0fab611dedcfde5416ec371b710ec643b	41348	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.2 Graphics/6.2.3.3 Uncalibrated color space/veraPDF test suite 6-2-3-3-t02-pass-b.pdf
 f4c73c0220ec01d86a9aa4c91b2187650279bd8d	83348	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7040.zip#zip=7040462.pdf;data=739346831;csize=76081;method=8
 f4c761b76fcc838b821057c28be157f25a67da3b	5487	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/nested-form-xobjects.pdf
+f4c77f6e0c1651092a2edacb08daf96449304a43	45	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/4876793183272960.fuzz
 f4cbf21b529c44f95e69be190b6ac6f25d4b4d4e	222886	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3920.zip#zip=3920397.pdf;data=742070000;csize=69231;method=8
 f4cdbe379b44bfb5ad91d2d5996eb94f246fc054	4083	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t09-fail-c.pdf
 f4d063631f1b10f3937efd199cb03b77ba9f9012	227989	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/370.zip#zip=370/370611.pdf;data=187533324;csize=201965;method=8
+f4d80ca43912e5b81577911a61084fa1ef058d9f	376010	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/69977d.fuzz
 f4d8999bae0cbd1b33d6fd5a5b81eb1013a47fa9	38180	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.2 CIDFonts/7.21.3.2-t01-fail-a.pdf
 f4db626bea3bdefb6dfd937eaab7e6995fa1c0c2	1715	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/job-json-add-attachments.pdf
 f4de4719eed47ecdab9ca4edfcd8b9f0772f440d	29787	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/960.zip#zip=960/960090.pdf;data=40994545;csize=21426;method=8
@@ -19817,6 +19902,7 @@ f5e1d79e508703fd91ec7042c21f83d448bb0b34	89417	https://digitalcorpora.s3.amazona
 f5ea45118f283a2f7f9841d0ef9aeee1403b73d0	1054463	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/600.zip#zip=600/600144.pdf;data=88764369;csize=553763;method=8
 f5eac28d2202858aa9653e09cd8d903816e4ef8a	106365	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3200.zip#zip=3200496.pdf;data=635353245;csize=68081;method=8
 f5eb32321df6ea3ed94e95fb758318fe2d52b943	267416	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/1000-1999/1520.zip#zip=1520168.pdf;data=280216507;csize=257276;method=8
+f5effaee81191d3b0ff5bc2f812776520b9f793c	210329	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/394129398.fuzz
 f5f45788b66f60a39726e99fb99c5778d88f77d6	3587	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.7 Metadata/6.7.2 Properties/veraPDF test suite 6-7-2-t16-fail-u.pdf
 f5f8355f50ed623927a58fc415f2bf4e102e790a	937730	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/7000-7999/7120.zip#zip=7120633.pdf;data=789606772;csize=918407;method=8
 f5f9645b5b9202c342668cadcd2598ae6b83c984	1680842	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3600.zip#zip=3600233.pdf;data=362802922;csize=1663173;method=8
@@ -20376,6 +20462,7 @@ fd131bcf1ada1b7ebee031d608d3d486d570eda6	58681	https://digitalcorpora.s3.amazona
 fd16fce78e58c8095db9a139f9cf06e53f75c059	131613	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/730.zip#zip=730/730686.pdf;data=181525870;csize=116648;method=8
 fd1884c8c7fd2e41f371127e618cc1ea2f511fe4	14957	https://raw.githubusercontent.com/py-pdf/sample-files/80d67b91f3e28909756ca7807bbe8f43b599d12f/015-arabic/habibi.pdf
 fd192977f0da9e3f9f376a126fe3c72a09344e9f	3552	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t04-fail-o.pdf
+fd194682a68fe0da9c5cbf33b55a585fc2f1903e	243636	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/70306b.fuzz
 fd1d6f0dde6caafc3c08bc75a3b6b7e4347596ca	64503	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_UA-1/7.1 General/7.1-t05-pass-a.pdf
 fd27760be9a020e026e3872d46a1d34924dc6efa	322927	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/3000-3999/3120.zip#zip=3120559.pdf;data=785337925;csize=318947;method=8
 fd2b38991892201a0a8bf41290e2a43e7005c73b	170175	https://raw.githubusercontent.com/jsvine/pdfplumber/4c64b92d5caccd71c645e98e0fabb0c4dba7ff45/tests/pdfs/annotations-rotated-180.pdf
@@ -20585,6 +20672,7 @@ ffaf3a4b2a999f627c90cabb8d3b17e62e31258b	6189264	https://digitalcorpora.s3.amazo
 ffb679473f77d3c0d3e35da9e752c25ffc9318ef	3838044	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/970.zip#zip=970/970713.pdf;data=240372573;csize=3817176;method=8
 ffb69e62e8c72f17cc41e9a4c3b95faa0ddb4e71	101631	https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/6000-6999/6560.zip#zip=6560125.pdf;data=152923651;csize=91406;method=8
 ffb732d0209e32f6fb74809d61f44b9285256e2d	81106	https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/780.zip#zip=780/780630.pdf;data=151285851;csize=44533;method=8
+ffb776d26b161bf102e1420297d1dda9d84fa8c1	14735	https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/fuzz/qpdf_extra/71624.fuzz
 ffbea5a8cc8604b55f12a965c0142d4d1f6d94cc	3637	https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.6 Metadata/6.6.2 Metadata streams/6.6.2.3 Schemas/6.6.2.3.1 General/veraPDF test suite 6-6-2-3-1-t17-fail-r.pdf
 ffc464c0e81e88a29bbfb63d5c82dcb378869045	13131	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/scripting_user_activation.pdf
 ffc5a3d6ad2fc7f1be0047e0e837bbb553b1ffb1	10055	https://raw.githubusercontent.com/mozilla/pdf.js/62466e5b8f75e14f288abdc10fc2deda94c86c26/test/pdfs/issue8707.pdf
