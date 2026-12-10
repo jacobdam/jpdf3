@@ -98,6 +98,7 @@ MUTANTS = [
      "    if False:"),
     ("a larger length cap (R1.4)", "WRITE_MAX = 65536", "WRITE_MAX = 131072"),
     ("a larger word cap (R1.4)", "WORD_MAX = 256", "WORD_MAX = 384"),
+    ("no in-command git alias test (R3.1)", '    if "git" in names and _GIT_CONFIG_WORDS.search(t):', "    if False:"),
     ("patch not always", "        if name in ALWAYS:\n", "        if False:\n"),
 ]
 

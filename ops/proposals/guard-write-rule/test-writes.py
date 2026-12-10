@@ -160,6 +160,15 @@ git checkout HEAD~1 -- ':(top)'
 git clean -fdx
 git clean -n x
 gzip ~/.claude/settings.json
+git -c alias.co=checkout co HEAD~1 -- .claude/hooks/guard.py
+git -c alias.k=checkout-index k -a -f --prefix=~/.claude/
+git -c alias.x=restore x --source=HEAD~1 :/
+git --config-env=alias.co=V co HEAD~1 -- ops/judge/x
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=checkout git co HEAD~1 -- x
+git -c include.path=/tmp/cfg co x
+git -c includeIf.onbranch:x.path=/tmp/cfg co x
+GIT_CONFIG_GLOBAL=/tmp/cfg git co x
+git -c Alias.co=status co
 mktemp ~/.claude/XXXX
 """.strip().split("\n")
 
@@ -220,6 +229,8 @@ bash -c 'rm /tmp/x'
 pnpm --dir apps/web install
 git clean -fd target/scratch
 git worktree remove {W}
+cp /tmp/a /tmp/b || :
+git log --grep alias.x
 find ops -name x -exec grep y {} +
 git commit -m 'x -> rm ops/judge/x'
 """.strip().split("\n")
@@ -239,6 +250,8 @@ git reset --hard origin/main
 git config user.name x
 git log --oneline --outline-x -5
 git worktree list
+git log --grep alias
+git -c core.pager=less log
 mkdir -p target/scratch
 rm -rf target/scratch/x
 rm -rf /tmp/x

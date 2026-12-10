@@ -12,7 +12,7 @@
  
  Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
  because hooks inherit the Claude process environment, not a Bash command's environment.
-@@ -624,22 +625,246 @@
+@@ -624,22 +625,252 @@
  
  
  # ---------------------------------------------------------------- bash
@@ -60,6 +60,9 @@
 +DIR_LONG = ("directory", "chdir", "git-dir", "work-tree", "cwd", "prefix")  # and abbreviations
 +SHELLS = frozenset("bash sh zsh dash ksh fish csh tcsh".split())  # with a -c word: clause 3
 +_DIR_NAMES = re.compile(r"(?<![A-Za-z0-9_])(HOME|PWD|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR)(?![A-Za-z0-9_])")
++# git config set inside the command (an alias, an include, the GIT_CONFIG variables) can rename a
++# writer subcommand, so a command holding one of these and a `git` word blocks (R3.1)
++_GIT_CONFIG_WORDS = re.compile(r"(?i:alias\.|include\.|includeif\.)|GIT_CONFIG")
 +_EXPAND = re.compile(r"\$\{(HOME|PWD)\}|\$(HOME|PWD)(?![A-Za-z0-9_])")
 +# Words: split at whitespace and ; & | ( ) { } < > ` (so `$(` too); a redirection that writes is
 +# the word ">", a duplication (>&1, >&-) is dropped.
@@ -83,8 +86,8 @@
 +        elif c and c != ".":
 +            out.append(c)
      return out
-+
-+
+ 
+ 
 +_FIRM = _components(FIRMLINK)
 +_ENTRIES = [(tuple(_components(fold(p))), p.endswith("/")) for p in PROTECTED]
 +_DIR_ENTRIES = {e for e, d in _ENTRIES if d}
@@ -97,7 +100,7 @@
 +class _Ctx:
 +    """What a command's operands are compared with: the event's cwd and home, folded and as
 +    written, and the components of every worktree root (one `git worktree list`)."""
- 
++
 +    def __init__(self, cwd):
 +        self.cwd, self.home = cwd, HOME
 +        self.cwd_fold = fold(cwd)
@@ -110,7 +113,7 @@
 +            raise Block("could not list the worktrees, so a write can't be checked")
 +        roots = [root] + [ln[9:] for ln in p.stdout.splitlines() if ln.startswith("worktree ")]
 +        self.roots = [_components(fold(r)) for r in roots]
- 
++
 +    def reaches(self, s):
 +        """Does the text s, read as a path (clause 2), reach a target: is it, is it an ancestor
 +        of, or does it lie under the home's .claude (the memory notes excepted) or a PROTECTED
@@ -235,6 +238,9 @@
 +                first = i
 +        if writer and first is None:
 +            first = i
++    if "git" in names and _GIT_CONFIG_WORDS.search(t):
++        raise Block("a git alias, include or GIT_CONFIG setting in a command with git can hide a writer "
++                    "(ADR 0047 clause 1): set it in its own Bash call")
 +    if dirs and (first is not None or tree):
 +        raise Block("a write in a command that can change the directory, the work tree or the home "
 +                    "(cd, -C, HOME=, ...): run the cd in its own Bash call (ADR 0047 clause 3)")
@@ -269,7 +275,7 @@
  def flat_view(cmd):
      """The command with backslash-newlines, quotes and backslashes removed and whitespace
      collapsed (#182). The shell drops them from a word, so `"gh"`, `g\\h` and `g''h` read as gh
-@@ -705,6 +930,10 @@
+@@ -705,6 +936,10 @@
  
  
  def check_bash(cmd, cwd):
@@ -280,7 +286,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -727,51 +956,11 @@
+@@ -727,51 +962,11 @@
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
@@ -337,7 +343,7 @@
  
  
  # ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
-@@ -937,13 +1126,20 @@
+@@ -937,13 +1132,20 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -360,7 +366,7 @@
      sys.exit(0)
  
  
-@@ -1135,7 +1331,7 @@
+@@ -1135,7 +1337,7 @@
          ("Bash", {"command": "sed -i '' 's/a/b/' deny.toml"}, True),
          ("Bash", {"command": "sed -n 1,5p deny.toml"}, False),
          ("Bash", {"command": "cp /tmp/x .claude/hooks/guard.py"}, True),
@@ -369,7 +375,7 @@
          ("Bash", {"command": "rm -rf supply-chain"}, True),
          ("Bash", {"command": "cargo vet certify foo 1.0"}, True),
          ("Bash", {"command": "cargo nextest run --workspace"}, False),
-@@ -1145,7 +1341,10 @@
+@@ -1145,7 +1347,10 @@
          ("Bash", {"command": "git checkout -b t/1-x"}, False),
          ("Bash", {"command": "security find-generic-password -s x"}, True),
          ("Bash", {"command": "git apply /tmp/p.diff"}, True),
