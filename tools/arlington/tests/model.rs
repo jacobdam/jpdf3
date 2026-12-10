@@ -1195,7 +1195,7 @@ fn vendored_ids() -> std::collections::HashSet<[u8; 20]> {
 }
 
 /// Item 2 of [`no_shipped_crate_uses_the_arlington_data`] under `root`: returns the files
-/// scanned and the findings. Scanned: every file under each `crates/*` directory and each
+/// scanned and the findings ([`shipped_scan`] without its byte count). Scanned: every file under each `crates/*` directory and each
 /// [`SHIPPED_TOOLS`] directory (outside its own top-level `tests` and `target`
 /// directories, so `build.rs`, `benches/` and data directories count), and under
 /// `bindings/`, `apps/web` and `apps/macos` (outside `tests`, `Tests`,
@@ -1213,6 +1213,17 @@ fn shipped_hits(
     ids: &std::collections::HashSet<[u8; 20]>,
     max_file_bytes: u64,
 ) -> (Vec<PathBuf>, Vec<String>) {
+    let (files, hits, _) = shipped_scan(root, ids, max_file_bytes);
+    (files, hits)
+}
+
+/// [`shipped_hits`], plus the bytes the scan took from the scanned files' handles, summed over
+/// every file (see [`read_scanned`]); `scanned_files_are_read_through_the_cap` checks it.
+fn shipped_scan(
+    root: &Path,
+    ids: &std::collections::HashSet<[u8; 20]>,
+    max_file_bytes: u64,
+) -> (Vec<PathBuf>, Vec<String>, u64) {
     /// Visits `p` without following symlinks; directories for which `skip` holds aren't
     /// entered.
     fn visit(
@@ -1323,8 +1334,9 @@ fn shipped_hits(
             }
         }
     }
+    let mut taken = 0;
     for f in &files {
-        match read_scanned(f, max_file_bytes, |file| file) {
+        match read_scanned(f, max_file_bytes, &mut taken) {
             Ok(b) => {
                 if String::from_utf8_lossy(&b)
                     .to_lowercase()
@@ -1339,24 +1351,23 @@ fn shipped_hits(
             Err(e) => hits.push(format!("{}: {e}", f.display())),
         }
     }
-    (files, hits)
+    (files, hits, taken)
 }
 
 /// Reads a scanned file: a non-blocking open where `jpdf_fsio::OPEN_FLAGS` is set (there a
 /// FIFO swapped in after the walk can't block it), the opened handle must be a regular file,
-/// and a file over `max` bytes is an error, read no further than `max + 1` bytes. The opened,
-/// checked handle goes through `wrap` before it is read: the identity in [`shipped_hits`], a
-/// byte counter in `scanned_files_are_read_through_the_cap`, so both call this one function.
-fn read_scanned<R: std::io::Read>(
-    f: &Path,
-    max: u64,
-    wrap: impl FnOnce(std::fs::File) -> R,
-) -> std::io::Result<Vec<u8>> {
+/// and a file over `max` bytes is an error, read no further than `max + 1` bytes. Adds to
+/// `taken` how far the handle's offset moved during the read: the bytes the OS handed out,
+/// whatever reads or buffers above the handle took them, so a read ahead past the cap shows.
+fn read_scanned(f: &Path, max: u64, taken: &mut u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Seek as _;
     let file = jpdf_fsio::open_nonblocking(f)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
-    read_capped(wrap(file), max)
+    let got = read_capped(&file, max);
+    *taken = taken.saturating_add((&file).stream_position()?);
+    got
 }
 
 /// Reads `r` to the end, but never more than `max + 1` bytes; more than `max` is an error.
@@ -1392,33 +1403,58 @@ fn scan_reads_stop_one_byte_past_the_cap() {
     assert_eq!(SCAN_MAX_FILE_BYTES, 64 * 1024 * 1024);
 }
 
-/// `read_scanned`, the function the scan calls, reads through the cap too: on a 5000-byte
-/// regular file with a 1000-byte cap, exactly 1001 bytes are read from the opened handle before
-/// the cap error (a scan that read the whole file, or checked the length and then read without
-/// the cap, reads more), and a file of exactly the cap reads whole.
+/// The scan itself reads through the cap: [`shipped_scan`] on a tree whose one scanned file
+/// has 5000 bytes, with a 1000-byte cap, reports the cap error and takes exactly 1001 bytes
+/// from the file's handle (a scan that read the whole file, read ahead through a buffer, or
+/// checked the length and then read without the cap, takes more), and a file of exactly the
+/// cap reads whole.
 #[test]
 fn scanned_files_are_read_through_the_cap() {
-    /// Counts the bytes read through it.
-    struct Counting<'a>(std::fs::File, &'a std::cell::Cell<u64>);
-    impl std::io::Read for Counting<'_> {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let n = self.0.read(buf)?;
-            self.1.set(self.1.get() + u64::try_from(n).unwrap());
-            Ok(n)
-        }
+    let root = scratch("scan-counted");
+    for d in ["crates/a/src", "tools/jpdf-cli", "apps/web", "apps/macos"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
     }
-    let f = scratch("scan-counted").join("big.txt");
+    let f = root.join("crates/a/src/big.txt");
     std::fs::write(&f, [b'a'; 5000]).unwrap();
-    let read = std::cell::Cell::new(0);
-    let e = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap_err();
-    assert_eq!(e.to_string(), "over 1000 bytes");
-    assert_eq!(read.get(), 1001, "read past max + 1");
+    let ids = std::collections::HashSet::new();
+    let (files, hits, taken) = shipped_scan(&root, &ids, 1000);
+    assert_eq!(files, std::slice::from_ref(&f));
+    assert_eq!(hits, [format!("{}: over 1000 bytes", f.display())]);
+    assert_eq!(taken, 1001, "read past max + 1");
     // Control: a file of exactly the cap reads whole, through the same path.
     std::fs::write(&f, [b'a'; 1000]).unwrap();
-    let read = std::cell::Cell::new(0);
-    let got = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap();
-    assert_eq!((got.len(), read.get()), (1000, 1000));
-    std::fs::remove_file(f).unwrap();
+    let (_, hits, taken) = shipped_scan(&root, &ids, 1000);
+    assert!(hits.is_empty(), "{hits:#?}");
+    assert_eq!(taken, 1000);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The two Playwright output directories are skipped at exactly their spelling: another case
+/// of either name is scanned. The tree has no directory of the skipped spelling, so on a
+/// case-insensitive volume (APFS by default) the other case is a directory of its own too.
+#[test]
+fn playwright_skips_match_the_exact_case() {
+    let root = scratch("scan-playwright-case");
+    for d in ["crates/a/src", "tools/jpdf-cli", "apps/macos"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let planted = [
+        "apps/web/Playwright-Report/x.txt",
+        "apps/web/TEST-RESULTS/x.txt",
+    ];
+    for f in planted {
+        let p = root.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "arlington\n").unwrap();
+    }
+    let (_, mut hits) = shipped_hits(&root, &std::collections::HashSet::new(), 1000);
+    hits.sort();
+    let want: Vec<String> = planted
+        .iter()
+        .map(|f| format!("{}: names Arlington", root.join(f).display()))
+        .collect();
+    assert_eq!(hits, want);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// The per-file read cap of the real scan (no shipped file comes near it).

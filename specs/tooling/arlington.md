@@ -631,9 +631,13 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   size: none), and an endless source read through the cap stops with the cap error after exactly
   cap + 1 bytes
   (`scan_reads_stop_one_byte_past_the_cap`, which also pins the 64 MiB value), and the
-  scan's own read of a 5000-byte file at a 1000-byte cap takes exactly 1001 bytes from the
-  opened handle before the cap error (a file of exactly the cap reads whole;
-  `scanned_files_are_read_through_the_cap`), while the same word,
+  scan's own read (the whole scan, on a tree whose one scanned file has 5000 bytes) at a
+  1000-byte cap reports the cap error and moves that file's handle offset by exactly 1001
+  bytes, which counts what the OS handed out, so a read ahead through a buffer shows (a file
+  of exactly the cap reads whole; `scanned_files_are_read_through_the_cap`), the word under
+  `apps/web/Playwright-Report` and `apps/web/TEST-RESULTS` is found (the two skipped paths
+  match by exact case; the tree has no directory of the skipped spelling, so this holds on a
+  case-insensitive volume too; `playwright_skips_match_the_exact_case`), while the same word,
   copy and link inside skipped directories give none; files below the app roots
   (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding with the
   NotFound OS error. On the real tree, `apps/web/src/main.tsx` and
