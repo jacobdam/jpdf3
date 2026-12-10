@@ -115,8 +115,13 @@ ops/tick/worker.md step 2 and ops/tick/review.md).
   parts (`<area> 1/N`) first and claim part 1 (file the later parts without `ready`: the Planner
   adds it, ops/tick/planner.md). Give every issue you write this size. Estimate a Rust tool as
   its code × 2 (in-module tests come out about as long after rustfmt), plus a validator and a
-  Playwright suite for a React page; count a draft's lines after `cargo fmt`. Write table-driven
-  test inputs as one space-split string to keep rustfmt's arrays short.
+  Playwright suite for a React page, plus its spec and the docs it changes (90 to 270 lines in
+  ADR task PRs), its fixtures, and a fuzz target as a tool of its own; count a draft's lines
+  after `cargo fmt`. Estimates run short (9 ADR task PRs came out 1.15 to 2.4 times their
+  table's estimate, #663), so split up front an issue, or a task in a design ADR's table, whose
+  estimate passes **1100** lines (**2200** light lane): a new tool apart from its first use (the
+  gate check, the moved tests). Write table-driven test inputs as one space-split string to
+  keep rustfmt's arrays short.
 - **A part is a GitHub sub-issue of its parent** (owner, #398): file it with
   `gh issue create --parent <parent> ...` or link it with `gh issue edit <part> --parent
   <parent>`, each its own CLI write. Parts: a sizing split's parts (above, and
