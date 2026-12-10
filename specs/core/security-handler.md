@@ -67,7 +67,7 @@ reviewers check.
    | `/Perms` (`/R` 5 and 6) | a string of 0 to 33 bytes: from 16 bytes, read by its leading 16; shorter, not checked (item 7) | missing, longer or not a string: `Malformed` |
    | `/EncryptMetadata` (`/V` 4 and 5) | a boolean; default `true` | `Malformed` |
    | `/StmF`, `/StrF`, `/EFF` (`/V` 4 and 5) | `/Identity` (the default; `/EFF` defaults to `/StmF`'s filter), or a key of `/CF` whose value is a dictionary with `/CFM` `/None` (or no `/CFM`), or, for `/V 4`, `/V2` or `/AESV2`, for `/V 5`, `/AESV3` | not a name, not in `/CF`, `/CF` not a dictionary, an entry not a dictionary, another `/CFM`: `Malformed` |
-   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`, or the values their engine table marks agreed: 128, the reals 16.0 and 128.0, or a name, string, array, dictionary or boolean (item 7); for `/AESV3`, 32 or 256, or the values its engine table marks agreed: an integer from -1 to 40, a multiple of 8 from 48 to 1024, -2^63, -2^31, 2^31, 2^32 − 1, 2^32 or 2^63 − 1, one of the reals -2.0, -1.5, 0.0, 0.5, 16.0, 32.0, 32.5, 47.9, 256.0 and 4294967296.0, or a name, string, array, dictionary or boolean (item 7) | another integer or real: `Unsupported`; a reference: `Unsupported` |
+   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`, or the values their engine table marks agreed: 128, the reals 16.0 and 128.0, or a name, string, array, dictionary, boolean or stream (item 7); for `/AESV3`, 32 or 256, or the values its engine table marks agreed: an integer from -1 to 40, a multiple of 8 from 48 to 1024, -2^63, -2^31, 2^31, 2^32 − 1, 2^32 or 2^63 − 1, one of the reals -2.0, -1.5, 0.0, 0.5, 16.0, 32.0, 32.5, 47.9, 256.0 and 4294967296.0, or a name, string, array, dictionary or boolean (item 7) | another integer or real: `Unsupported`; a reference: `Unsupported` |
 
    The file key is 5 bytes for `/V 1`, `/Length`/8 for `/V 2`, 16 for `/V 4` and 32 for `/V
    5`; the dictionary `/Length` of `/V` 4 and 5 is not read (Table 20 defines it for `/V` 2 and
@@ -177,13 +177,12 @@ reviewers check.
        row (it ignores the entry), and mutool reads an integer as bytes below 40 and as bits
        from 40: it opens 16 and 128, refuses 5 to 15 and the multiples of 8 from 40 to 120 as
        a wrong password, and refuses every other integer (-1 to 4, 17 to 39, the rest from 41,
-       the extremes) as an invalid key length.
- Of the reals it opens 16.0 and 128.0 and refuses 5.0, 16.5, 128.5, .5, 0.0 and
+       the extremes) as an invalid key length. Of the reals it opens 16.0 and 128.0 and refuses 5.0, 16.5, 128.5, .5, 0.0 and
        -1.0, and it opens every name, string, array, dictionary and boolean (`/16`, `/128`,
        `/Foo`, `(16)`, `(128)`, `<10>`, `[16]`, `[128]`, `[]`, `<<>>`, `<< /Length 128 >>`,
-       `true`, `false`) and `null`. jpdf reads exactly the agreed values: 16, none and `null`
+       `true`, `false`), `null` and `5 0 R` (a reference to the content stream). jpdf reads exactly the agreed values: 16, none and `null`
        (no entry, P22) as they are, and 128, 16.0, 128.0 (compared bit for bit) and any name,
-       string, array, dictionary or boolean as no `/Length` (`CryptFilterLength`, the kind of
+       string, array, dictionary, boolean or stream as no `/Length` (`CryptFilterLength`, the kind of
        the `/AESV3` reading below); every other integer or real is `Unsupported`, and a
        reference stays `Unsupported` (the caller resolves the dictionary's references, item 1;
        the test resolves `6 0 R` as the open's caller will).
@@ -657,14 +656,14 @@ a counting wrapper:
   `version_4_crypt_filters`: item 3's table.
 - `r234_table` (`src/tests/r234_table.rs`): item 7's revision 2 to 4 engine table,
   `crates/jpdf-crypt/tests/engines/r234.tsv`, written by `python3 -I
-  crates/jpdf-crypt/probe/r234.py probe <empty scratch dir>` (8,829 rows, about 3 minutes; it
+  crates/jpdf-crypt/probe/r234.py probe <empty scratch dir>` (8,835 rows, about 3 minutes; it
   needs qpdf, mutool and `openssl`; the script is an independent implementation of Algorithms
   1, 2 and 5 on hashlib, its own RC4 and `openssl enc`, written from ISO 32000-2, not from
-  jpdf): `table_has_the_scripts_rows` and `rows_read_as_the_engines_agree` (231 rows both
-  engines open, opened by jpdf with qpdf's password kind and key, the row's kinds and, for a
+  jpdf): `table_has_the_scripts_rows` and `rows_read_as_the_engines_agree` (235 rows both
+  engines open, opened by jpdf with qpdf's password kind and the whole key the row's content
+  stream is encrypted with, the row's kinds and, for a
   `/P` row, its low 32 bits; a refused row of a file both open with another password a wrong
   password; every other file a dictionary jpdf refuses).
-
 - `a_backend_returning_the_wrong_length_is_an_error`, `password_candidates`,
   `pdfdoc_specials`, `nothing_formatted_holds_a_secret`, `secret_storage`.
 

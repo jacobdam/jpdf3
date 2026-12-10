@@ -468,7 +468,8 @@ fn filter(
         // `/V2` and `/AESV2` (`r234_table`, specs/core/security-handler.md item 7): qpdf
         // ignores `/Length` and mutool reads it as bytes below 40 and as bits from 40, so they
         // agree on 16 and 128 (the 16-byte key), the reals 16.0 and 128.0, and every value of
-        // another type, which both open to the 16-byte key; they split on every other number
+        // another type (a stream too: a resolved reference to one), which both open to the
+        // 16-byte key; they split on every other number
         // (mutool refuses 5 to 15 and 40 to 120 as a wrong password, the rest as an invalid
         // key length).
         (_, Some(Object::Integer(16))) => false,

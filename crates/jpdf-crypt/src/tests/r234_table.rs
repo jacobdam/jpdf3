@@ -11,8 +11,8 @@
 //! files (the `sha256` column ties them) and checks:
 //! - the table has exactly the script's rows, in its order;
 //! - each row both engines open, and decrypt the content stream of to its plain text, is one
-//!   jpdf opens (`XrefDocument::open`, then `unlock`) as qpdf does: the same password kind and
-//!   file key, the row's tolerance kinds (`kinds`), and for a `/P` row its low 32 bits;
+//!   jpdf opens (`XrefDocument::open`, then `unlock`) as qpdf does: the same password kind, the
+//!   whole file key the content stream is encrypted with (qpdf's cell holds its first 4 bytes), the row's tolerance kinds (`kinds`), and for a `/P` row its low 32 bits;
 //! - each other row (refused by both, or split) is one jpdf does not unlock: a wrong password
 //!   (`IncorrectPassword`, or `PasswordRequired` with none) when both engines open its file with
 //!   another password, else a dictionary jpdf refuses (`Malformed` or `Unsupported` from reading
@@ -42,7 +42,7 @@ const PS: &str = "-4 4294967292 2147483647 2147483648 4294967295 -2147483648 -21
     4294967296 8589934588 -4294967300 9223372036854775807 -9223372036854775808 1 1.5";
 const LENGTHS: &str = "- -2147483648 2147483647 2147483648 4294967295 4294967296 \
     -9223372036854775808 9223372036854775807 16.0 128.0 5.0 16.5 128.5 .5 0.0 -1.0 /16 /128 \
-    /Foo true false null (16) (128) <10> [16] [128] [] <<>> <<@/Length@128>> 6@0@R";
+    /Foo true false null (16) (128) <10> [16] [128] [] <<>> <<@/Length@128>> 6@0@R 5@0@R";
 const PLAIN: &[u8] = b"0 0 m 103 100 l S\n";
 const IV: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
@@ -346,7 +346,7 @@ fn check() -> Counts {
             let s = h.scheme();
             (
                 h.unlocked_by(),
-                hex_of(h.file_key(), 4),
+                hex_of(h.file_key(), 32),
                 s.tolerances,
                 s.permissions,
             )
@@ -366,11 +366,10 @@ fn check() -> Counts {
                 -4
             };
             let low = u32::try_from(p & 0xFFFF_FFFF).unwrap_or_default();
-            assert_eq!(
-                reading,
-                Ok((who, qkey.to_owned(), tolerances, low)),
-                "{line}"
-            );
+            // qpdf's cell holds the key's first 4 bytes; jpdf's whole key is the one the
+            // file's content stream is encrypted with, which both engines decrypted.
+            let whole = hex_of(file_key, 32);
+            assert_eq!(reading, Ok((who, whole, tolerances, low)), "{line}");
             counts.1 = counts.1.saturating_add(1);
             counts.2 = counts.2.union(tolerances);
         } else if agreed.contains(&[b, key, variant]) {
@@ -397,14 +396,14 @@ fn check() -> Counts {
 /// The table is the script's rows in its order, each cell in its vocabulary.
 #[test]
 fn table_has_the_scripts_rows() {
-    assert_eq!(table().len(), 8829);
+    assert_eq!(table().len(), 8835);
 }
 
 /// Every row: the three kinds each appear, and the counts pin the rows.
 #[test]
 fn rows_read_as_the_engines_agree() {
     let (n, agreed, seen) = check();
-    assert_eq!((n, agreed), (8829, 231));
+    assert_eq!((n, agreed), (8835, 235));
     assert_eq!(
         seen.iter().collect::<Vec<_>>(),
         [

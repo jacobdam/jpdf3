@@ -87,10 +87,11 @@ BASES = {
 PS = ("-4 4294967292 2147483647 2147483648 4294967295 -2147483648 -2147483649 4294967296 "
       "8589934588 -4294967300 9223372036854775807 -9223372036854775808 1 1.5")
 # The crypt filter /Length values past -1 to 1024 ("-": no /Length; "@" for a space): the
-# integer extremes, reals around 5, 16 and 128, and each other type, holding 16 or 128.
+# integer extremes, reals around 5, 16 and 128, and each other type, holding 16 or 128; `6 0 R`
+# is a reference to 16, `5 0 R` one to the content stream.
 LENGTHS = ("- -2147483648 2147483647 2147483648 4294967295 4294967296 -9223372036854775808 "
            "9223372036854775807 16.0 128.0 5.0 16.5 128.5 .5 0.0 -1.0 /16 /128 /Foo true false null "
-           "(16) (128) <10> [16] [128] [] <<>> <<@/Length@128>> 6@0@R")
+           "(16) (128) <10> [16] [128] [] <<>> <<@/Length@128>> 6@0@R 5@0@R")
 PLAIN = b"0 0 m 103 100 l S\n"
 IV = bytes(range(16))
 

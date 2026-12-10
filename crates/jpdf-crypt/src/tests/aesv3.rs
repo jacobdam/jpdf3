@@ -1029,9 +1029,12 @@ fn repeats_read_as_the_rebuilt_dictionary() {
     // that only built repeats read as their first entry couldn't tell the rules apart); both
     // counts are this crate's, pinned so that a change of reading shows here (#912's engine
     // table moved them from 763 and 793: a 1025-byte `/O` or `/U` and a `/Length` of 16 now
-    // open; #881's from 772 and 783: an `r4rc4` `/StdCF` `/Length` whose last entry is a
-    // dictionary (`ad`) or a string (`as`) now opens with the user and the owner password, as
-    // both engines open a `/V2` filter's `/Length` of either type, `r234_table`).
+    // open; #881's from 772 and 783: both engines open a `/V2` filter's `/Length` that is a
+    // dictionary or a string (`r234_table`), so in `r4rc4`'s `/StdCF` `/Length` row the shapes
+    // `ad` and `as` now open with the user and the owner password (still read otherwise than
+    // `/Length 16` alone, which sets no `CryptFilterLength`), and with no password `ad`, `da`,
+    // `as` and `sa` now give `PasswordRequired` as the first entry alone does, where they were
+    // `Malformed`).
     assert_eq!(compared, (40 * 13 + 5 * 4) * 3);
     assert_eq!((compared, opened, not_first), (1620, 776, 779));
 }
