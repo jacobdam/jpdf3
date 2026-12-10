@@ -589,9 +589,9 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
 }
 
 /// R4.1 of PR #737 (#738): on Windows a flag name holding an unpaired surrogate keeps its `{:?}`
-/// escape (`\u{d800}`), not a lossy U+FFFD, and the value after `=` is still never shown. No CI
-/// runner is Windows, so it never runs there: #738 checked it builds by hand with
-/// `cargo check --tests --target x86_64-pc-windows-gnu`.
+/// escape (`\u{d800}`), not a lossy U+FFFD, after the command and before it, and the value after
+/// `=` is still never shown. No CI runner is Windows, so it never runs there: #738 checked it
+/// builds by hand with `cargo check --tests --target x86_64-pc-windows-gnu`.
 #[cfg(windows)]
 #[test]
 fn a_windows_flag_name_keeps_its_surrogate_escape() -> io::Result<()> {
@@ -612,6 +612,19 @@ fn a_windows_flag_name_keeps_its_surrogate_escape() -> io::Result<()> {
         err,
         "jpdf-cli: flag \"--bad\\u{d800}=…\" is not valid UTF-8\n"
     );
+    // Before the command it is an unknown command, named the same way (R1.2 of PR #1268).
+    let o = jpdf_cli()
+        .arg(OsString::from_wide(&wide))
+        .arg("info")
+        .arg(&pdf)
+        .output()?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert!(
+        err.starts_with("jpdf-cli: unknown command \"--bad\\u{d800}=…\"; usage: "),
+        "{err}"
+    );
+    assert!(!err.contains("marker"), "{err}");
     std::fs::remove_file(&pdf)?;
     Ok(())
 }

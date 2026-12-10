@@ -220,8 +220,8 @@ impl fmt::Display for OneLine<'_> {
 
 /// How a flag argument is named in a message: up to its first `=`, so a `--name=value` form
 /// never shows the value, which may be a password (P12). Only the name is formatted (the value
-/// is not copied), the way `{:?}` shows it (`\xFF` for a byte that is not UTF-8 on Unix, `\u{d800}`
-/// for an unpaired surrogate on Windows).
+/// is not copied), the way `{:?}` shows it (`\xFF` for a byte that is not UTF-8 on Unix,
+/// `\u{d800}` for an unpaired surrogate on Windows).
 fn flag_shown(arg: &OsStr) -> String {
     match name_before_equals(arg) {
         Some(mut shown) => {
@@ -243,13 +243,19 @@ fn name_before_equals(arg: &OsStr) -> Option<String> {
 }
 
 /// `{:?}` of the part of an argument before its first `=`, or `None` without one: the UTF-16
-/// units before it, rebuilt as an `OsString`, so an unpaired surrogate keeps its escape.
+/// units before it, rebuilt as an `OsString`, so an unpaired surrogate keeps its escape. Only
+/// the units before the `=` are collected, so the value is not copied.
 #[cfg(windows)]
 fn name_before_equals(arg: &OsStr) -> Option<String> {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    let wide: Vec<u16> = arg.encode_wide().collect();
-    let name = wide.get(..wide.iter().position(|&u| u == u16::from(b'='))?)?;
-    Some(format!("{:?}", OsString::from_wide(name)))
+    let mut name = Vec::new();
+    for unit in arg.encode_wide() {
+        if unit == u16::from(b'=') {
+            return Some(format!("{:?}", OsString::from_wide(&name)));
+        }
+        name.push(unit);
+    }
+    None
 }
 
 /// `{:?}` of the part of an argument before its first `=`, or `None` without one (elsewhere an
