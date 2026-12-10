@@ -120,8 +120,9 @@ trait Compress<const B: usize> {
 const ZEROS: [u8; 128] = [0; 128];
 
 /// The Merkle–Damgård framing shared by every algorithm: buffers input into `B`-byte blocks,
-/// counts it, and pads the last block.
-#[derive(Debug, Clone)]
+/// counts it, and pads the last block. No `Debug` or `Clone`, nor on the chaining values: key
+/// derivation feeds it the password and the file key, and the cipher states leave them out for
+/// the same reason (specs/core/backend-crypto.md, Key material).
 struct Framed<C, const B: usize> {
     core: C,
     /// Input not yet compressed: `buf[..filled]`, always less than one block.

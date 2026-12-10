@@ -199,7 +199,6 @@ const K_512: [u64; 80] = [
 ];
 
 /// The SHA-256 chaining value.
-#[derive(Debug, Clone)]
 pub(super) struct Sha256 {
     h: [u32; 8],
 }
@@ -257,7 +256,6 @@ impl Compress<64> for Sha256 {
 
 /// The SHA-512 chaining value; SHA-384 uses it too, with its own initial value and a shorter
 /// digest ([`Sha384Out`]).
-#[derive(Debug, Clone)]
 pub(super) struct Sha512 {
     h: [u64; 8],
 }
@@ -304,11 +302,9 @@ impl Sha512 {
 }
 
 /// SHA-512 (§6.4).
-#[derive(Debug, Clone)]
 pub(super) struct Sha512Out(Sha512);
 
 /// SHA-384 (§6.5): SHA-512's computation from [`IV_384`], the first 48 bytes of its result.
-#[derive(Debug, Clone)]
 pub(super) struct Sha384Out(Sha512);
 
 impl Sha512Out {

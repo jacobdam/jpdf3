@@ -148,7 +148,8 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
 ## Security
 - **Panics:** no indexing, `unwrap` or unchecked arithmetic in the non-test code (the
   workspace lints deny them): blocks and words are read with `as_chunks`, arrays are
-  destructured, the one table lookup (MD5's message word) uses `get`, and every modular sum
+  destructured, every table lookup uses `get` (MD5's message word, the AES S-box and its
+  inverse, the key expansion's words, the row shifts, and the RC4 permutation), and every modular sum
   is a `wrapping_*` operation, as the algorithms define it. The conformance suite catches and
   reports a panic.
 - **Side channels: none claimed.** The hashes and RC4 index tables with secret-derived
@@ -158,8 +159,11 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
   the document password on the user's own machine, whoever holds the file can test passwords
   offline at any speed, and a cache-timing attack needs code running next to ours, which ADR
   0016 puts outside what we claim. Private-key operations never reach this code (PLAN §6.4).
-- **Key material:** the RC4 state and the AES key schedule have no `Debug` or `Clone`, live on
-  the stack of one call and are not wiped afterwards (not claimed, ADR 0022 point 3); the
+- **Key material:** the RC4 state and the AES key schedule have no `Debug` or `Clone`, and
+  neither have the hash states (the `Framed` buffer and the chaining values), which absorb the
+  password and the file key during key derivation (#776, AC.7). The cipher states live on the
+  stack of one call, a hash state in its box until `finish`, and none is wiped afterwards
+  (not claimed, ADR 0022 point 3); the
   output `Vec` is the caller's to overwrite.
 - **Self-check:**
   - Arithmetic on input- or caller-derived values: the byte count (`wrapping_add`, modulo
@@ -169,7 +173,13 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
     each algorithm's empty input, one block, the padding boundaries (55/56, 63/64, 111/112,
     127/128 bytes and every length from 0 to 300), multi-block input, uneven and empty updates,
     and a million bytes, so a wrong constant, rotation, word order, byte order, schedule or
-    padding position fails. Not seen by any test: a hash that is slow (no timing test).
+    padding position fails. Not seen by any test: a hash that is slow (no timing test). The 11
+    `cargo mutants` survivors in the round functions are equivalent mutants (checked for
+    #776): in MD5's F and G, and in SHA-1's and SHA-2's Ch, the two terms of the select share
+    no set bit, so `|` and `^` agree; in Maj, `x ^ y ^ z` (x = b & c, y = b & d, z = c & d,
+    and the same for SHA-2's a, b and c) with either `^` replaced by `|` reads, by Rust's
+    precedence (`^` binds tighter than `|`), as `x | (y ^ z)` or `(x ^ y) | z`, which equal
+    the majority bit for every b, c and d.
   - Arithmetic in the cipher: the padded length (`checked_add`, an overflow is
     `LimitExceeded("output")`), `len mod 16` (a constant divisor), RC4's and the key
     schedule's indices (`wrapping_add` on `u8`, modulo 256 by definition) and the key
