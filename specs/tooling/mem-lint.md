@@ -51,7 +51,9 @@ PR on it without a protected change.
    (`to_vec`, `repeat`, `concat`, `join`), `Iterator::collect` (any target: the target type isn't
    part of the path), `Box::new`, `Arc::new`, `Rc::new`, `format!` (`std::fmt::format`),
    `ToString::to_string`, and `Read::read_to_end`, `Read::read_to_string`, `fs::read` and
-   `fs::read_to_string` (the #141 path).
+   `fs::read_to_string` (the #141 path). A call inside a first-party `macro_rules!` expansion
+   is linted where the macro is expanded (checked by hand on 2026-12-10: a macro that calls
+   `push` is rejected), as are the std macros `vec!` and `format!` (the fixture).
 4. **Reading the result** (`mem_lint::parse_messages`): each stdout line is cargo JSON. A
    `compiler-message` whose code is `clippy::disallowed_methods` is a finding (its package, from
    the package id; its target kind; the denied path, from the message's first backquoted text;
@@ -133,6 +135,10 @@ and touches no protected path (CONSTITUTION 12). Self-check:
   - A run where nothing was checked: a missing or empty configuration fails before cargo; a run
     with no gated package can't happen (the CLI is required). The fixture test is the real
     command on real clippy output, so it pins the flags actually run.
+- ADR 0026 task 1 (#833, not applied) makes `ops/judge/policy.py` report, as an early message,
+  a clippy configuration file other than the root `clippy.toml`; `xtask/mem-lint/clippy.toml`
+  is one. It lowers no denied lint (it only adds `disallowed-methods`, read only through this
+  gate's `CLIPPY_CONF_DIR`), and #833's proposal has to leave it out of that report or name it.
 - What the tests can't see: that `ci linux` calls the real adapter (reviewer, P4; the
   integration test `ci_linux_runs_the_check_after_writing_e2e` pins its line), and that the CI
   image has clippy (rust-toolchain.toml lists the component; the PR's `project-linux` log shows
