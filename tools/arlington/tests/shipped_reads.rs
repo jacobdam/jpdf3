@@ -31,6 +31,7 @@ const MAX_DEPINFO_BYTES: u64 = 16 * 1024 * 1024;
 /// does (nextest's default profile, `cargo test`).
 const CARGO_TIMEOUT: Duration = Duration::from_secs(600);
 
+#[cfg(test)]
 /// The repository root (two levels above this crate).
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -214,11 +215,15 @@ fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, String> {
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             Ok(None) => {
                 let killed = kill_group(child.id());
+                // cargo itself too, should the group kill have failed: else the wait hangs.
+                let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("still running after {timeout:?}; {killed}"));
             }
             Err(e) => {
                 let killed = kill_group(child.id());
+                // cargo itself too, should the group kill have failed: else the wait hangs.
+                let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("waiting: {e}; {killed}"));
             }
@@ -1171,13 +1176,11 @@ fn a_cargo_run_that_hangs_is_killed_with_its_group() {
 
     let started = Instant::now();
     let timeout = Duration::from_secs(5);
-    let e = check_cells(&ws, &shipped, &target, false, &[cell], timeout).unwrap_err();
-    assert!(started.elapsed() < Duration::from_secs(60), "{e}");
-    assert!(
-        e.contains("still running after 5s; killed its process group"),
-        "{e}"
-    );
-    // Nothing of the run is left: its rustc named the workspace in its arguments.
+    let r = check_cells(&ws, &shipped, &target, false, &[cell], timeout);
+    let elapsed = started.elapsed();
+    // Nothing of the run is left: its rustc named the workspace in its arguments. Looked at
+    // (and anything found killed, pid by pid) before any assertion, so a failing run leaves
+    // no blocked rustc behind.
     let mut left = processes_naming("shipped-reads-hang");
     for _ in 0..50 {
         if left.is_empty() {
@@ -1191,5 +1194,11 @@ fn a_cargo_run_that_hangs_is_killed_with_its_group() {
             .args(["-KILL", &pid.to_string()])
             .status();
     }
+    let e = r.unwrap_err();
+    assert!(elapsed < Duration::from_secs(60), "{e}");
+    assert!(
+        e.contains("still running after 5s; killed its process group"),
+        "{e}"
+    );
     assert!(left.is_empty(), "left running: {left:?}");
 }
