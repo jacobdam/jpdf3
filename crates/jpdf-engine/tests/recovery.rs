@@ -1158,8 +1158,8 @@ fn a_limit_in_a_report_read_fails_the_open() {
 /// tests set them (`permissions_are_the_low_32_bits`, and the engine table's
 /// `rows_read_as_the_engines_agree` for the four of ADR 0033 Decision point 5, and `r234_table`'s
 /// `rows_read_as_the_engines_agree` for `UserFieldShort` and the revision 4 `CryptFilterLength`).
-/// Nor are jpdf-filters' kinds: nothing on the open's path decodes a stream yet; its engine table
-/// test sets them (`crates/jpdf-filters/tests/engine_table.rs`).
+/// Nor is jpdf-filters' kind: nothing on the open's path decodes a stream yet; its engine table
+/// test sets it (`crates/jpdf-filters/tests/engine_table.rs`).
 #[test]
 fn every_kind_has_a_fixture() {
     let set = cases()
@@ -1179,8 +1179,6 @@ fn every_kind_has_a_fixture() {
                 Tolerance::CryptFilterLength,
                 Tolerance::UserFieldShort,
                 Tolerance::FilterEodMissing,
-                Tolerance::FilterAbbreviation,
-                Tolerance::DecodeParmsIgnored,
             ]
             .contains(k)
         })

@@ -1,20 +1,18 @@
-//! #985, ADR 0025 point 4 (P14): the lenient readings of ASCIIHexDecode, RunLengthDecode, the
-//! abbreviated filter names and the `/DecodeParms` shapes, against the committed engine table.
+//! #985, ADR 0025 point 4 (P14): ASCIIHexDecode with no `>`, against the committed engine table.
 //!
 //! `tests/engines/filters.tsv` is the output of `tests/engines/filters.py`: for every input of
-//! its families (its docstring lists them), the stream's dictionary entries and data, ISO
-//! 32000-2's strict reading as the script computes it on its own (`iso`), and qpdf's and
-//! mutool's decoded bytes, or `x`. This test builds the same file (a catalog, an empty page tree
-//! and the stream as object 3), reads the stream with jpdf-syntax, and decodes it with
-//! jpdf-filters and the miniz `Inflate`. It checks the reader against the table, not against
-//! its own rules:
+//! its families (its docstring lists them), the data (after a lead of `41` pairs), ISO 32000-2's
+//! strict reading as the script computes it on its own (`iso`), and qpdf's and mutool's decoded
+//! bytes, or `x` (`+` stands for the lead's bytes). This test first rebuilds the script's input
+//! list and checks that the table holds exactly those inputs, in order, so a missing or
+//! duplicated row fails. Then it builds each input's file (a catalog, an empty page tree and the
+//! stream as object 3), reads the stream with jpdf-syntax and decodes it with jpdf-filters. It
+//! checks the reader against the table, not against its own rule:
 //! - an input ISO reads (`iso` is not `x`) decodes to that reading and reports no kind, whatever
 //!   the engines do (a strict reading is not a tolerance);
 //! - an input ISO refuses that both engines decode to the same bytes decodes to them and reports
-//!   its family's kind, and only it;
+//!   `FilterEodMissing`, and only it;
 //! - every other input is `Malformed`.
-//!
-//! The row counts, per family and per outcome, are pinned, so a truncated table fails.
 
 #![forbid(unsafe_code)]
 
@@ -26,8 +24,50 @@ mod table {
 
     const TABLE: &str = include_str!("engines/filters.tsv");
 
+    /// The script's `LONG`, `REPS` and `PLACES`.
+    const LONG: usize = 130;
+    const REPS: [u8; 9] = [b'4', b'a', b'F', b' ', 0, 0x08, 0x0b, b'g', b'>'];
+    const PLACES: [(&[u8], &[u8]); 5] = [
+        (b"", b"41>"),
+        (b"4", b"1>"),
+        (b"41", b"42>"),
+        (b"41", b""),
+        (b"4", b""),
+    ];
+
+    /// The script's `inputs()`: (family, lead, data after the lead).
+    fn inputs() -> Vec<(&'static str, usize, Vec<u8>)> {
+        let mut out = Vec::new();
+        for (before, after) in &PLACES {
+            for b in 0..=255u8 {
+                out.push(("hex-sweep", 0, [*before, &[b], *after].concat()));
+            }
+        }
+        for (before, after) in &PLACES[3..] {
+            for b in 0..=255u8 {
+                out.push(("hex-long", LONG, [*before, &[b], *after].concat()));
+            }
+        }
+        let mut seqs: Vec<Vec<u8>> = vec![Vec::new()];
+        let mut last: Vec<Vec<u8>> = vec![Vec::new()];
+        for _ in 0..4 {
+            last = last
+                .iter()
+                .flat_map(|s| REPS.iter().map(move |r| [s.as_slice(), &[*r]].concat()))
+                .collect();
+            seqs.extend(last.iter().cloned());
+        }
+        assert_eq!(seqs.len(), 7_381);
+        for s in seqs {
+            for tail in [&b""[..], b"        "] {
+                out.push(("hex-seq", 0, [s.as_slice(), tail].concat()));
+            }
+        }
+        out
+    }
+
     /// The file the script builds for one row (`build`, with the row as its only stream).
-    fn file(entries: &str, data: &[u8]) -> Vec<u8> {
+    fn file(data: &[u8]) -> Vec<u8> {
         let mut out = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         for obj in [
@@ -38,7 +78,13 @@ mod table {
             out.extend(obj);
         }
         offsets.push(out.len());
-        out.extend(format!("3 0 obj\n<< /Length {} {entries} >>\nstream\n", data.len()).bytes());
+        out.extend(
+            format!(
+                "3 0 obj\n<< /Length {} /Filter /ASCIIHexDecode >>\nstream\n",
+                data.len()
+            )
+            .bytes(),
+        );
         out.extend(data);
         out.extend(b"\nendstream\nendobj\n");
         let xref = out.len();
@@ -53,8 +99,8 @@ mod table {
     }
 
     /// The stream's decoded bytes and the kinds the decode reported, or the decode's error.
-    fn read(entries: &str, data: &[u8]) -> Result<(Vec<u8>, Tolerances), FilterError> {
-        let bytes = file(entries, data);
+    fn read(data: &[u8]) -> Result<(Vec<u8>, Tolerances), FilterError> {
+        let bytes = file(data);
         let limits = Limits::default();
         let doc = XrefDocument::parse(&bytes, &limits).expect("the file parses");
         let object = doc
@@ -64,7 +110,7 @@ mod table {
             })
             .expect("object 3 resolves");
         let Object::Stream(stream) = &*object else {
-            panic!("object 3 is not a stream: {entries}");
+            panic!("object 3 is not a stream");
         };
         let raw = doc.stream_data(stream).expect("stream data");
         let mut budget = DecodeBudget::new(&limits);
@@ -88,24 +134,23 @@ mod table {
             .collect()
     }
 
-    /// The kind each family's tolerance reports.
-    fn kind(family: &str) -> Tolerance {
-        match family {
-            "hex-sweep" | "hex-seq" | "rl" => Tolerance::FilterEodMissing,
-            "name" => Tolerance::FilterAbbreviation,
-            "parms" => Tolerance::DecodeParmsIgnored,
-            _ => panic!("family {family}"),
+    /// A reading's bytes (`None` for `x`), with `+` read as the lead's bytes.
+    fn reading(cell: &str, lead: usize) -> Option<Vec<u8>> {
+        match cell {
+            "x" => None,
+            _ => Some(match cell.strip_prefix('+') {
+                Some(rest) => [vec![b'A'; lead], unhex(rest)].concat(),
+                None => unhex(cell),
+            }),
         }
     }
 
     /// Per family: rows, rows ISO reads, rows ISO refuses that the engines agree on (the
     /// tolerance's accepted inputs).
-    const COUNTS: [(&str, usize, usize, usize); 5] = [
+    const COUNTS: [(&str, usize, usize, usize); 3] = [
         ("hex-sweep", 1_280, 89, 27),
-        ("hex-seq", 5_602, 1_340, 32),
-        ("rl", 4_156, 286, 540),
-        ("name", 87, 11, 15),
-        ("parms", 114, 17, 45),
+        ("hex-long", 512, 2, 27),
+        ("hex-seq", 14_762, 3_300, 352),
     ];
 
     #[test]
@@ -113,20 +158,28 @@ mod table {
         let mut lines = TABLE.lines();
         let header = lines.next().unwrap_or_default();
         assert!(
-            header.starts_with("# qpdf version 12.4.2; mutool version 1.28.6; 11239 inputs"),
+            header.starts_with("# qpdf version 12.4.2; mutool version 1.28.6; 16554 inputs"),
             "{header}"
         );
-        assert_eq!(
-            lines.next(),
-            Some("family\tentries\tdata\tiso\tqpdf\tmutool")
-        );
+        assert_eq!(lines.next(), Some("family\tlead\tdata\tiso\tqpdf\tmutool"));
+        let rows: Vec<&str> = lines.collect();
+        let want = inputs();
+        assert_eq!(rows.len(), want.len());
         let mut counts: Vec<(&str, usize, usize, usize)> = Vec::new();
-        for line in lines {
+        for (line, (w_family, w_lead, w_data)) in rows.iter().zip(&want) {
             let cols: Vec<&str> = line.split('\t').collect();
-            let [family, entries, data, iso, qpdf, mutool] = cols[..] else {
+            let [family, lead, data, iso, qpdf, mutool] = cols[..] else {
                 panic!("row: {line}");
             };
-            let got = read(entries, &unhex(data));
+            let lead: usize = lead.parse().expect("lead");
+            let data = unhex(data);
+            assert_eq!(
+                (family, lead, &data),
+                (*w_family, *w_lead, w_data),
+                "{line}"
+            );
+            let full = [b"41".repeat(lead), data].concat();
+            let got = read(&full);
             let at = match counts.iter().position(|c| c.0 == family) {
                 Some(at) => at,
                 None => {
@@ -135,17 +188,22 @@ mod table {
                 }
             };
             counts[at].1 += 1;
-            if iso != "x" {
+            let (iso, qpdf, mutool) = (
+                reading(iso, lead),
+                reading(qpdf, lead),
+                reading(mutool, lead),
+            );
+            if let Some(iso) = iso {
                 counts[at].2 += 1;
-                assert_eq!(got, Ok((unhex(iso), Tolerances::NONE)), "strict: {line}");
-            } else if qpdf == mutool && qpdf != "x" {
+                assert_eq!(got, Ok((iso, Tolerances::NONE)), "strict: {line}");
+            } else if let Some(agreed) = qpdf.filter(|q| Some(q) == mutool.as_ref()) {
                 counts[at].3 += 1;
-                let want = Tolerances::NONE.with(kind(family));
-                assert_eq!(got, Ok((unhex(qpdf), want)), "agreed: {line}");
+                let kind = Tolerances::NONE.with(Tolerance::FilterEodMissing);
+                assert_eq!(got, Ok((agreed, kind)), "agreed: {line}");
             } else {
                 assert!(
                     matches!(got, Err(FilterError::Malformed { .. })),
-                    "split or refused ({qpdf} {mutool}), read {got:?}: {line}"
+                    "split or refused, read {got:?}: {line}"
                 );
             }
         }

@@ -110,24 +110,14 @@ pub enum Tolerance {
     /// compares (§7.6.4.4, Table 21: 32 bytes; specs/core/security-handler.md item 7).
     UserFieldShort,
     // jpdf-filters
-    /// An ASCIIHexDecode or RunLengthDecode stream with no end-of-data marker (`>`, 128) whose
-    /// data ends after a whole pair or run, read to its end (§7.4.2, §7.4.5;
-    /// specs/core/filters.md item 3).
+    /// An ASCIIHexDecode stream with no `>` whose data ends after a whole number of pairs and
+    /// holds no NUL, read to its end (§7.4.2; specs/core/filters.md item 3).
     FilterEodMissing,
-    /// A `/Filter` name that is one of Table 92's abbreviations `AHx`, `A85`, `LZW`, `Fl` or
-    /// `RL`, which only inline images may use (§8.9.7), read as its filter
-    /// (specs/core/filters.md item 1).
-    FilterAbbreviation,
-    /// A `/DecodeParms` value or array entry that names no parameters in a shape Table 5 doesn't
-    /// allow (another type, an empty array or dictionary where it can't stand, a one-entry
-    /// array after a `/Filter` name), read as no parameters (§7.3.8.2; specs/core/filters.md
-    /// item 1).
-    DecodeParmsIgnored,
 }
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 26] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -154,8 +144,6 @@ impl Tolerance {
         Self::CryptFilterLength,
         Self::UserFieldShort,
         Self::FilterEodMissing,
-        Self::FilterAbbreviation,
-        Self::DecodeParmsIgnored,
     ];
 
     const fn bit(self) -> u32 {
@@ -186,8 +174,6 @@ impl Tolerance {
             Self::EndstreamGlued => 23,
             Self::StreamLengthRecovered => 24,
             Self::FilterEodMissing => 25,
-            Self::FilterAbbreviation => 26,
-            Self::DecodeParmsIgnored => 27,
         }
     }
 }

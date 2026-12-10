@@ -185,9 +185,8 @@ fn group_value(group: &[u8; 5], at: usize) -> Result<[u8; 4], FilterError> {
 
 /// RunLengthDecode (§7.4.5): a length byte L, then for L in 0 to 127 the next L + 1 bytes
 /// literally, for L in 129 to 255 the next byte 257 − L times; L = 128 ends the data (what
-/// follows it is not read). A run cut short by the end of the input is `Malformed`. An input
-/// that ends after a whole run (or is empty) with no 128 is read to its end with
-/// `FilterEodMissing`, as qpdf and mutool agree (#985's engine table).
+/// follows it is not read). A run cut short by the end of the input, or no 128, is
+/// `Malformed` (no tolerance yet: #1324).
 pub(crate) fn run_length(input: &[u8], sink: &mut dyn Sink) -> Result<Tolerances, FilterError> {
     let mut at = 0usize;
     while let Some(&len) = input.get(at) {
@@ -211,5 +210,5 @@ pub(crate) fn run_length(input: &[u8], sink: &mut dyn Sink) -> Result<Tolerances
             }
         }
     }
-    Ok(Tolerances::NONE.with(Tolerance::FilterEodMissing))
+    Err(malformed("RunLengthDecode: no 128 at the end", input.len()))
 }

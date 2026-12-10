@@ -10,7 +10,7 @@ repaired document to the first save flow)
 Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read
 (#1032) and the one started by a used entry (#999) are implemented (specs/core/rebuild.md).
 #999 removed `OffsetPastEnd` (ADR 0021 point 7); `RepeatedKey` is #1120 (part 4 of #739);
-`PrevZero` is #1141; the three stream kinds are #980; the three filter kinds are #985
+`PrevZero` is #1141; the three stream kinds are #980; `FilterEodMissing` is #985
 
 Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
 the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
@@ -32,9 +32,9 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    of ADR 0021 point 2; set when the scan's view replaced the file's cross-reference, and
    then the kinds the chain read and the scan's lexer noted are dropped with the chain's view,
    specs/core/rebuild.md item 6) and a `Tolerances` set: one bit per kind of
-   the exhaustive enum `Tolerance` (28 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
+   the exhaustive enum `Tolerance` (26 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
    #999, is `RepeatedKey`'s; bit 16, `PrevZero`'s, made the set a `u32`, #1141; bits 22 to 24
-   are the stream kinds, #980; bits 25 to 27 the filter kinds, #985), so the report is bounded and
+   are the stream kinds, #980; bit 25 `FilterEodMissing`, #985), so the report is bounded and
    logs no object. `Recovery::is_intact()` is true when there is neither.
    - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
      the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`,
@@ -54,8 +54,7 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
      walk's kinds added, fixed when `open` returns.
    - `jpdf_crypt`'s `Scheme::tolerances` holds its kind; no open calls the handler yet (#581
      wires it in and adds the kind to the document's report).
-   - `jpdf_filters`' `Chain::tolerances` holds the kinds of reading a stream's `/Filter` and
-     `/DecodeParms`, and `Decoded::tolerances` those and the kinds of the stages that ran
+   - `jpdf_filters`' `Decoded::tolerances` holds the kinds the decode's stages applied
      (specs/core/filters.md); nothing on the open's path decodes a stream yet, so no document
      report holds them.
    - `jpdf-cli`'s output doesn't change (ops/judge/CONTRACT.md §1), nor its exit code, except
@@ -124,10 +123,10 @@ were run on 2026-12-09, those of `crates/jpdf-engine/tests/rebuild.rs` through
 `JPDF_REBUILD_DUMP` and the two of `cases()` written out by hand.
 The FlateDecode Adler-32 row (#574) has no evidence yet: the Inflate backend ignores the
 checksum, so jpdf-filters accepts it unmeasured, and #1006 measures it (specs/core/filters.md,
-Consensus behavior); nothing on the open path decodes streams yet. The three jpdf-filters kinds
-(#985) carry their committed engine table `crates/jpdf-filters/tests/engines/filters.tsv` and
-the test that reads it, `rows_read_as_iso_or_where_both_engines_agree` (specs/core/filters.md,
-The engine table); their fixtures are its rows, not run through `cases()`.
+Consensus behavior); nothing on the open path decodes streams yet. `FilterEodMissing` (#985)
+carries its committed engine table `crates/jpdf-filters/tests/engines/filters.tsv` and the test
+that reads it, `rows_read_as_iso_or_where_both_engines_agree` (specs/core/filters.md, The engine
+table); its fixtures are the table's rows, not `cases()`.
 
 | Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
 |---|---|---|---|
@@ -151,9 +150,7 @@ The engine table); their fixtures are its rows, not run through `cases()`.
 | `UntypedPage` (cos) | A kid without a name as `/Type` (absent, null or another type) and without a non-null `/Kids` is read as a page (§7.7.3.3; #78). | `kid-untyped`, `kid-type-null` → 2, 2 (mutool warns), 2 | `intact` |
 | `PageCountMismatch` (cos) | The root's `/Count` (resolved one hop) is not an integer equal to the number of kids; the kids found win (§7.7.3.2). Kept on every fixture by ADR 0039 point 3: qpdf shows the same 2 pages. | `count-wrong` (`/Count 5`), `count-wrong-3` (`/Count 3`) → 2, 2 of 5 (3) ("Document claims to have 5 pages, but only has 2", then fails at page 3), 2 of 5 (3) (`Pages: 5`, fails on each later page); `count-missing` and `count-indirect-free` (a reference to a free object) → 2, none ("too many kids in page tree", then "cannot find page 0"), none ("Page count in top-level pages object is wrong type (null)"); `count-zero` (`/Count 0`) → 2, none (as `count-missing`), none ("Invalid page count 0"); `count-negative` (`/Count -1`) → 2, none ("Invalid number of pages"), none ("Invalid page count -1"); `count-wrong-low` (`/Count 1`) → 2, 1 ("too many kids in page tree"), 1 (`Pages: 1`); `count-real` (`2.0`) → 2, 2, 2 | `count-indirect` (`/Count 5 0 R`, object 5 `2`) |
 | none yet, #1006 (filters) | §7.4.4.1 and RFC 1950: a zlib stream ends with the Adler-32 of its data. A FlateDecode stream whose Adler-32 is wrong decodes to its bytes (`jpdf_traits::Inflate` lets a backend ignore the checksum; the miniz adapter does). Not on the open path yet. | none yet (#1006) | the same stream with its Adler-32 (`damaged_streams` in `crates/jpdf-filters/tests/flate.rs` has both) |
-| `FilterEodMissing` (filters) | §7.4.2 and §7.4.5: ASCIIHexDecode data ends at `>`, RunLengthDecode data at the length byte 128. Data with no marker is read to its end when it ends after a whole pair (ASCIIHexDecode, and the data holds no NUL) or after a whole run (RunLengthDecode); an empty input reads as empty. Not on the open path yet. | the engine table's agreed `hex-sweep`, `hex-seq` and `rl` rows (599) → qpdf and mutool decode each to the same bytes, which jpdf gives | `44>`, `\x00a\x80`; refused, the engines split: `444` (qpdf pads a 0, mutool drops the digit), `44\x00` (qpdf refuses the NUL), `\x02aa` (qpdf keeps the cut run, mutool refuses) |
-| `FilterAbbreviation` (filters) | §8.9.7 Table 92: the abbreviated filter names are for inline images. In a stream dictionary's `/Filter` (a name or an array element), exactly `AHx`, `A85`, `LZW`, `Fl` and `RL` are read as their filters. Not on the open path yet. | the engine table's agreed `name` rows (15) → both decode as the full name does | `ASCIIHexDecode`; refused (mutool passes the data through as an unknown filter, qpdf doesn't decode): `ahx`, `AHX`, `AHxDecode`, `ASCIIHex`; not measured, refused: `CCF`, `DCT` |
-| `DecodeParmsIgnored` (filters) | §7.3.8.2 Table 5: `/DecodeParms` is a dictionary, or an array of dictionaries or nulls, one per filter. A value of another type, an empty array, an empty dictionary for several filters, an array entry of another type, or after a `/Filter` name a one-entry array whose entry is null, empty or of another type, gives no parameters (specs/core/filters.md item 1). Not on the open path yet. | the engine table's agreed `parms` rows (45) → both decode with the defaults | `/DecodeParms null`, `[null << /Predictor 12 /Columns 2 >>]` after two filters; refused, the engines split: a dictionary with entries for two filters, `[<< /Predictor 12 /Columns 2 >>]` after a name (qpdf uses it, mutool ignores it), an array of another length after an array |
+| `FilterEodMissing` (filters) | §7.4.2: ASCIIHexDecode data ends at `>`. Data with no `>` is read to its end when it ends after a whole number of pairs and holds no NUL; an empty input reads as empty. Not on the open path yet. | the engine table's agreed rows where ISO refuses (406) → qpdf and mutool decode each to the same bytes, which jpdf gives | `44>`; refused, the engines split: `444` (qpdf pads a 0, mutool drops the digit), `44\x00` (qpdf refuses the NUL) |
 | `PermissionsOutOfRange` (crypt) | `/P` outside the signed 32-bit range is read by its low 32 bits (§7.6.4.2; the table and probe in specs/core/security-handler.md item 7). Not on the open's path until #581. | `r234_table`'s nine `/P` rows outside that range (from 2147483648 to 2^63 − 1 and from -2147483649 to -2^63) → both open with the user and the owner password to the key of the low 32 bits, the content stream decrypted to its text; `permissions_are_the_low_32_bits` rows marked `t` | its rows without `t` (`-4`, `2147483647`, `-2147483648`); `1.5` (`Malformed`; the engines split) |
 | `PasswordFieldLong` (crypt) | §7.6.4.4 Table 21: a revision 5 or 6 `/O` and `/U` are 48 bytes. One of 49 bytes up to `MAX_AES_FIELD_BYTES` (32 MiB, the parser's default string limit) is read by its leading 48 (ADR 0022 point 11). Not on the open's path until #581. | `r56_table`'s `/O` and `/U` rows of 49 to 66 bytes and the 1024-byte and 8 MiB tails, each all 0 and all 0xFF → qpdf and mutool open each with the user and the owner password | the 48-byte rows; a `/U` of 47 bytes (`Malformed`) |
 | `OwnerFieldShort` (crypt) | §7.6.4.4 Table 21: a revision 5 or 6 `/O` is 48 bytes. One of exactly 32 bytes is read as having no owner password: the user password unlocks, the owner password doesn't. Not on the open's path until #581. | `r56_table`'s 32-byte `/O` rows → both open with the user password and refuse the owner password | `/O` of 31 and 33 bytes (`Malformed`; the engines split) |

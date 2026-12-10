@@ -87,8 +87,7 @@ impl DecodeBudget {
 /// A stream's data after the pipeline: `data` decoded by every stage before the first image
 /// filter, and `rest`, the stages not run (that image filter and every stage after it, with
 /// their parameters; empty when the whole chain ran). `data` borrows the raw bytes when no
-/// stage ran. `tolerances` are the kinds the chain's reading noted ([`Chain::tolerances`]) and
-/// those of the stages that ran (`FilterEodMissing`); nothing on the open's path decodes yet,
+/// stage ran. `tolerances` are the kinds the stages that ran applied (`FilterEodMissing`); nothing on the open's path decodes yet,
 /// so no document report holds them (specs/core/recovery.md).
 #[derive(Debug, PartialEq)]
 pub struct Decoded<'s, 'd> {
@@ -142,7 +141,7 @@ pub fn decode<'s, 'd>(
     inflate: &dyn Inflate,
 ) -> Result<Decoded<'s, 'd>, FilterError> {
     let mut data = Cow::Borrowed(raw);
-    let mut tolerances = chain.tolerances();
+    let mut tolerances = Tolerances::NONE;
     for (at, stage) in chain.stages().iter().enumerate() {
         let decoder = match stage.filter {
             Filter::AsciiHex => Decoder::AsciiHex,
