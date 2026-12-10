@@ -48,8 +48,10 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
    - the **open `ops-sev:high` issues**, each with its age in days (ADR 0027 clause 7: the split
      can keep one waiting while other Ops records fill the window).
 
-   `git fetch`, then `cargo xtask metrics --index <main checkout>/ops/logs/index.tsv` prints the
-   numbers it has (specs/tooling/metrics.md); count the rest by hand from `index.tsv`, the
+   `git fetch`, then `cargo xtask metrics --index <main checkout>/ops/logs/index.tsv` (add
+   `--weekly` for a weekly retro's period; an incident record with `Period: none` gives
+   `--since` and `--until` today) prints the numbers it has for the period above
+   (specs/tooling/metrics.md); count the rest by hand from `index.tsv`, the
    journals and the issue list, and say which were counted by hand (ADR 0018 tasks 3–5 add them
    to `metrics`).
 2. **Stalls are issues** (ADR 0018 clause 4). Each stall found (idle hours with work waiting, a

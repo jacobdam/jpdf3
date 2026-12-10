@@ -50,7 +50,7 @@ fn report_from_saved_inputs() {
     assert_eq!(fs::read_to_string(out.join("metrics.md")).unwrap(), md);
     assert!(!out.join("raw").exists(), "--from must not write raw/");
     for want in [
-        "# Metrics 2026-11-15 to 2026-11-22\n",
+        "# Metrics 2026-11-15 to 2026-11-22\n\nPeriod: given (`--since`).\n",
         "| Merges on main | 2 |\n",
         "| Lines added / deleted (no lockfiles, no generated data) | 13 / 3 |\n",
         "| Merged PRs | 2 |\n",
@@ -115,8 +115,11 @@ fn default_since_is_the_last_retro_and_index_can_be_given() {
         String::from_utf8_lossy(&o.stderr)
     );
     let md = String::from_utf8(o.stdout).unwrap();
+    // Retro 0002 has no `Kind:` line: weekly, its period ending the day before its commit.
     assert!(
-        md.starts_with("# Metrics 2026-11-22 to 2026-11-22\n"),
+        md.starts_with(
+            "# Metrics 2026-11-22 to 2026-11-22\n\nPeriod: daily, from the day after docs/retros/0002.md's `Period:` end (2026-11-21).\n"
+        ),
         "{md}"
     );
     assert!(md.contains("| Merges on main | 1 |\n"), "{md}");
@@ -131,6 +134,7 @@ fn bad_input_exits_1_and_bad_usage_exits_2() {
     let bad = scratch("bad-in").unwrap();
     for f in [
         "git-log.txt",
+        "retros.txt",
         "issues-closed.json",
         "issues-open.json",
         "runs.json",
@@ -199,6 +203,14 @@ fn bad_input_exits_1_and_bad_usage_exits_2() {
         &["metrics", "--since", "9999-12-31"], // after the default --until (PR #220 R1.2)
         &["metrics", "--out"],
         &["metrics", "--frm", "x"],
+        &[
+            "metrics",
+            "--weekly",
+            "--since",
+            "2026-11-20",
+            "--until",
+            "2026-11-22",
+        ],
     ] {
         let o = run(args).unwrap();
         assert_eq!(o.status.code(), Some(2), "{args:?}");
@@ -207,4 +219,98 @@ fn bad_input_exits_1_and_bad_usage_exits_2() {
             "{args:?}"
         );
     }
+}
+
+/// A copy of the fixture whose git log and retro heads are replaced.
+fn with_retros(name: &str, git_log: &str, retros: &str) -> std::io::Result<PathBuf> {
+    let dir = scratch(name)?;
+    for f in [
+        "issues-closed.json",
+        "issues-open.json",
+        "prs.json",
+        "runs.json",
+    ] {
+        fs::copy(fixture().join(f), dir.join(f))?;
+    }
+    fs::write(dir.join("git-log.txt"), git_log)?;
+    fs::write(dir.join("retros.txt"), retros)?;
+    Ok(dir)
+}
+
+/// (exit code, stdout, stderr) of a `--from` run.
+fn report(dir: &std::path::Path, extra: &[&str]) -> std::io::Result<(Option<i32>, String, String)> {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let out = scratch(&format!("{name}-out"))?;
+    let mut args = vec!["metrics", "--from"];
+    let (d, o) = (s(dir), s(&out));
+    args.extend([d.as_str()]);
+    args.extend(extra);
+    args.extend(["--out", o.as_str()]);
+    let r = run(&args)?;
+    Ok((
+        r.status.code(),
+        String::from_utf8_lossy(&r.stdout).into_owned(),
+        String::from_utf8_lossy(&r.stderr).into_owned(),
+    ))
+}
+
+// %ct: 1795219200 is 2026-11-21T00:00:00Z, 1795392000 2026-11-23T00:00:00Z.
+const KIND_LOG: &str = "@@c3\t1795392000\tdaily and incident\n\
+     \x20create mode 100644 docs/retros/0003.md\n\
+     \x20create mode 100644 docs/retros/0004.md\n\
+     @@c2\t1795219200\tweekly\n\
+     \x20create mode 100644 docs/retros/0002.md\n";
+
+#[test]
+fn daily_and_weekly_periods_follow_the_kind_lines() {
+    // 0002 weekly to 2026-11-19; 0003 daily for 2026-11-22; 0004 an incident the same day.
+    let heads = "origin/main:docs/retros/0002.md:1:# Retro 0002\n\
+         origin/main:docs/retros/0002.md:2:Kind: weekly\n\
+         origin/main:docs/retros/0002.md:3:Period: 2026-11-13..2026-11-19\n\
+         origin/main:docs/retros/0003.md:1:# Retro 0003\n\
+         origin/main:docs/retros/0003.md:2:Kind: daily\n\
+         origin/main:docs/retros/0003.md:3:Period: 2026-11-22..2026-11-22\n\
+         origin/main:docs/retros/0004.md:1:# Retro 0004\n\
+         origin/main:docs/retros/0004.md:2:Kind: incident\n\
+         origin/main:docs/retros/0004.md:3:Period: none\n";
+    let dir = with_retros("kinds", KIND_LOG, heads).unwrap();
+    let (code, md, err) = report(&dir, &["--until", "2026-11-23"]).unwrap();
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        md.starts_with("# Metrics 2026-11-23 to 2026-11-23\n\nPeriod: daily, from the day after docs/retros/0003.md's `Period:` end (2026-11-22).\n"),
+        "{md}"
+    );
+    let (code, md, err) = report(&dir, &["--until", "2026-11-26", "--weekly"]).unwrap();
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        md.starts_with("# Metrics 2026-11-20 to 2026-11-26\n\nPeriod: weekly, from the day after docs/retros/0002.md's `Period:` end (2026-11-19).\n"),
+        "{md}"
+    );
+    // The daily period would start after --until: a retro already covers it.
+    let (code, _, err) = report(&dir, &["--until", "2026-11-22"]).unwrap();
+    assert_eq!(code, Some(1));
+    assert!(err.contains("no default period: docs/retros/0003.md's `Period:` ends 2026-11-22, not before --until 2026-11-22; give --since"), "{err}");
+    // A missing retros.txt is an error.
+    fs::remove_file(dir.join("retros.txt")).unwrap();
+    let (code, _, err) = report(&dir, &["--until", "2026-11-23"]).unwrap();
+    assert_eq!(code, Some(1));
+    assert!(err.contains("retros.txt"), "{err}");
+}
+
+#[test]
+fn a_malformed_record_blocks_only_the_default_period() {
+    let heads = "origin/main:docs/retros/0002.md:1:# Retro 0002\n\
+         origin/main:docs/retros/0002.md:2:Kind: weekly\n\
+         origin/main:docs/retros/0002.md:3:Period: last week\n";
+    let dir = with_retros("malformed", KIND_LOG, heads).unwrap();
+    let (code, _, err) = report(&dir, &["--until", "2026-11-23"]).unwrap();
+    assert_eq!(code, Some(1));
+    assert!(
+        err.contains("docs/retros/0002.md line 3: unexpected `Period: last week`"),
+        "{err}"
+    );
+    let (code, md, err) =
+        report(&dir, &["--since", "2026-11-20", "--until", "2026-11-23"]).unwrap();
+    assert_eq!(code, Some(0), "{err}");
+    assert!(md.contains("Period: given (`--since`).\n"), "{md}");
 }

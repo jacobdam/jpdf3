@@ -6,40 +6,59 @@ Journeys: none (development tool; AUTOMATION §11, ops/tick/retro.md step 1)
 Status: implemented
 
 ## Behavior
-`cargo xtask metrics [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE]`
+`cargo xtask metrics [--since YYYY-MM-DD | --weekly] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE]`
 prints the retro input (AUTOMATION §11) for one period as a markdown report, so a retro takes
 its numbers from a command instead of counting by hand (#91, retro 0001; the CI section and
 `metrics.json` are part 2, #219).
 
-- **Period.** `--since` and `--until` are UTC calendar dates, both inclusive. `--until`
-  defaults to today (UTC, from the system clock). `--since` defaults to the UTC committer date of
-  the commit that added the last `docs/retros/NNNN.md` (exact four-digit name, so
-  `0000-pilot.md` doesn't count) on the first-parent history among those dated on or before
-  `--until` (records added later are skipped); with no such record, to `--until` minus 7 days. An explicit `--since` after `--until`
-  (given or defaulted) is a usage error. Back-to-back default periods share one day when a
-  retro record merges on the day its numbers were taken: that day was the previous period's
-  `--until` and is this one's `--since`. When the record merges later, the days after the
-  previous `--until` up to the day before the merge fall in neither period (numbers taken
-  with `--until 2026-11-20`, record merged 2026-11-22: 2026-11-21 is in no period). Starting a
-  day later would remove the overlap but widen that gap by the merge day, so the rule stays
-  (audit 0006 AC.5).
+- **Period** (ADR 0018 clause 6 and The period; #1275). `--since` and `--until` are UTC
+  calendar dates, both inclusive. `--until` defaults to yesterday (UTC, from the system clock):
+  every period ends yesterday. `--since` defaults to the day after the newest dated `Period:`
+  end among the retro records (`docs/retros/NNNN.md`, exact four-digit name, so
+  `0000-pilot.md` doesn't count): of any kind for the default daily period, of weekly records
+  only with `--weekly`. A record is read from its first three lines on origin/main (input 2):
+  - line 2 `Kind: daily` or `Kind: weekly` and line 3 `Period: YYYY-MM-DD..YYYY-MM-DD` (real
+    dates, the first not after the last): its period ends on the second date;
+  - line 2 `Kind: incident` and line 3 `Period: none`: no dated end, so both lookups skip it;
+  - a line 2 that doesn't start with `Kind:` (retros 0001–0003): weekly, its period ending the
+    UTC day before its commit (`%ct`);
+  - a line 2 that starts with `Kind:` but isn't one of the three forms exactly, or a line 3 that
+    doesn't fit its kind (a dated period on an incident, `none` on a daily or weekly record, a
+    missing line), is an error (exit 1, naming the record and line).
+
+  Only records the first-parent log shows added on or before the day after `--until` count:
+  a run on day T has `--until` T − 1 and sees records added through T, a retro merged earlier
+  that day included, so an incident retro's default period comes out empty; a record added
+  later is one that run couldn't have seen (#261 R1.1 for an older period). A record created
+  in the log but missing from origin/main's tree is skipped. The newest end is the largest
+  date, whatever the order of the records. With no qualifying record, `--since` is `--until`
+  minus 7 days; when the newest end is on or after `--until` (a retro already covers
+  yesterday), the run fails with `no default period: … give --since` (exit 1). The records
+  are classified only for a default period, so a malformed one never blocks an explicit
+  `--since`. The report's second line says where the period came from: `given (--since)`,
+  the day after a named record's end, or the 7-day fallback. `--weekly` with `--since`, and
+  an explicit `--since` after `--until` (given or defaulted), are usage errors.
 - **Inputs.** It runs only read commands, from the current directory (the repo root):
   1. `git log --first-parent --no-renames --format=@@%H%x09%ct%x09%s --numstat --summary origin/main`
      → `raw/git-log.txt` (it reads the local `origin/main`, so `git fetch` first). `%ct` is
      Unix seconds, so a commit's day is its UTC day; `%cs` would use the committer's own time
      zone, and some commits on main are `+0700` (PR #220 R1.1);
-  2. the driver's session index: `--index FILE`, default `ops/logs/index.tsv`. The file is
+  2. `git grep --no-color -n -m 3 -e ^ origin/main -- docs/retros/` → `raw/retros.txt`: the
+     first three lines of every file there, as `origin/main:<path>:<line>:<text>` (`^`
+     matches empty lines too). Only lines 2 and 3 of a record are read, and only as the forms
+     under Period; a line not in that `origin/main:` form is an error;
+  3. the driver's session index: `--index FILE`, default `ops/logs/index.tsv`. The file is
      git-ignored and exists only in the main checkout, so a session in a worktree passes the
      main checkout's path. A missing file means no session data, and the report says so
      → `raw/index.tsv`;
-  3. `gh pr list --state merged --search merged:<since>..<until> --limit 1000 --json number,title,mergedAt,comments`
+  4. `gh pr list --state merged --search merged:<since>..<until> --limit 1000 --json number,title,mergedAt,comments`
      → `raw/prs.json`;
-  4. `gh issue list --state closed --search closed:<since>..<until> --limit 1000 --json number,title,closedAt,labels`
+  5. `gh issue list --state closed --search closed:<since>..<until> --limit 1000 --json number,title,closedAt,labels`
      → `raw/issues-closed.json`;
-  5. `gh issue list --state open --limit 1000 --json number,title,createdAt,labels` → `raw/issues-open.json`;
-  6. `gh run list --workflow ci.yml --created <since>..<until> --limit 1000 --json databaseId,conclusion,event,headBranch,attempt,createdAt`
+  6. `gh issue list --state open --limit 1000 --json number,title,createdAt,labels` → `raw/issues-open.json`;
+  7. `gh run list --workflow ci.yml --created <since>..<until> --limit 1000 --json databaseId,conclusion,event,headBranch,attempt,createdAt`
      → `raw/runs.json`;
-  7. for each of the newest 100 failed runs (below), `gh run view <id> --json jobs`
+  8. for each of the newest 100 failed runs (below), `gh run view <id> --json jobs`
      → `raw/jobs-<id>.json`. `<id>` is the run's `databaseId` parsed as an unsigned integer,
      so the file name is digits only. Each output is written to `raw/` and reduced to its
      failing job names before the next one is fetched, so only one is held in memory.
@@ -48,8 +67,8 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   running any command (a saved `raw/` directory, or test fixtures), so a report can be rebuilt
   offline. With `--from`, the index defaults to `DIR/index.tsv` (`--index` still overrides it)
   and may be missing, and so may each `jobs-<id>.json` (that run's jobs count as unknown);
-  every other file must exist, `runs.json` included (a `raw/` directory saved before #219 has
-  none). A run without an index deletes any `raw/index.tsv` an earlier run left in the same
+  every other file must exist, `runs.json` and `retros.txt` included (a `raw/` directory saved
+  before #219 has no `runs.json`, one saved before #1275 no `retros.txt`). A run without an index deletes any `raw/index.tsv` an earlier run left in the same
   `--out`, so `--from` on that `raw/` sees no session data instead of the old sessions
   (audit 0006 CX.11). Other files from an earlier run can stay: every required file is
   rewritten, and `jobs-<id>.json` is read only for the runs that `runs.json` selects for the
@@ -190,7 +209,8 @@ Not applicable (read-only report; delete `--out` to undo).
 
 ## Errors
 - Usage (exit 2): an unknown flag, a flag without its value, a date not in `YYYY-MM-DD` form
-  or not a real calendar date, an explicit `--since` after `--until`.
+  or not a real calendar date, an explicit `--since` after `--until`, `--weekly` with
+  `--since`.
 - Exit 1, with the failing command or file named on stderr: `git` or `gh` missing or failing,
   a tool printing more than 16 MiB or non-UTF-8 text, a missing required input file, a JSON
   document that doesn't parse or lacks a required field (`number`, `mergedAt`, `closedAt`,
@@ -198,8 +218,10 @@ Not applicable (read-only report; delete `--out` to undo).
   23:59:59 and nothing after the `Z`; in `runs.json` `databaseId`, `createdAt`, `conclusion`, `event`, `headBranch`
   and `attempt`; in a `jobs-<id>.json` the `jobs` array, and `name` for a failed job; a comment
   without a string `body` is skipped), a `git log` line that doesn't
-  follow the fixed format (including a commit time before 1970 or after 9999-12-31), an output
-  file that can't be written.
+  follow the fixed format (including a commit time before 1970 or after 9999-12-31), a
+  `retros.txt` line not in the `origin/main:<path>:<line>:<text>` form, a malformed `Kind:` or
+  `Period:` line in a record read for a default period (Period), an empty default period
+  (`no default period`), an output file that can't be written.
 - Index rows that don't have exactly four tab-separated fields (a valid stamp, with a real date
   and a time up to 23:59:59, an exit code of ASCII digits only, a session id, a `<seconds>s`
   duration with digits only; a `+` or `-` sign is malformed, audit 0006 AC.8) are skipped and counted in the report
@@ -264,7 +286,7 @@ Runs on macOS and Linux wherever `git` and an authenticated `gh` are on `PATH`. 
 exists only on the machine running the driver.
 
 ## Performance
-One `git log`, four `gh` lists and one `gh run view` per failed run read (at most 100). A week
+One `git log`, one `git grep` (three lines per retro record), four `gh` lists and one `gh run view` per failed run read (at most 100). A week
 took about 20 s locally before the CI section, nearly all of it `gh pr list` fetching comments.
 With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) took 37 s.
 
@@ -272,7 +294,8 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
 - Unit tests in xtask/src/metrics.rs: date parsing and day arithmetic (leap years, invalid
   dates, year bounds), option parsing (including `--since` after the default `--until`), git
   log parsing (UTC days from `%ct`, time bounds, excluded paths, binary files, record additions,
-  the default `--since`, including a newer record after `--until` skipped), index rows (malformed rows, impossible times included, skipped and
+  the default `--since` over two records with no `Kind:` line, including a record added two
+  days after `--until` skipped and one added the day after it seen), index rows (malformed rows, impossible times included, skipped and
   counted; period edges; a signed exit code or duration), timestamps (nothing after the `Z`,
   time bounds), review parsing (tag check, header on the first line only, round K from review headers
   only, final check in round 5 only, design final check from round 5 on and counted apart
@@ -284,10 +307,29 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   stuck ages, lag counts (a retro record after `--until` left out of the list and the days),
   truncation at exactly 1000 for each list and at exactly 100 comments for a PR, removing a
   stale `raw/index.tsv`, escaping of titles, and
-  `metrics.json` (it parses, its numbers match the report, and escaped strings round-trip).
+  `metrics.json` (it parses, its numbers match the report, and escaped strings round-trip),
+  and `--weekly` (alone, and refused with `--since`), and the default `--until` (yesterday:
+  `--since` today is refused, yesterday accepted).
+- Unit tests in xtask/src/metrics/period.rs, the period rule (ADR 0018 Verification): a
+  daily period after a `Period:` ending 2 days before yesterday; a weekly period of 7 days
+  next to a daily one of 1 (the weekly lookup skips daily records); an incident record after
+  a daily one the same day, skipped by both lookups (alone, the fallback); a record with no
+  `Kind:` line (weekly, ending the day before its commit), and a line 2 with a space before
+  `Kind:` read as no `Kind:` line; a record added two days after `--until` skipped and one
+  added the day after it seen; a record in the log but not in the tree skipped; the UTC
+  commit day at 23:59:59Z and 00:00:00Z; an empty period (the newest end equal to `--until`)
+  refused and the next day accepted; the newest end chosen whatever the record order; each
+  malformed form (wrong case, a trailing space, no space, an unknown kind, `none` on a daily
+  record, a reversed range, a single date, an impossible date, two spaces, a dated incident,
+  `None`, a missing line 3) refused with its record and line, next to its nearest misses
+  (a one-day period, an exact incident line); and malformed `retros.txt` lines (no
+  `origin/main:` prefix, no line number, a non-digit or empty line number), with a colon in
+  the text kept.
 - xtask/tests/metrics.rs runs `cargo xtask metrics --from <fixture>` end to end: the report's
   numbers for xtask/tests/fixtures/metrics/ (the CI section and `metrics.json` included), the
-  default `--since`, `--index`, no `raw/` with `--from`, exit 1 (malformed and missing
-  `prs.json`, missing `runs.json`, a malformed `jobs-<id>.json`) and exit 2 (an impossible
-  date, `--since` after a given or the default `--until`, a flag without its value, an unknown
-  flag).
+  default `--since` and its report line, `--index`, no `raw/` with `--from`, the daily and
+  `--weekly` periods over `Kind:` records (a daily, a weekly and a same-day incident record),
+  the empty default period, a malformed record (exit 1 by default, exit 0 with `--since`),
+  exit 1 (malformed and missing `prs.json`, missing `runs.json` and `retros.txt`, a malformed
+  `jobs-<id>.json`) and exit 2 (an impossible date, `--since` after a given or the default
+  `--until`, a flag without its value, an unknown flag, `--weekly` with `--since`).
