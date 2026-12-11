@@ -98,7 +98,7 @@ the scripts; it never opens a target for writing, moves or replaces it (CONSTITU
 0014 invariant 2). What a script writes is the script's: the moved tests work in temp
 directories or `target/scratch/`.
 
-**The entries on main** are eighteen: the eight tests of ADR 0014's table, moved with `git mv` from the
+**The entries on main** are nineteen: the eight tests of ADR 0014's table, moved with `git mv` from the
 applied proposals' directories (the manifest lists their targets, platforms and tools). Changes to the scripts in the move: the defaults of the scripts that had one
 (`driver-keep-open-worktrees`, `driver-portable-df`, `hold-automerge`, `owner-comment-tracking`)
 are the live targets instead of the proposals' copies; `test-codex.sh` and `test-policy.sh` take
@@ -140,6 +140,10 @@ written with its proposal, `ops/proposals/m1-decrypt-probe.md`, applied (option 
 `guard-read-case` (`guard-read-case/test-read-case.py`, on `.claude/hooks/guard.py`) is the test
 written with its proposal, `ops/proposals/guard-read-case.md`, applied for #1100 (#1256); it was
 not moved from an applied one.
+
+`ci-test-shards` (`ci-test-shards/test-shards.py`, on `.github/workflows/ci.yml`) is the test
+written with its proposal, `ops/proposals/ci-test-shards.md`, applied after #1390; it was not
+moved from an applied one.
 
 **Using it for a proposal** (ADR 0014, Proposals from now on; task 5 writes the life cycle into
 `ops/proposals/README.md`): `--copy ops/driver/driver.sh=ops/proposals/<topic>/driver.sh` runs

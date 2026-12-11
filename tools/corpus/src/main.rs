@@ -210,8 +210,8 @@ fn walk_dir(root: &Path, rel: &str, create: bool) -> Result<bool, Error> {
 /// Where `build <tier>` writes (ADR 0044 clause 3): the tier's manifest and pins under `root`.
 /// The only constructor, [`Outputs::check`], checks both paths before any work, and writes go
 /// only through the paths it checked. A `wide` shard's directory, when missing, is made by
-/// [`Outputs::make_dirs`] once every input has been read, so a build refused before that leaves
-/// nothing in the checkout.
+/// [`Outputs::publish`] (ADR 0050 point 4), so a build that stops before it publishes, refused
+/// or failed, leaves nothing in the checkout.
 struct Outputs {
     root: PathBuf,
     /// The directory to make before publishing (the `wide` directory, when missing).
@@ -254,11 +254,13 @@ impl Outputs {
         }
     }
 
-    /// Publishes the manifest and, when repinning, the pins, the manifest first. If the pins
+    /// Makes the missing `wide` directory ([`Outputs::make_dirs`]), then publishes the manifest
+    /// and, when repinning, the pins, the manifest first. If the pins
     /// can't be published, the previous manifest (read before, as a repository input) is
     /// written back, so the old pair stays; when it can't be read that way (none yet, a link, a
     /// second hard link, over the cap) or written back, the error says so after the pins'.
     fn publish(&self, manifest: &str, pins: Option<&str>) -> Result<(), Error> {
+        self.make_dirs()?;
         let Some(p) = pins else {
             return publish(&[(&self.manifest, manifest.as_bytes())]);
         };
@@ -289,8 +291,9 @@ impl Outputs {
 
 /// `build <tier>` (items 5, 10 and 11): the outputs checked and every repository input read
 /// (the pins unless `--repin`; for a `wide` shard, `regress.tsv` and each earlier shard's
-/// manifest) before any request, then the tier's sources, archives read through `reader`
-/// ([`archive::Curl`] in [`run`]; tests pass one that records each request).
+/// manifest) and the tier's lock taken before any request, then the tier's sources, archives
+/// read through `reader` ([`archive::Curl`] in [`run`]; tests pass one that records each
+/// request) and the per-archive records of the cache (ADR 0050).
 fn build_tier(
     a: &Args,
     cache: &Path,
@@ -304,14 +307,29 @@ fn build_tier(
         Some(archive::load_pins_at(root, &out.pins_rel)?)
     };
     let tier = a.tier.name();
+    // No deadline yet (#1215 part 2 adds `--deadline`), so a run never ends partial.
+    let done = |got: archive::Sampled| match got {
+        archive::Sampled::Done(g, s) => Ok((g, s)),
+        archive::Sampled::Partial { done, planned } => Err(Error::Build(format!(
+            "{done} of {planned} archives done with no deadline"
+        ))),
+    };
+    // Held until the publish is done: one run per tier, its publish included.
+    let store = jpdf_corpus::resume::Store::open(cache, &tier)?;
     let (m, served) = match a.tier {
         Tier::Wide(n) => {
             let prior = wide_prior(root, n)?;
             let src =
                 sources::wide_source(n).ok_or_else(|| Error::Usage(format!("no shard {tier}")))?;
-            out.make_dirs()?;
-            let (groups, served) =
-                archive::sample_at(reader, &[src], pins.as_deref(), &out.pins_rel, a.jobs)?;
+            let (groups, served) = done(archive::sample_at(
+                reader,
+                &[src],
+                pins.as_deref(),
+                &out.pins_rel,
+                a.jobs,
+                &store,
+                None,
+            )?)?;
             let named: Vec<(&str, &manifest::Manifest)> =
                 prior.iter().map(|(rel, m)| (rel.as_str(), m)).collect();
             (build::merge_after(&tier, &named, &groups)?, served)
@@ -323,8 +341,14 @@ fn build_tier(
                 eprintln!("{}: {} PDFs", src.name, files.len());
                 groups.push(build::Group::git(&src, &files));
             }
-            let (archive_groups, served) =
-                archive::sample(reader, &sources::REGRESS_ARCHIVES, pins.as_deref(), a.jobs)?;
+            let (archive_groups, served) = done(archive::sample(
+                reader,
+                &sources::REGRESS_ARCHIVES,
+                pins.as_deref(),
+                a.jobs,
+                &store,
+                None,
+            )?)?;
             groups.extend(archive_groups);
             (build::merge(&tier, &groups)?, served)
         }
@@ -797,7 +821,7 @@ mod tests {
             .collect();
         assert_eq!(one, std::slice::from_ref(regress), "shard 1: regress only");
         // Shard 1 needs no earlier shard. With no `wide` directory, a build refused for a missing
-        // input leaves none behind; one that passes every input makes it before its requests.
+        // input leaves none behind, and so does one that fails after its first request.
         let root = base.join("first");
         std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
         let wide_dir = root.join(jpdf_corpus::WIDE_DIR_REL);
@@ -827,10 +851,51 @@ mod tests {
         );
         assert_eq!(requests, 0);
         assert!(!wide_dir.exists());
+        // A build that passes every input and then fails on a request leaves none either: the
+        // directory is made only when the build publishes (ADR 0050 point 4).
         let (got, requests) = first_build(&["--repin"]);
         let e = got.unwrap_err().to_string();
         assert!(requests >= 1, "{e}");
-        assert!(wide_dir.is_dir());
+        assert!(!wide_dir.exists(), "a failed build made the directory");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// ADR 0050 (f) through the entry: while a store holds a tier's lock, `build` of that tier
+    /// is a usage error with no request (`regress` before its git sources, `wide-0001` before
+    /// its archives); once the store is dropped the build goes on to its first request.
+    #[test]
+    fn build_refuses_a_held_lock_before_any_request() {
+        let base = scratch("build-lock");
+        let root = base.join("root");
+        std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
+        std::fs::write(root.join(Tier::Regress.manifest_rel()), "# r\n").unwrap();
+        let cache = base.join("cache").display().to_string();
+        for tier in ["regress", "wide-0001"] {
+            let a = p(&["build", tier, "--repin", "--cache", &cache]).unwrap();
+            let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+            let held = jpdf_corpus::resume::Store::open(&c, tier).unwrap();
+            let host = NoHost::default();
+            let e = build_tier(&a, &c, &root, &host).unwrap_err();
+            assert!(matches!(e, Error::Usage(_)), "{tier}: {e:?}");
+            assert!(e.to_string().contains("holds the lock"), "{tier}: {e}");
+            assert_eq!(host.requests(), 0, "{tier}");
+            assert!(!c.join("git").exists(), "{tier}: a git source was fetched");
+            drop(held);
+        }
+        let a = p(&[
+            "build",
+            "wide-0001",
+            "--repin",
+            "--jobs",
+            "1",
+            "--cache",
+            &cache,
+        ])
+        .unwrap();
+        let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+        let host = NoHost::default();
+        assert!(build_tier(&a, &c, &root, &host).is_err());
+        assert_eq!(host.requests(), 1, "unlocked: the first archive's length");
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -885,6 +950,13 @@ mod tests {
 
     #[test]
     fn a_failed_pins_publish_writes_the_old_manifest_back() {
+        // A missing `wide` directory is made by the publish (ADR 0050 point 4), not before.
+        let wide = scratch("outputs-wide");
+        std::fs::create_dir_all(wide.join("tools/corpus/manifests")).unwrap();
+        let out = Outputs::check(&wide, Tier::Wide(1)).unwrap();
+        assert!(!wide.join(jpdf_corpus::WIDE_DIR_REL).exists());
+        out.publish("m", Some("p")).unwrap();
+        assert_eq!(std::fs::read_to_string(&out.manifest).unwrap(), "m");
         let root = scratch("outputs");
         std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
         let out = Outputs::check(&root, Tier::Regress).unwrap();

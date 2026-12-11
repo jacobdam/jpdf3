@@ -279,7 +279,8 @@ fn document_open_passes_need_data_on() {
 }
 
 /// The opening's supply is the store's: each refusal in its order, the store unchanged after it
-/// (a held chunk's supply is `NoProgress`, and the next run doesn't ask for it).
+/// (a held chunk's supply is `NoProgress`, and the next run doesn't ask for it); `chunk_count`
+/// and `is_held` are the store's.
 #[test]
 fn supply_refusals_pass_through() {
     let file = minimal_pdf(1);
@@ -288,6 +289,8 @@ fn supply_refusals_pass_through() {
     let mut opening = Opening::new(store, &Limits::default()).expect("within the limit");
     assert_eq!(opening.chunk_span(0), Some(0..file.len()));
     assert_eq!(opening.chunk_span(1), None);
+    assert_eq!(opening.chunk_count(), 1);
+    assert!(!opening.is_held(0));
     assert_eq!(
         opening.supply(1, &file),
         Err(SupplyError::ChunkIndex { index: 1, count: 1 })
@@ -300,7 +303,10 @@ fn supply_refusals_pass_through() {
             got: short.len()
         })
     );
+    assert!(!opening.is_held(0), "a refused supply holds nothing");
     assert_eq!(opening.supply(0, &file), Ok(()));
+    assert!(opening.is_held(0));
+    assert!(!opening.is_held(1), "past the chunk count");
     assert_eq!(opening.supply(0, &file), Err(SupplyError::NoProgress));
     let Ok(Step::Opened(doc)) = opening.run() else {
         panic!("the whole file is held");

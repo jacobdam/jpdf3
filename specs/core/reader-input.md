@@ -56,9 +56,9 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
      holds the data, a charged copy across chunks, empty for a range past the length (as
      before), `NeedData` for a missing chunk (ADR 0045 Enforcement 1).
 5. **`jpdf_engine::Document::open_vec(Vec<u8>)`** opens a file read whole without a copy;
-   `open_slice(&[u8])` (named `open` until part 2, item 9) copies, as `XrefDocument::parse` does. `jpdf-cli info` reads the file as before
-   (`read_limited`) and hands the buffer to `open_vec`, so its memory is the file once, as
-   before.
+   `open_slice(&[u8])` (named `open` until part 2, item 9) copies, as `XrefDocument::parse` does. `jpdf-cli info` read the file
+   whole (`read_limited`) and handed the buffer to `open_vec` until #1260, which made it
+   answer `NeedData` by ranges (specs/cli/jpdf-cli.md, Reading FILE).
 
 6. **Every reader passes `NeedData` on** (ADR 0045 point 2): none turns it into `Malformed`, a
    tolerance, a miss or another reading. The arms that catch errors, read from the code of
@@ -98,7 +98,7 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
 9. **`jpdf_engine::Document::open(FileBytes, &Limits)`** opens the file a store holds, after
    the clamp and the file size check on the clamped limits (specs/core/limits-ceiling.md).
    `open_slice(&[u8])` copies (the old `open`), `open_vec(Vec<u8>)` takes a buffer without a
-   copy (jpdf-cli `info`, which supplies the file whole). `jpdf-engine` re-exports `FileBytes`,
+   copy (jpdf-cli `info` until #1260). `jpdf-engine` re-exports `FileBytes`,
    `CHUNK` and `SupplyError`. The clamp tests and the file size boundary run through all three
    (`each_open` in crates/jpdf-engine/tests/open.rs, `file_size_limit_is_exact`). A store missing a chunk the open reads is
    `EngineError::NeedData` (task 9's supply loop, specs/core/supply-loop.md item 5); no engine
@@ -112,8 +112,10 @@ None.
 
 ## Errors
 No new error kind. `NeedData` (specs/core/file-bytes.md) can come from every read listed above
-when the store lacks a chunk; with every chunk held (every production path today: jpdf-cli and
-the fuzz targets supply the file whole) no read returns it. Through the engine it is
+when the store lacks a chunk; with every chunk held (the fuzz targets' stores, and jpdf-cli's
+after its first answer, specs/cli/jpdf-cli.md, Reading FILE) no read returns it. jpdf-cli's
+first run starts from an empty store, so for a non-empty file its first read returns it (#1260);
+an empty file's reads cover empty ranges, which need no chunk, so its one run ends without it. Through the engine it is
 `EngineError::NeedData` (item 9; specs/core/supply-loop.md). A refused copy is `LimitExceeded("memory")`, as every `jpdf-mem` charge.
 
 ## Limits
@@ -126,7 +128,8 @@ any chunk is held (`from_vec` and `whole` at the limit pass, one byte more is
 **Memory.** New allocations, each through `jpdf-mem`:
 - `whole`: one copy of the file, chunk by chunk (with its `Arc` and map entry per chunk). Only
   `parse(&[u8])`, `open(&[u8])` and `Document::open_slice(&[u8])` make it, for a caller that keeps its
-  own bytes; jpdf-cli uses `open_vec`.
+  own bytes; jpdf-cli used `open_vec` until #1260 and now supplies chunks to `FileBytes::new`'s
+  empty store (specs/cli/jpdf-cli.md, Reading FILE).
 - `from_vec`: the buffer's `Arc` and one map entry per chunk, no copy of the bytes.
 - Cross-chunk reads: a token's regular run, a record, the 2 bytes before `endstream`, the
   `startxref` window, a table record's 21 bytes, a stream's data from `stream_data`. Each is
@@ -210,7 +213,9 @@ Hand mutants (each fails the test named): `read_xref_stm` without its `NeedData`
 (the resolve, stream data and report tests); `resolve_for_report` restoring before it resets the flag (`a_report_read…`).
 
 `engine_open` (fuzz/fuzz_targets/engine_open.rs, specs/tooling/fuzz.md) now opens through
-`Document::open_vec`, so the fuzzer reaches the shared-buffer store jpdf-cli uses.
+`Document::open_vec`, so the fuzzer reaches the engine's full-store path (the shared-buffer
+store jpdf-cli used until #1260); it starts with every chunk held, so it reaches neither a
+`NeedData` nor a supply, which tools/jpdf-cli/src/supply_tests.rs covers for the CLI.
 
 Changed assertions: `every_allocation_site_is_a_charge` (crates/jpdf-syntax/src/mem_tests.rs)
 counts 4 more charges for the store's one chunk; `least_room`/`assert_boundary` there and

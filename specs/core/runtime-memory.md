@@ -8,7 +8,7 @@ Status: implemented
 ## Behavior
 Issue #514, ADR 0017 task 5 (docs/adr/0017-memory-architecture.md §2 and §3; principle P8).
 The same migration as jpdf-syntax's (specs/core/syntax-memory.md) for the runtime modules of
-jpdf-traits, for jpdf-cos and jpdf-engine, and for jpdf-cli's file read and argument list.
+jpdf-traits, for jpdf-cos and jpdf-engine, and for jpdf-cli's chunk reads and argument list.
 With no gauge installed (every binary until ADR 0017 task 7) every check passes and only std's
 `try_reserve` can refuse, so a file that opened before opens the same way.
 
@@ -63,19 +63,18 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
      (`Invocation::file` is a `&Path`, no longer a `PathBuf`), and the flags given are a `u32`
      bit set, one bit per flag of the command (at most 32, a test checks every command),
      instead of a growing list.
-   - `read_capped`: the buffer is reserved at `min(expected, max) + 1` bytes (`expected` the
-     metadata size) through `with_capacity`; the reader (capped at `max + 1` bytes, as before)
-     is read in 64 KiB chunks into a stack buffer, and each chunk is appended through
-     `extend_from_slice`, so a file that keeps its size never grows the buffer. Each `read`
-     call is preceded by a `checkpoint`. `read_to_end` is no longer used (it is on ADR 0017
-     §3's list).
+   - The chunk reads (#1260; specs/cli/jpdf-cli.md, Reading FILE steps 3 to 5; they replace
+     `read_capped`, which read the whole file into one buffer reserved at its metadata size
+     plus one, and its growth path): each chunk the supply loop reads goes into one 64 KiB
+     stack buffer, and the store's `supply` copies it, charged through `jpdf-mem` (jpdf-syntax's
+     wrappers, specs/core/file-bytes.md); a refused copy is `SupplyError::Memory`, which the
+     CLI shows as the memory failure. Each chunk read is preceded by a `checkpoint`. The CLI
+     itself allocates nothing per chunk. The bytes past the declared length are never read, so
+     no buffer grows with a file that grows.
    - The metadata checks (not a regular file, larger than `max_file_size`) still run before
-     the file is opened, so their errors keep their precedence over the file buffer's charges.
+     the file is opened, so their errors keep their precedence over the chunk reads' charges.
      The argument list is charged before any of them (`start`, which `main` runs), so a
      refused argument list is the memory limit whatever the file.
-   - The size limit comes before a growth: a chunk that would take the buffer past `max` is
-     `limit exceeded: file size` before its growth is charged, so a source one byte over the
-     limit is the size error even when the meter would refuse that growth.
    - **The failure messages** (#802, part 2 of #514). `Failure`'s text is a `Cow<'static, str>`:
      a fixed text (the usage line, `limit exceeded: file size`, the memory failure itself) is
      borrowed, so the memory failure needs no allocation. Every text built from values (an
@@ -116,8 +115,9 @@ None.
 - `CosError::LimitExceeded("memory")` from `flat_page_count`, and so
   `EngineError::LimitExceeded("memory")` from `Document::open`.
 - `BackendError::LimitExceeded("memory")` from `check_scene`.
-- jpdf-cli: `jpdf-cli: limit exceeded: memory`, exit 2, from the argument list, the file
-  read or a failure message's text (and from the engine's errors above).
+- jpdf-cli: `jpdf-cli: limit exceeded: memory`, exit 2, from the argument list, a chunk
+  read's checkpoint or supply, or a failure message's text (and from the engine's errors
+  above).
 - No new error variant anywhere, so every conversion between the crates' errors is unchanged.
 
 ## Limits
@@ -135,13 +135,14 @@ one byte less:
 - jpdf-traits: 9 nested clips, and 9 nested layers, grow the stack (16-byte entries) by 64,
   64 and 128 bytes;
   `charge_output`'s copy of 10 bytes needs 10 (9: the buffer is kept, capacity 100).
-- jpdf-cli: a 100-byte file whose metadata says 100 needs 101 bytes; a file that grew from
-  metadata 0 to 100 bytes needs 99 for the growth; 2 arguments need 48 bytes (2 × 24),
-  through `start`. With metadata 50 and `max` 100, 100 bytes need the growth and 101 bytes
-  are the size error even with the growth refused. Each failure message built from values
+- jpdf-cli: 2 arguments need 48 bytes (2 × 24), through `start`; a refused checkpoint before
+  any chunk read ends the open there (`a_refusal_at_any_chunk_read_is_the_memory_limit`); the
+  chunks' copies are charged in jpdf-syntax (`FileBytes::supply`, specs/core/file-bytes.md).
+  Each failure message built from values
   needs exactly its length in bytes, in one charge (26 messages on Unix, 24 elsewhere,
   `every_message_needs_its_length_exactly`; `info`'s output-write failure, the run's last
-  read, `the_write_failure_needs_its_length_exactly`); a text whose second pass is longer
+  read, `the_write_failure_needs_its_length_exactly`; the shrunk file's `cannot read`, the read
+  after its chunk's checkpoint, `the_shrank_message_needs_its_length_exactly`); a text whose second pass is longer
   ("ab" counted, "abcd" written) grows the 2-byte buffer to 8 and needs those 6 bytes.
 
 The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 bytes,
@@ -150,14 +151,12 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
 ## Security
 - **Panics:** every refusal propagates as an error through `?`, except `charge_output`'s, which
   is handled as a failed allocation (item 3); the refusal sweeps (Tests) refuse each gauge read
-  in turn and find no panic and no other answer. `read_capped` slices its chunk with `get`, not an
-  index. Its readers are std's `File` and, in tests, in-memory slices. A reader that reported
-  more bytes than the 64 KiB chunk, while more than that is left under the `max + 1` cap, gets
-  the I/O error `read returned more bytes than asked for`; one that reported more than is left
-  under the cap would meet `Read::take`'s own assertion first, which is std's and unchanged by
-  this PR.
-- **Arithmetic:** `min(expected, max) + 1` saturates; the helpers compute their requests with
-  checked arithmetic (specs/core/memory-charging.md item 5).
+  in turn and find no panic and no other answer. The chunk read slices its stack buffer with
+  `get` to the chunk's span (at most `CHUNK`), not an index, and reads it with std's
+  `read_exact`; its sources are std's `File` and, in tests, in-memory cursors.
+- **Arithmetic:** the supply loop's counts saturate (specs/cli/jpdf-cli.md, Reading FILE);
+  the helpers compute their requests with checked arithmetic (specs/core/memory-charging.md
+  item 5).
 - **Bypassed limits:** the memory check is in addition to every per-call limit (item 5); the
   `max_pages` check and jpdf-cli's metadata checks run before the first charge, so their
   errors are unchanged for a file under `S`.
@@ -181,15 +180,9 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
     iteration.
   - `charge_output`'s handling of a refused fill: the fill asks for no room beyond the
     capacity just reserved, so it can't be refused, and no test reaches that branch.
-- **Bound on the growing-file path:** a source longer than its metadata grows the buffer by
-  `jpdf-mem`'s `try_reserve` rule: the new capacity is the largest of the length needed, twice
-  the old capacity and 8 bytes (so one growth can more than double it: metadata 0, 100 bytes
-  in one read, capacity 1 to 100). A growth happens only for a length within `max` (the size
-  check comes first), so the old capacity is below `max` and the buffer never passes
-  `max(2 × max, 8)` bytes, whatever `expected` is (a 2-byte source, metadata 0, `max` 2,
-  ends at capacity 8). While std reallocates, the old buffer is alive too, so the two together
-  hold at most `max + max(2 × max, 8)` bytes: 3 × `max` for any `max` of 4 or more, such as
-  `max_file_size` (specs/core/memory-budget.md's known gap). The growth passes the meter.
+- **No growing-file path** (#1260): the CLI reads only chunk spans within the length it
+  declared, into a fixed stack buffer, so a file that grows while it is read grows no buffer;
+  the earlier path's bound (up to 3 × `max_file_size` at a reallocation) is gone.
 - **What these tests can't see:** the bytes really handed out (no allocator counts them until
   task 7) and std's own copies (each argument `args_os` copies, the text an OS error's `Display`
   builds in each pass of `mem::text`, the hash table's real size against `jpdf-mem`'s
@@ -204,8 +197,8 @@ The same on every platform; the boundary literals assume 64-bit layouts (above).
 
 ## Performance
 One checkpoint per kid (twice), per scene command and per 64 KiB read: a gauge read and an
-atomic load when a gauge is installed, a `OnceLock` read otherwise. `read_capped` copies each
-chunk once more (from its stack buffer into the file buffer).
+atomic load when a gauge is installed, a `OnceLock` read otherwise. jpdf-cli copies each chunk
+once more (from its stack buffer into the store's chunk, `FileBytes::supply`).
 
 ## Tests
 - `crates/jpdf-cos/src/mem_tests.rs`: `the_walk_needs_its_two_charges_exactly`,
@@ -221,18 +214,15 @@ chunk once more (from its stack buffer into the file buffer).
   `check_scene_checkpoints_every_command` (2000 more fills give 2000 more reads),
   `the_output_copy_needs_its_length_exactly`, `every_allocation_site_is_a_charge`;
   `mem::tests::every_mem_error_is_the_memory_limit`.
-- `tools/jpdf-cli/src/mem_tests.rs`: `the_file_buffer_needs_its_size_exactly`,
-  `a_growing_file_needs_its_growth_exactly`,
-  `a_refusal_at_any_read_of_the_file_is_the_memory_limit`, `reading_checkpoints_every_call`
-  (2000 more one-byte reads give 2000 more checkpoints),
-  `the_argument_list_needs_its_size_exactly`, `the_size_limit_comes_before_the_growth`,
-  `the_memory_limit_is_exit_2`,
+- `tools/jpdf-cli/src/mem_tests.rs`: `reading_checkpoints_every_chunk` (20 more chunks read
+  give 20 more checkpoints), `a_refusal_at_any_chunk_read_is_the_memory_limit`,
+  `the_argument_list_needs_its_size_exactly`, `the_memory_limit_is_exit_2`,
   `every_command_fits_the_flag_bit_set` (the flag bit set that replaced `parse_args`' list);
   `mem::tests::every_mem_error_is_the_memory_failure`. For the messages (#802):
   `every_message_needs_its_length_exactly`, `a_longer_second_pass_grows_through_the_meter`,
   `the_write_failure_needs_its_length_exactly`, `a_refusal_writes_nothing_to_stdout` (a
   one-page `info` run through `finish(start(..))`: with no limit it writes `{"pages": 1}` and
-  nothing to stderr in 4 gauge reads; a refusal at each of them, or at a missing file's
+  nothing to stderr in 2 gauge reads, the argument list and the one chunk's checkpoint; a refusal at each of them, or at a missing file's
   message, writes nothing to stdout, exactly `jpdf-cli: limit exceeded: memory` to stderr, and
   is exit 2), `the_lists_accept_what_the_collecting_check_did` (34 texts); in `main.rs`,
   `tests::write_lossy_is_debug_of_the_lossy_text`, `tests::write_wide_is_debug_of_the_text`.

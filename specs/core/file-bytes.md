@@ -78,8 +78,9 @@ None.
 | `read` | `SyntaxError::NeedData(set)` | a chunk of the range not held |
 | `read` | `SyntaxError::LimitExceeded("memory")` | the missing-chunk list's or the cross-chunk copy's charge refused |
 
-No user sees these yet: jpdf-cli supplies the file whole (until #1260), and the engine passes
-`NeedData` to its caller (`Step::NeedData`, `EngineError::NeedData`; specs/core/supply-loop.md).
+No user sees these: jpdf-cli answers `NeedData` with chunks it reads at their spans, never
+held ones (#1260; specs/cli/jpdf-cli.md, Reading FILE), and the engine passes `NeedData` to its
+caller (`Step::NeedData`, `EngineError::NeedData`; specs/core/supply-loop.md).
 
 ## Limits
 - `max_file_size` bounds the declared length (boundary: at the limit taken, one byte more

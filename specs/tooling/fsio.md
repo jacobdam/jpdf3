@@ -34,7 +34,8 @@ Callers (each keeps its own type checks, caps and errors). Every "doesn't block"
 and in their specs, means only that a FIFO open doesn't wait for a writer, and holds only where
 `OPEN_FLAGS` is set; elsewhere their opens are plain. `O_NONBLOCK` doesn't make other slow
 opens return (a stalled network or FUSE filesystem still blocks):
-- `jpdf-cli` `read_limited` (specs/cli/jpdf-cli.md, "Reading FILE" step 2);
+- `jpdf-cli` `open_file` (specs/cli/jpdf-cli.md, "Reading FILE" step 2; `read_limited`
+  until #1260);
 - `jpdf-arlington` `vendor.rs` `read_capped` (specs/tooling/arlington.md item 9 step 4);
 - `jpdf-arlington` `read_dir` (the `--tsv` source; the opened handle must still be a regular
   file, `not a regular file` otherwise);
@@ -130,7 +131,7 @@ bytes into one buffer; the walk holds at most two directory handles at a time, a
   their FIFO and directory tests reach the handle check. The other callers check the type before opening,
   so their FIFO tests stop there; dropping their handle check still passes (the swap between
   the two checks is a race no test stages deterministically; specs/cli/jpdf-cli.md lists the
-  same for `read_limited`).
+  same for `open_file`).
 - What the tests can't see: the other Linux architectures in the list (CI runs x86_64 only);
   their values are the generic ones. On targets where `OPEN_FLAGS` is `None` the open of a
   FIFO still blocks: the FIFO tests are skipped there, and a FIFO swap between a caller's type

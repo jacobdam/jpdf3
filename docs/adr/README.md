@@ -36,6 +36,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0046 | product | [0046-a-job-checks-only-its-trace-runs-on-replicas-and-keeps-edits-in-an-overlay.md](0046-a-job-checks-only-its-trace-runs-on-replicas-and-keeps-edits-in-an-overlay.md): A job checks only its own trace, so its result doesn't depend on history; workers hold replicas; edits live in an overlay over an unchanged base |
 | 0049 | product | [0049-the-open-path-decodes-stream-data-through-one-seam-and-one-budget.md](0049-the-open-path-decodes-stream-data-through-one-seam-and-one-budget.md): The open path decodes stream data through one seam that jpdf-filters implements, one decode counter in jpdf-syntax and the backends jpdf-engine builds |
 | 0050 | product | [0050-a-corpus-build-longer-than-a-session-resumes-from-checked-archive-records.md](0050-a-corpus-build-longer-than-a-session-resumes-from-checked-archive-records.md): A corpus build longer than a session resumes from checked per-archive records, and keeps what it read |
+| 0051 | product | [0051-the-first-apps-build-final-shape-interfaces-whose-missing-implementations-report-unsupported.md](0051-the-first-apps-build-final-shape-interfaces-whose-missing-implementations-report-unsupported.md): The first apps build final-shape interfaces whose missing implementations draw a reported placeholder, behind one versioned byte protocol |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029
 

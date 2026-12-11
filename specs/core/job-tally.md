@@ -45,8 +45,9 @@ comes later, so the cache, the spans and `retained` stay per document here.
    (specs/core/doc-state.md item 4): ADR 0045 task 9 (#1159) brackets engine calls with
    operations once task 10 (#1160) counts the undo log in P8's derivation.
 6. **`jpdf-cli` runs each command as one job** (ADR 0046 point 2, Requirements on future
-   callers point 8): its one command, `info`, calls `Document::open_vec` once, which is one job
-   (item 5). A later command that makes more engine calls brackets them as one job.
+   callers point 8): its one command, `info`, runs one `Opening` (item 5; `Document::open_vec`
+   until #1260), whose runs each start the open over with a fresh reader and tally, so the run
+   that finishes is the job whose limits decide (specs/core/supply-loop.md item 3). A later command that makes more engine calls brackets them as one job.
 7. **The report.** `XrefDocument::recovery()` joins the view's tolerances with the tally's
    kinds: those of the job in progress, or of the last job when none is. A new job starts with
    none (ADR 0046 point 6: a later job reports the kinds of its own tally). `Document::recovery`

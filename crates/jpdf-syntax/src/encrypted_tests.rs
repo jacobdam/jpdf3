@@ -610,14 +610,27 @@ fn the_locked_documents_data_is_retained_bytes() {
         ),
     ] {
         let (data, _) = one(&trailer);
-        let cost = encrypted(&data).retained_bytes();
+        let locked = encrypted(&data);
+        let cost = locked.retained_bytes();
+        // A cached dictionary (4 0 R) is charged as its cache entry, whose record and `Arc`
+        // cost more than the value (specs/core/resolve-cache.md item 2); a direct one has none.
+        let extra = locked.entry_extra(obj(4));
+        assert_eq!(extra > 0, trailer.ends_with("4 0 R"), "{trailer}");
         let (dict_measured, id_measured) = (parsed_cost(dict), string_cost(id_hex));
         assert_eq!(dict_cost + id_cost + 64 * exempt, total, "{trailer}");
-        assert_eq!(cost, dict_measured + id_measured + 64 * exempt, "{trailer}");
+        assert_eq!(
+            cost,
+            dict_measured + extra + id_measured + 64 * exempt,
+            "{trailer}"
+        );
         // The lexer's byte buffer grows the same way on every layout (S2.1 of PR #1319).
         assert_eq!(id_measured, id_cost, "{trailer}");
         if layout64 {
-            assert_eq!((dict_measured, cost), (dict_cost, total), "{trailer}");
+            assert_eq!(
+                (dict_measured, cost - extra),
+                (dict_cost, total),
+                "{trailer}"
+            );
         }
         let with = |max_retained_bytes_per_document| Limits {
             max_retained_bytes_per_document,
@@ -625,8 +638,8 @@ fn the_locked_documents_data_is_retained_bytes() {
         };
         let doc = open_with(&data, &with(cost)).expect("at the limit");
         assert_eq!(doc.retained_bytes(), cost, "{trailer}");
-        // S4.1: one byte below the dictionary's cache cost, the most at which the cache
-        // declines it, an uncached dictionary is still charged in full.
+        // S4.1: one byte below the dictionary's own cost, where the cache declines it, an
+        // uncached dictionary is still charged in full.
         let declined = dict_measured - 1;
         for max in [cost - 1, declined, id_measured + 64 * exempt, 0] {
             assert_eq!(
