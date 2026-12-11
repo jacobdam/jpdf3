@@ -1,0 +1,19 @@
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -1573,11 +1573,15 @@
+     # raw cap and blocks one past it, in time, and a 1.3 MB body before a push blocks in time
+     head = "gh pr comment 5 --body '%s git push " % TAG
+     at_raw = head + "b" * (PUSH_RAW_CAP - len(head) - 1) + "'"
++    # shlex builds a token one character at a time, so check_bash on at_raw (one 100 kB quoted
++    # token) costs about 0.9 s on an Apple M2 and over 2 s on a hosted macOS runner (#1341);
++    # PUSH_RAW_CAP bounds it; 6 s allows a runner about 6 times slower than the M2 and still
++    # fails a path that turns cubic, or quadratic over the 1.3 MB body
+     for cmd, should in ((at_raw, False), (at_raw[:-1] + "b'", True),
+                         (head + "b" * 1300000 + "'; git push origin :t/a", True)):
+         t0 = time.monotonic()
+         push_checks.append((blocks(check_bash, cmd, root), should))
+-        push_checks.append((time.monotonic() - t0 < 2.0, True))
++        push_checks.append((time.monotonic() - t0 < 6.0, True))
+     push_checks.append((len(at_raw), PUSH_RAW_CAP))
+     saved_word = push_word
+     try:
