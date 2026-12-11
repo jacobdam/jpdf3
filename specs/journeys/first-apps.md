@@ -35,10 +35,14 @@ are an exact prefix of the saved file, the annotation has an `/AP /N` appearance
 annotation is there, and in the MuPDF and Poppler renders of page 1 at 72 dpi the annotation's
 `/Rect` area matches our render within the render-ratchet tolerance.
 Error branch: open a fixture that is not a PDF → a typed error is shown and the app stays
-usable; open a 1-page fixture of 128 MiB, twice the 64 MiB default of the engine's resident cap
-`Limits::max_resident_file_bytes` (ADR 0045 point 8; M1's apps send no `Limits` overrides, ADR
-0051 point 12), whose page 1 is a rectangle filled in DeviceRGB 1 0 0 and whose other bytes are
-one stream object no page references → the page list shows 1 page and page 1 renders the red
-rectangle → a `MemoryStats` request through the binding (ADR 0051 point 12) after that render
-reports peak allocator bytes below 128 MiB, the fixture's size, so the engine never held the
-whole file.
+usable; open a 1-page fixture of exactly 134,217,728 bytes (128 MiB), twice the 64 MiB default
+of the engine's resident cap `Limits::max_resident_file_bytes` (ADR 0045 point 8; M1's apps send
+no `Limits` overrides, ADR 0051 point 12), whose page 1 has `/MediaBox [0 0 612 792]` and the
+content `1 0 0 rg 100 100 200 100 re f`, and in which one stream object no page references pads
+the file to that size → the page list shows 1 page and page 1's render at 72 dpi (612 × 792
+pixels, (column, row) from the top left) has pixel (200, 642) red and (50, 50) white, within the
+render-ratchet tolerance → a `MemoryStats` request through the binding (ADR 0051 point 12) after
+that render reports peak allocator bytes below 134,217,728, so the engine never held the whole
+file. Opening and rendering page 1 reads only a few chunks, far below the cap, so this branch
+checks that the file is read lazily, not the cap's eviction (ADR 0045's Verification tests that
+at the engine).
