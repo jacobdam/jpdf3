@@ -8,19 +8,11 @@ use jpdf_corpus::{
     Error, Tier, archive, build, fetch, manifest, repo_root, resolve_cache, sources, sub_dir,
 };
 
-const USAGE: &str = "usage: jpdf-corpus build <regress|wide-NNNN> [--cache DIR] [--jobs J] [--repin] \
-     [--deadline MIN]\n       \
+const USAGE: &str = "usage: jpdf-corpus build <regress|wide-NNNN> [--cache DIR] [--jobs J] [--repin]\n       \
      jpdf-corpus fetch <smoke|regress|wide-NNNN> [--cache DIR] [--limit N] [--jobs J]";
 
 /// The judge's infrastructure marker (CONTRACT; `ops/judge/lib/common.py`).
 const INFRA_MARKER: &str = "JUDGE-INFRA-FAILURE";
-
-/// The exit status of a `build` run its deadline stopped with an archive still lacking a
-/// record (ADR 0050 point 4): distinct from 0, 1, 2 and `fetch`'s 75.
-const PARTIAL: u8 = 3;
-
-/// Largest `--deadline`, in minutes (a day; a session's runs take about 50).
-const MAX_DEADLINE_MIN: u64 = 24 * 60;
 
 #[derive(Debug, PartialEq)]
 struct Args {
@@ -30,8 +22,6 @@ struct Args {
     limit: Option<usize>,
     jobs: usize,
     repin: bool,
-    /// `--deadline`, in minutes.
-    deadline: Option<u64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -48,7 +38,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
         ));
     }
     let (mut cache, mut limit, mut jobs, mut repin) = (None, None, None, false);
-    let mut deadline = None;
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         let twice = || format!("{flag} given twice");
@@ -67,19 +56,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--repin" if command == "build" => {
                 if std::mem::replace(&mut repin, true) {
-                    return Err(twice());
-                }
-            }
-            "--deadline" if command == "build" => {
-                let v = value()?;
-                let n: u64 = v
-                    .parse()
-                    .ok()
-                    .filter(|n| (1..=MAX_DEADLINE_MIN).contains(n))
-                    .ok_or_else(|| {
-                        format!("bad --deadline {v:?} (1-{MAX_DEADLINE_MIN} minutes)")
-                    })?;
-                if deadline.replace(n).is_some() {
                     return Err(twice());
                 }
             }
@@ -104,7 +80,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
         limit,
         jobs: jobs.unwrap_or(8),
         repin,
-        deadline,
     })
 }
 
@@ -235,8 +210,8 @@ fn walk_dir(root: &Path, rel: &str, create: bool) -> Result<bool, Error> {
 /// Where `build <tier>` writes (ADR 0044 clause 3): the tier's manifest and pins under `root`.
 /// The only constructor, [`Outputs::check`], checks both paths before any work, and writes go
 /// only through the paths it checked. A `wide` shard's directory, when missing, is made by
-/// [`Outputs::publish`] (ADR 0050 point 4), so a build that stops before it publishes, refused,
-/// failed or partial, leaves nothing in the checkout.
+/// [`Outputs::publish`] (ADR 0050 point 4), so a build that stops before it publishes, refused
+/// or failed, leaves nothing in the checkout.
 struct Outputs {
     root: PathBuf,
     /// The directory to make before publishing (the `wide` directory, when missing).
@@ -318,14 +293,12 @@ impl Outputs {
 /// (the pins unless `--repin`; for a `wide` shard, `regress.tsv` and each earlier shard's
 /// manifest) and the tier's lock taken before any request, then the tier's sources, archives
 /// read through `reader` ([`archive::Curl`] in [`run`]; tests pass one that records each
-/// request) under `--deadline`, timed by `now` (seconds since the run started). A run its
-/// deadline stops exits with [`PARTIAL`] and writes nothing in the checkout.
+/// request) and the per-archive records of the cache (ADR 0050).
 fn build_tier(
     a: &Args,
     cache: &Path,
     root: &Path,
     reader: &dyn archive::Ranges,
-    now: &(dyn Fn() -> u64 + Sync),
 ) -> Result<ExitCode, Error> {
     let out = Outputs::check(root, a.tier)?;
     let pins = if a.repin {
@@ -334,13 +307,12 @@ fn build_tier(
         Some(archive::load_pins_at(root, &out.pins_rel)?)
     };
     let tier = a.tier.name();
-    let deadline = a.deadline.map(|min| archive::Deadline {
-        at: min.saturating_mul(60),
-        now,
-    });
-    let partial = |done: usize, planned: usize| {
-        eprintln!("{tier}: {done} of {planned} archives done; run it again to go on");
-        Ok(ExitCode::from(PARTIAL))
+    // No deadline yet (#1215 part 2 adds `--deadline`), so a run never ends partial.
+    let done = |got: archive::Sampled| match got {
+        archive::Sampled::Done(g, s) => Ok((g, s)),
+        archive::Sampled::Partial { done, planned } => Err(Error::Build(format!(
+            "{done} of {planned} archives done with no deadline"
+        ))),
     };
     let (m, served) = match a.tier {
         Tier::Wide(n) => {
@@ -348,18 +320,15 @@ fn build_tier(
             let src =
                 sources::wide_source(n).ok_or_else(|| Error::Usage(format!("no shard {tier}")))?;
             let store = jpdf_corpus::resume::Store::open(cache, &tier)?;
-            let (groups, served) = match archive::sample_at(
+            let (groups, served) = done(archive::sample_at(
                 reader,
                 &[src],
                 pins.as_deref(),
                 &out.pins_rel,
                 a.jobs,
                 &store,
-                deadline.as_ref(),
-            )? {
-                archive::Sampled::Done(g, s) => (g, s),
-                archive::Sampled::Partial { done, planned } => return partial(done, planned),
-            };
+                None,
+            )?)?;
             let named: Vec<(&str, &manifest::Manifest)> =
                 prior.iter().map(|(rel, m)| (rel.as_str(), m)).collect();
             (build::merge_after(&tier, &named, &groups)?, served)
@@ -372,17 +341,14 @@ fn build_tier(
                 eprintln!("{}: {} PDFs", src.name, files.len());
                 groups.push(build::Group::git(&src, &files));
             }
-            let (archive_groups, served) = match archive::sample(
+            let (archive_groups, served) = done(archive::sample(
                 reader,
                 &sources::REGRESS_ARCHIVES,
                 pins.as_deref(),
                 a.jobs,
                 &store,
-                deadline.as_ref(),
-            )? {
-                archive::Sampled::Done(g, s) => (g, s),
-                archive::Sampled::Partial { done, planned } => return partial(done, planned),
-            };
+                None,
+            )?)?;
             groups.extend(archive_groups);
             (build::merge(&tier, &groups)?, served)
         }
@@ -430,9 +396,7 @@ fn run(a: Args, root: &Path) -> Result<ExitCode, Error> {
             jobs: a.jobs,
             ..fetch::Options::default()
         });
-        let start = std::time::Instant::now();
-        let now = move || start.elapsed().as_secs();
-        return build_tier(&a, &cache, root, &reader, &now);
+        return build_tier(&a, &cache, root, &reader);
     }
     let m = a.tier.load(root)?;
     let entries = fetch::select(m.entries, a.limit);
@@ -697,7 +661,7 @@ mod tests {
             let host = NoHost::default();
             let a = p(&args).unwrap();
             let c = resolve_cache(a.cache.clone(), None, None, root).unwrap();
-            let got = build_tier(&a, &c, root, &host, &|| 0);
+            let got = build_tier(&a, &c, root, &host);
             (got, host.requests())
         };
         let refused = |root: &Path, extra: &[&str]| {
@@ -793,7 +757,7 @@ mod tests {
             let a = parse(&args).unwrap();
             let host = NoHost::default();
             let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
-            let got = build_tier(&a, &c, &root, &host, &|| 0);
+            let got = build_tier(&a, &c, &root, &host);
             (root, got, host.requests())
         };
         let (root, _, _) = shard("three-missing", 3, &[]);
@@ -801,14 +765,14 @@ mod tests {
         let a = p(&["build", "wide-0003", "--repin", "--cache", &cache]).unwrap();
         let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
         let host = NoHost::default();
-        let k = link_kind(build_tier(&a, &c, &root, &host, &|| 0).unwrap_err());
+        let k = link_kind(build_tier(&a, &c, &root, &host).unwrap_err());
         assert!(matches!(k, jpdf_fsio::ReadErrorKind::Io(_)), "{k:?}");
         assert_eq!(host.requests(), 0);
         std::fs::remove_file(root.join(Tier::Wide(2).manifest_rel())).unwrap();
         symlink(stand_in.join(earlier), root.join(earlier)).unwrap();
         std::fs::write(root.join(Tier::Wide(2).manifest_rel()), "# w2\n").unwrap();
         let host = NoHost::default();
-        let k = link_kind(build_tier(&a, &c, &root, &host, &|| 0).unwrap_err());
+        let k = link_kind(build_tier(&a, &c, &root, &host).unwrap_err());
         assert!(matches!(k, jpdf_fsio::ReadErrorKind::Link { .. }), "{k:?}");
         assert_eq!(host.requests(), 0);
         let (_, got, requests) = shard("three", 3, &["--repin"]);
@@ -820,7 +784,7 @@ mod tests {
         let (root, _, _) = shard("three-no-two", 3, &[]);
         std::fs::remove_file(root.join(Tier::Wide(2).manifest_rel())).unwrap();
         let host = NoHost::default();
-        let k = link_kind(build_tier(&a, &c, &root, &host, &|| 0).unwrap_err());
+        let k = link_kind(build_tier(&a, &c, &root, &host).unwrap_err());
         assert!(matches!(k, jpdf_fsio::ReadErrorKind::Io(_)), "{k:?}");
         assert_eq!(host.requests(), 0);
         let (root, _, _) = shard("prior", 3, &[]);
@@ -867,7 +831,7 @@ mod tests {
             let a = p(&args).unwrap();
             let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
             let host = NoHost::default();
-            let got = build_tier(&a, &c, &root, &host, &|| 0);
+            let got = build_tier(&a, &c, &root, &host);
             (got, host.requests())
         };
         for extra in [&["--repin"][..], &[][..]] {
@@ -896,179 +860,33 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
-    /// One stored member `name` holding `data`, as a zip archive.
-    fn zip1(name: &str, data: &[u8]) -> Vec<u8> {
-        let w16 = |b: &mut Vec<u8>, v: usize| {
-            b.extend_from_slice(&u16::try_from(v).unwrap().to_le_bytes());
-        };
-        let w32 = |b: &mut Vec<u8>, v: usize| {
-            b.extend_from_slice(&u32::try_from(v).unwrap().to_le_bytes());
-        };
-        let crc = usize::try_from(archive::crc32(data)).unwrap();
-        // version, flags, method, time, date, CRC-32, sizes, name and extra lengths
-        let shared = |b: &mut Vec<u8>| {
-            for v in [20, 0, 0, 0, 0] {
-                w16(b, v);
-            }
-            for v in [crc, data.len(), data.len()] {
-                w32(b, v);
-            }
-            w16(b, name.len());
-            w16(b, 0);
-        };
-        let mut b = b"PK\x03\x04".to_vec();
-        shared(&mut b);
-        b.extend_from_slice(name.as_bytes());
-        b.extend_from_slice(data);
-        let cd = b.len();
-        b.extend_from_slice(b"PK\x01\x02");
-        w16(&mut b, 20);
-        shared(&mut b);
-        for v in [0, 0, 0] {
-            w16(&mut b, v); // comment length, disk, internal attributes
-        }
-        w32(&mut b, 0); // external attributes
-        w32(&mut b, 0); // local header offset
-        b.extend_from_slice(name.as_bytes());
-        let end = b.len();
-        b.extend_from_slice(b"PK\x05\x06");
-        for v in [0, 0, 1, 1] {
-            w16(&mut b, v);
-        }
-        w32(&mut b, end.checked_sub(cd).unwrap());
-        w32(&mut b, cd);
-        w16(&mut b, 0);
-        b
-    }
-
-    /// Shard `wide-0001`'s archives from memory, one member each; counts the data reads.
-    #[derive(Default)]
-    struct Shard {
-        files: std::collections::HashMap<String, Vec<u8>>,
-        data_reads: std::sync::atomic::AtomicUsize,
-        requests: std::sync::atomic::AtomicUsize,
-    }
-
-    /// Every member's bytes are this long (a header read is 41 bytes, a tail the archive).
-    const MEMBER_LEN: u64 = 11;
-
-    impl Shard {
-        fn new() -> Self {
-            let src = sources::wide_source(1).unwrap();
-            let mut s = Self::default();
-            for k in src.sampled() {
-                let data = format!("%PDF wide{k:02}");
-                let zip = zip1(
-                    &format!("{:07}.pdf", k.checked_add(1000).unwrap()),
-                    data.as_bytes(),
-                );
-                s.files.insert(src.archive_url(k), zip);
-            }
-            s
-        }
-
-        fn count(&self, c: &std::sync::atomic::AtomicUsize) -> usize {
-            c.load(std::sync::atomic::Ordering::SeqCst)
-        }
-    }
-
-    impl archive::Ranges for Shard {
-        fn length(&self, url: &str) -> Result<u64, String> {
-            self.requests
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let f = self.files.get(url).ok_or("HTTP 404")?;
-            Ok(u64::try_from(f.len()).unwrap())
-        }
-
-        fn read(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
-            self.requests
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if len == MEMBER_LEN {
-                self.data_reads
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            }
-            let f = self.files.get(url).ok_or("HTTP 404")?;
-            let s = usize::try_from(start).unwrap();
-            let e = s.checked_add(usize::try_from(len).unwrap()).unwrap();
-            f.get(s..e).map(<[u8]>::to_vec).ok_or("HTTP 416".into())
-        }
-    }
-
-    /// ADR 0050 (a) and (b) through `build wide-0001`'s entry: a run its deadline stops after
-    /// 5 of the 63 archives exits with the partial status and leaves the checkout as it was (no
-    /// `wide` directory, no manifest, no pins); the next run reads only the other 58 and
-    /// publishes the files one uninterrupted run writes on another cache. While a store holds
-    /// the tier's lock, a build is refused with no request.
+    /// ADR 0050 (f) through the entry: while a store holds a tier's lock, `build` of that tier
+    /// is a usage error with no request (`regress` before its git sources, `wide-0001` before
+    /// its archives); once the store is dropped the build goes on to its first request.
     #[test]
-    fn a_wide_build_stopped_by_its_deadline_writes_nothing_and_resumes() {
-        let base = scratch("build-resume");
-        let make = |name: &str| {
-            let root = base.join(name);
-            std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
-            std::fs::write(root.join(Tier::Regress.manifest_rel()), "# r\n").unwrap();
-            root
-        };
-        let build = |root: &Path, cache: &str, extra: &[&str], host: &Shard| {
-            let mut args = vec![
-                "build",
-                "wide-0001",
-                "--repin",
-                "--jobs",
-                "1",
-                "--cache",
-                cache,
-            ];
-            args.extend(extra);
-            let a = p(&args).unwrap();
-            let c = resolve_cache(a.cache.clone(), None, None, root).unwrap();
-            // The clock passes the 1-minute deadline once 5 members are read.
-            let now = || {
-                if host.count(&host.data_reads) >= 5 {
-                    60
-                } else {
-                    0
-                }
-            };
-            build_tier(&a, &c, root, host, &now)
-        };
-        let files = |root: &Path| {
-            [
-                Tier::Wide(1).manifest_rel(),
-                Tier::Wide(1).pins_rel().unwrap(),
-            ]
-            .map(|rel| std::fs::read(root.join(rel)).unwrap())
-        };
-        let one = make("one");
-        let cache_one = base.join("cache-one").display().to_string();
-        let host = Shard::new();
-        assert_eq!(
-            build(&one, &cache_one, &[], &host).unwrap(),
-            ExitCode::SUCCESS
-        );
-        assert_eq!(host.count(&host.data_reads), 63);
-        let want = files(&one);
-        let two = make("two");
-        let cache = base.join("cache-two").display().to_string();
-        let host = Shard::new();
-        let got = build(&two, &cache, &["--deadline", "1"], &host).unwrap();
-        assert_eq!(got, ExitCode::from(PARTIAL));
-        assert_eq!(host.count(&host.data_reads), 5);
-        assert!(
-            !two.join(jpdf_corpus::WIDE_DIR_REL).exists(),
-            "the checkout changed"
-        );
-        let host = Shard::new();
-        assert_eq!(build(&two, &cache, &[], &host).unwrap(), ExitCode::SUCCESS);
-        assert_eq!(host.count(&host.data_reads), 58);
-        assert_eq!(files(&two), want);
-        // The lock: held by a store of the same cache and tier, the build makes no request.
-        let c = resolve_cache(Some(PathBuf::from(&cache)), None, None, &two).unwrap();
-        let held = jpdf_corpus::resume::Store::open(&c, "wide-0001").unwrap();
-        let host = Shard::new();
-        let e = build(&two, &cache, &[], &host).unwrap_err();
-        assert!(matches!(e, Error::Usage(_)), "{e:?}");
-        assert_eq!(host.count(&host.requests), 0);
-        drop(held);
+    fn build_refuses_a_held_lock_before_any_request() {
+        let base = scratch("build-lock");
+        let root = base.join("root");
+        std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
+        std::fs::write(root.join(Tier::Regress.manifest_rel()), "# r\n").unwrap();
+        let cache = base.join("cache").display().to_string();
+        for tier in ["regress", "wide-0001"] {
+            let a = p(&["build", tier, "--repin", "--cache", &cache]).unwrap();
+            let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+            let held = jpdf_corpus::resume::Store::open(&c, tier).unwrap();
+            let host = NoHost::default();
+            let e = build_tier(&a, &c, &root, &host).unwrap_err();
+            assert!(matches!(e, Error::Usage(_)), "{tier}: {e:?}");
+            assert!(e.to_string().contains("holds the lock"), "{tier}: {e}");
+            assert_eq!(host.requests(), 0, "{tier}");
+            assert!(!c.join("git").exists(), "{tier}: a git source was fetched");
+            drop(held);
+        }
+        let a = p(&["build", "wide-0001", "--repin", "--cache", &cache]).unwrap();
+        let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+        let host = NoHost::default();
+        assert!(build_tier(&a, &c, &root, &host).is_err());
+        assert_eq!(host.requests(), 1, "unlocked: the first archive's length");
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -1196,7 +1014,6 @@ mod tests {
                 limit: Some(3),
                 jobs: 2,
                 repin: false,
-                deadline: None,
             }
         );
         let a = p(&["build", "regress"]).unwrap();
@@ -1206,12 +1023,6 @@ mod tests {
         );
         let a = p(&["build", "regress", "--repin", "--jobs", "32"]).unwrap();
         assert_eq!((a.jobs, a.repin), (32, true));
-        // --deadline takes 1 to 1440 minutes; none by default.
-        assert_eq!(p(&["build", "regress"]).unwrap().deadline, None);
-        for n in [1, 50, 1440] {
-            let a = p(&["build", "regress", "--deadline", &n.to_string()]).unwrap();
-            assert_eq!(a.deadline, Some(n));
-        }
         // Every value of --jobs's 1..=MAX_JOBS range is accepted, by both commands (#937).
         for (cmd, tier) in [("fetch", "smoke"), ("build", "regress")] {
             for n in 1..=fetch::MAX_JOBS {
@@ -1262,24 +1073,6 @@ mod tests {
                 &["build", "regress", "--jobs", "1", "--jobs", "2"][..],
                 "given twice",
             ),
-            (
-                &["build", "regress", "--deadline", "0"][..],
-                "bad --deadline",
-            ),
-            (
-                &["build", "regress", "--deadline", "1441"][..],
-                "bad --deadline",
-            ),
-            (
-                &["build", "regress", "--deadline", "-1"][..],
-                "bad --deadline",
-            ),
-            (&["build", "regress", "--deadline"][..], "needs a value"),
-            (
-                &["build", "regress", "--deadline", "5", "--deadline", "5"][..],
-                "given twice",
-            ),
-            (&["fetch", "regress", "--deadline", "5"][..], "unknown flag"),
         ] {
             let e = p(args).unwrap_err();
             assert!(e.contains(want), "{args:?}: {e}");

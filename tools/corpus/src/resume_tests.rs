@@ -93,6 +93,21 @@ fn run(s: &Served, c: &Cache, pins: Option<&[Pin]>, at: Option<u64>) -> Result<S
     sample(s, &[source(3)], pins, 1, &store, deadline.as_ref())
 }
 
+/// [`run`] with no pins or deadline, and the lines it printed through its store.
+fn run_said(s: &Served, c: &Cache) -> (Sampled, Vec<String>) {
+    let store = c.store();
+    let got = sample(s, &[source(3)], None, 1, &store, None).unwrap();
+    (got, store.said())
+}
+
+/// The lines of `said` that start with `prefix`.
+fn lines(said: &[String], prefix: &str) -> Vec<String> {
+    said.iter()
+        .filter(|l| l.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
 /// The files one publishing run writes: the rendered manifest and pins.
 fn published(got: Sampled) -> (String, String) {
     let Sampled::Done(groups, pins) = got else {
@@ -277,9 +292,13 @@ fn a_failure_keeps_the_finished_archives() {
         url: url("002"),
         start: 44,
     };
-    let e = sample(&host, &[source(3)], None, 1, &c.store(), None)
+    let store = c.store();
+    let e = sample(&host, &[source(3)], None, 1, &store, None)
         .unwrap_err()
         .to_string();
+    let all = ["000", "001", "002"].map(|n| format!("archive read: {}", url(n)));
+    assert_eq!(lines(&store.said(), "archive read: "), all);
+    drop(store);
     assert!(
         e.ends_with("002.zip: 002/000012.pdf: HTTP 503 after 3 attempts"),
         "{e}"
@@ -287,7 +306,13 @@ fn a_failure_keeps_the_finished_archives() {
     let has = |n: &str| c.record(&url(n)).is_file();
     assert_eq!([has("000"), has("001"), has("002")], [true, true, false]);
     clear(&s);
-    assert_eq!(published(run(&s, &c, None, None).unwrap()), want);
+    let (got, said) = run_said(&s, &c);
+    assert_eq!(published(got), want);
+    assert_eq!(
+        lines(&said, "archive read: "),
+        [format!("archive read: {}", url("002"))]
+    );
+    assert_eq!(lines(&said, "record not used: "), Vec::<String>::new());
     assert_eq!(read_archives_of(&s), [url("002")]);
 }
 
@@ -309,141 +334,104 @@ fn repin_reads_again_only_the_archive_the_host_changed() {
     assert_eq!(read_archives_of(&s), [url("001")]);
 }
 
+/// Changes the cache of archive 001 (one member, `ten`) the way `case` names.
+fn spoil(case: &str, c: &Cache) {
+    let rec = c.record(&url("001"));
+    let ten = c.kept(&git_blob_id(b"%PDF-1.4 ten"));
+    let text = std::fs::read_to_string(&rec).unwrap();
+    let last = text.lines().last().unwrap().to_string();
+    let edit = |new: String| {
+        assert_ne!(new, text, "{case}: the case changed nothing");
+        std::fs::write(&rec, new).unwrap();
+    };
+    let gone = || std::fs::remove_file(&rec).unwrap();
+    match case {
+        "parse" => edit(text.replacen("jpdf-corpus", "jpdf-carpus", 1)),
+        "newline" => edit(text.trim_end().to_string()),
+        "upper" => edit(text.replace(&last, &last.replace(['a', 'b', 'c'], "A"))),
+        "pin" => edit(text.replacen('\t', "\t1", 1)),
+        "more" => edit(format!("{text}{last}\n")),
+        "less" => edit(text.replace(&format!("{last}\n"), "")),
+        "header" => edit(text.replace("pdf\t0\t", "pdf\t1\t")),
+        "url" => drop(std::fs::copy(c.record(&url("002")), &rec).unwrap()),
+        "link" => {
+            let copy = c.dir.join("good-copy");
+            std::fs::rename(&rec, &copy).unwrap();
+            std::os::unix::fs::symlink(&copy, &rec).unwrap();
+        }
+        "fifo" => {
+            gone();
+            let ok = std::process::Command::new("mkfifo").arg(&rec).status();
+            assert!(ok.unwrap().success());
+        }
+        "dir" => {
+            gone();
+            std::fs::create_dir_all(rec.join("inside")).unwrap();
+        }
+        "missing" => std::fs::remove_file(&ten).unwrap(),
+        "size" => std::fs::write(&ten, b"%PDF-1.4 ten.").unwrap(),
+        "blob" => std::fs::write(&ten, b"%PDF-1.4 TEN").unwrap(),
+        // Other bytes of the same size under the blob id the record carries: only the CRC-32
+        // check catches them.
+        "crc" => {
+            let other = b"%PDF-1.4 TEN";
+            std::fs::write(c.kept(&git_blob_id(other)), other).unwrap();
+            edit(text.replace(&git_blob_id(b"%PDF-1.4 ten"), &git_blob_id(other)));
+        }
+        _ => panic!("no case {case}"),
+    }
+}
+
 /// (c) Each way a record is not used makes its archive be read again (and only it), and the
-/// output stays one run's. Every case starts from a full run's records and kept files.
+/// output stays one run's: a bad first line, no final newline, an uppercase blob id, another
+/// pin, another URL (another archive's record), one member more, one less, another header
+/// offset, a symbolic link to a good copy, a FIFO, a directory, a kept file missing, of
+/// another size, of another blob id, and other bytes under the record's blob id. Each case
+/// starts from a full run's records and kept files; one left as it was is used.
 #[test]
 fn a_record_not_used_is_read_again() {
     let s = three();
     let want = one_run(&s);
-    let blob = |text: &[u8]| git_blob_id(text);
-    let ten = blob(b"%PDF-1.4 ten");
-    // Each case changes the cache of archive 001 (its one member, `ten`, 12 bytes at 44).
-    type Case = (&'static str, Box<dyn Fn(&Cache)>);
-    let rewrite = |f: fn(String) -> String| {
-        Box::new(move |c: &Cache| {
-            let p = c.record(&url("001"));
-            let text = std::fs::read_to_string(&p).unwrap();
-            let new = f(text.clone());
-            assert_ne!(new, text, "the case changed nothing");
-            std::fs::write(&p, new).unwrap();
-        }) as Box<dyn Fn(&Cache)>
-    };
-    let cases: Vec<Case> = vec![
-        (
-            "does not parse",
-            rewrite(|t| t.replacen("jpdf-corpus", "jpdf-carpus", 1)),
-        ),
-        ("no final newline", rewrite(|t| t.trim_end().to_string())),
-        (
-            "blob id not lowercase",
-            rewrite(|t| {
-                let l = t.lines().last().unwrap().to_string();
-                t.replace(
-                    &l,
-                    &l.to_uppercase().replace("001/000010.PDF", "001/000010.pdf"),
-                )
-            }),
-        ),
-        ("pin differs", rewrite(|t| t.replacen("\t", "\t1", 1))),
-        (
-            "one member more",
-            rewrite(|t| {
-                let l = t.lines().last().unwrap().to_string();
-                format!("{t}{l}\n")
-            }),
-        ),
-        (
-            "one member less",
-            rewrite(|t| {
-                let l = t.lines().last().unwrap().to_string();
-                t.replace(&format!("{l}\n"), "")
-            }),
-        ),
-        (
-            "header offset changed",
-            rewrite(|t| t.replace("pdf\t0\t", "pdf\t1\t")),
-        ),
-        (
-            "URL differs",
-            Box::new(|c: &Cache| {
-                std::fs::copy(c.record(&url("002")), c.record(&url("001"))).unwrap();
-            }),
-        ),
-        (
-            "a symbolic link to a good copy",
-            Box::new(|c: &Cache| {
-                let p = c.record(&url("001"));
-                let copy = c.dir.join("good-copy");
-                std::fs::rename(&p, &copy).unwrap();
-                std::os::unix::fs::symlink(&copy, &p).unwrap();
-            }),
-        ),
-        (
-            "a FIFO",
-            Box::new(|c: &Cache| {
-                let p = c.record(&url("001"));
-                std::fs::remove_file(&p).unwrap();
-                let ok = std::process::Command::new("mkfifo")
-                    .arg(&p)
-                    .status()
-                    .unwrap();
-                assert!(ok.success());
-            }),
-        ),
-        (
-            "a directory",
-            Box::new(|c: &Cache| {
-                let p = c.record(&url("001"));
-                std::fs::remove_file(&p).unwrap();
-                std::fs::create_dir_all(p.join("inside")).unwrap();
-            }),
-        ),
-        (
-            "kept file missing",
-            Box::new(move |c: &Cache| {
-                std::fs::remove_file(c.kept(&blob(b"%PDF-1.4 ten"))).unwrap()
-            }),
-        ),
-        (
-            "kept file of another size",
-            Box::new(move |c: &Cache| {
-                std::fs::write(c.kept(&blob(b"%PDF-1.4 ten")), b"%PDF-1.4 ten.").unwrap();
-            }),
-        ),
-        (
-            "kept file of another blob id",
-            Box::new(move |c: &Cache| {
-                std::fs::write(c.kept(&blob(b"%PDF-1.4 ten")), b"%PDF-1.4 TEN").unwrap();
-            }),
-        ),
-        (
-            "other bytes of the same size under the blob id the record carries",
-            Box::new(move |c: &Cache| {
-                let other = b"%PDF-1.4 TEN";
-                std::fs::write(c.kept(&blob(other)), other).unwrap();
-                let p = c.record(&url("001"));
-                let text = std::fs::read_to_string(&p).unwrap();
-                std::fs::write(&p, text.replace(&blob(b"%PDF-1.4 ten"), &blob(other))).unwrap();
-            }),
-        ),
-    ];
-    for (name, change) in &cases {
+    // Each case and the start of the reason the run prints for it (`_` for a space).
+    let cases = "parse:bad_first_line newline:does_not_end upper:line_3:_bad_blob_id \
+                 pin:its_pin_differs more:its_members_differ less:its_members_differ \
+                 header:its_members_differ url:its_URL_differs link:opening_it: \
+                 fifo:not_a_regular_file dir:not_a_regular_file missing:kept_file_ \
+                 size:kept_file_ blob:kept_file_ crc:kept_file_";
+    let u = url("001");
+    for (case, why) in cases.split_whitespace().filter_map(|c| c.split_once(':')) {
         let c = Cache::new("unused", "regress");
-        assert_eq!(published(run(&s, &c, None, None).unwrap()), want, "{name}");
-        change(&c);
+        assert_eq!(published(run(&s, &c, None, None).unwrap()), want, "{case}");
+        spoil(case, &c);
         clear(&s);
-        assert_eq!(published(run(&s, &c, None, None).unwrap()), want, "{name}");
-        assert_eq!(read_archives_of(&s), [url("001")], "{name}");
-        assert!(c.record(&url("001")).is_file(), "{name}: a new record");
+        let (got, said) = run_said(&s, &c);
+        assert_eq!(published(got), want, "{case}");
+        let unused = lines(&said, "record not used: ");
+        let start = format!("record not used: {u}: {}", why.replace('_', " "));
+        assert!(
+            unused.len() == 1 && unused[0].starts_with(&start),
+            "{case}: {said:?}"
+        );
+        let end = match case {
+            "size" => " bytes",
+            "blob" => "another blob id",
+            "crc" => "CRC-32 differs from the central directory's",
+            _ => "",
+        };
+        assert!(unused[0].ends_with(end), "{case}: {said:?}");
+        assert_eq!(
+            lines(&said, "archive read: "),
+            [format!("archive read: {u}")]
+        );
+        assert_eq!(read_archives_of(&s), [url("001")], "{case}");
+        assert!(c.record(&url("001")).is_file(), "{case}: a new record");
         clear(&s);
     }
-    // A record with nothing changed is used: no archive is read.
     let c = Cache::new("used", "regress");
     published(run(&s, &c, None, None).unwrap());
     clear(&s);
     assert_eq!(published(run(&s, &c, None, None).unwrap()), want);
     assert_eq!(read_archives_of(&s), Vec::<String>::new());
-    assert!(c.kept(&ten).is_file());
     clear(&s);
 }
 

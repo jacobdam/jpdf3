@@ -527,7 +527,7 @@ fn to_read(store: &Store, planned: &[Planned]) -> Result<Vec<bool>, String> {
             Ok(Some(_)) => false,
             Ok(None) => true,
             Err(why) => {
-                eprintln!("record not used: {}: {why}", p.url);
+                store.say(format!("record not used: {}: {why}", p.url));
                 store.discard(p)?;
                 true
             }
@@ -747,7 +747,7 @@ pub fn sample_at(
                     p.url
                 )));
             }
-            eprintln!("archive read: {}", p.url);
+            store.say(format!("archive read: {}", p.url));
         }
         let done =
             read_archives(r, store, &planned, &which, jobs, deadline).map_err(Error::Build)?;
@@ -779,7 +779,7 @@ pub fn sample_at(
                     rows.push(c.into_rows());
                 }
                 Err(why) => {
-                    eprintln!("record not used: {}: {why}", p.url);
+                    store.say(format!("record not used: {}: {why}", p.url));
                     store.discard(p).map_err(Error::Build)?;
                     *n = true;
                     again = true;

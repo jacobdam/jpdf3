@@ -69,6 +69,8 @@ pub struct Store {
     dir: PathBuf,
     kept: PathBuf,
     _lock: File,
+    /// Every line [`Store::say`] printed, in order (the tests read them).
+    said: std::sync::Mutex<Vec<String>>,
 }
 
 /// Opens `path` for reading (and with `create`, also for writing, made when missing) with no
@@ -159,7 +161,27 @@ impl Store {
             dir,
             kept,
             _lock: lock,
+            said: std::sync::Mutex::default(),
         })
+    }
+
+    /// Prints `line` on stderr and keeps it for [`Store::said`]: a record not used, an archive
+    /// read, a round's counts (specs/tooling/corpus.md item 10).
+    pub fn say(&self, line: String) {
+        eprintln!("{line}");
+        let mut said = self
+            .said
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        said.push(line);
+    }
+
+    /// The lines [`Store::say`] printed so far.
+    pub fn said(&self) -> Vec<String> {
+        self.said
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The record's path: a name from the archive's URL, so two sources never share one.
