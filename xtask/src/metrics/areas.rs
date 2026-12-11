@@ -26,6 +26,9 @@ pub struct Row {
     pub chain: Option<(u64, u64)>,
 }
 
+/// Per area, `Row::chain`'s (length, end).
+pub type Deepest = BTreeMap<String, (u64, u64)>;
+
 /// The area of an issue: `X` of its one `area:X` label (`X` not empty), else `NO_AREA`.
 pub fn area_of(labels: &[&str]) -> String {
     let mut it = labels
@@ -116,7 +119,7 @@ pub fn rows(
 /// issue up its links until an issue with no line (or one not listed: the root), counting every
 /// issue once; a link back to an issue already on the walk (an edit made a cycle) ends it. Each
 /// walk is at most the list's length, so the whole is quadratic in at most `LIST_LIMIT` issues.
-pub fn chains(text: &str) -> Result<(BTreeMap<String, (u64, u64)>, bool), String> {
+pub fn chains(text: &str) -> Result<(Deepest, bool), String> {
     let what = "follow-ups.json";
     let v = parse_list(text, what)?;
     let list = array(&v, what)?;
@@ -129,7 +132,7 @@ pub fn chains(text: &str) -> Result<(BTreeMap<String, (u64, u64)>, bool), String
             links.insert(n, (p, area_of(&label_names(i))));
         }
     }
-    let mut deepest: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut deepest = Deepest::new();
     for (&end, (_, area)) in &links {
         let mut seen = BTreeSet::from([end]);
         let mut cur = end;
