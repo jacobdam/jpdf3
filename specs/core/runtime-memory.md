@@ -137,7 +137,7 @@ one byte less:
   `charge_output`'s copy of 10 bytes needs 10 (9: the buffer is kept, capacity 100).
 - jpdf-cli: 2 arguments need 48 bytes (2 × 24), through `start`; a refused checkpoint before
   any chunk read ends the open there (`a_refusal_at_any_chunk_read_is_the_memory_limit`); the
-  chunks' copies are charged in jpdf-syntax (specs/core/file-bytes.md, its boundary tests).
+  chunks' copies are charged in jpdf-syntax (`FileBytes::supply`, specs/core/file-bytes.md).
   Each failure message built from values
   needs exactly its length in bytes, in one charge (26 messages on Unix, 24 elsewhere,
   `every_message_needs_its_length_exactly`; `info`'s output-write failure, the run's last

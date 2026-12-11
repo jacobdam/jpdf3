@@ -10,7 +10,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use jpdf_engine::SupplyError;
-use jpdf_engine::{CHUNK, ChunkSet, Document, EngineError, FileBytes, Limits, Opening, Step};
+use jpdf_engine::{CHUNK, Document, EngineError, FileBytes, Limits, Opening, Step};
 
 use crate::{Failure, mem, usage};
 
@@ -18,13 +18,15 @@ use crate::{Failure, mem, usage};
 /// length holds: the file got shorter after its size was read.
 pub(crate) const SHRANK: &str = "the file shrank while it was read";
 
-/// The fewest chunks the store holds after the first answer: every chunk of the file (ADR 0045
-/// point 11: a file may be supplied whole). Each run starts the open over until ADR 0045 tasks
+/// The fewest chunks the store holds after the first answer: every chunk of the file. ADR 0045
+/// point 11 lets a small file be supplied whole; supplying every file whole, up to
+/// `max_file_size`, is an interim choice past that (specs/cli/jpdf-cli.md, Reading FILE step
+/// 4). Each run starts the open over until ADR 0045 tasks
 /// 11 and 12 (#1161, #1162) give it commit points, and a rerun after the open has parsed large
 /// objects costs their time again and, under libmalloc, OS memory: #1260 measured a 64 MiB
 /// floor on the limits harness at 500 MiB past the 2 GiB ceiling (specs/cli/jpdf-cli.md,
-/// Reading FILE step 4). So an open runs twice (the first run stops at once, at the
-/// `startxref` window) and costs what reading the file whole cost. The doubling above the
+/// Reading FILE step 4). So an open of a non-empty file runs twice (the first run stops at
+/// once, at the `startxref` window) and costs what reading the file whole cost. The doubling above the
 /// floor is tested at lower floors, for when the open can resume.
 pub(crate) const READ_AHEAD_FLOOR: usize = usize::MAX;
 
@@ -66,7 +68,14 @@ pub(crate) fn open_counting(
             } => {
                 opening = next;
                 let ahead = Ahead { held, floor };
-                held = answer(path, source, &mut opening, &chunks, ahead, &mut buf)?;
+                held = answer(
+                    path,
+                    source,
+                    &mut opening,
+                    chunks.as_slice(),
+                    ahead,
+                    &mut buf,
+                )?;
                 answers = answers.saturating_add(1);
             }
         }
@@ -80,23 +89,23 @@ pub(crate) struct Ahead {
     pub(crate) floor: usize,
 }
 
-/// Supplies every chunk `chunks` names, then reads ahead: the chunks not held after the last
+/// Supplies every chunk `named` (a `NeedData`'s chunks, ascending), then reads ahead: the chunks not held after the last
 /// one named, ascending, then those from chunk 0, until this answer has supplied
 /// `max(named, held, floor - held)` chunks or none is left. So each answer at least doubles
 /// the chunks held and brings them to at least the floor (or holds them all), and an open
-/// takes at most `1 + ceil(log2(chunk count / floor))` answers, 1 when the file has at most
-/// `floor` chunks (specs/cli/jpdf-cli.md, Reading FILE step 4). The number of chunks held
+/// takes at most `1 + ceil(log2(ceil(chunk count / floor)))` answers for a positive floor: 1
+/// when the file has at most `floor` chunks, none for an empty file (its open reads no chunk)
+/// (specs/cli/jpdf-cli.md, Reading FILE step 4). The number of chunks held
 /// after it is returned.
 pub(crate) fn answer(
     path: &Path,
     source: &mut (impl Read + Seek),
     opening: &mut Opening,
-    chunks: &ChunkSet,
+    named: &[usize],
     ahead: Ahead,
     buf: &mut [u8; CHUNK],
 ) -> Result<usize, Failure> {
     let Ahead { held, floor } = ahead;
-    let named = chunks.as_slice();
     let want = named.len().max(held).max(floor.saturating_sub(held));
     let mut supplied = 0usize;
     for &index in named {

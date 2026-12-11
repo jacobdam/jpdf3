@@ -11,12 +11,19 @@ use jpdf_testgen::{HEADER, classic_pdf, page_tree};
 use super::{Ahead, READ_AHEAD_FLOOR, SHRANK, answer, open, open_counting};
 
 /// An in-memory file that records the start of every chunk read (each supply seeks once) and
-/// can fail its reads: `fail` is the error kind of the read call at that 0-based position.
+/// the furthest byte any read reached, and can misbehave: `fail` is the error kind of the read
+/// call at that 0-based position, `piece` the most bytes one read call returns (so a chunk
+/// takes several calls and a failure can come after part of it), `seek_fail` the error kind of
+/// every seek, and `eof_chunk` a chunk whose reads meet the end of the file at once.
 struct Recorded {
     file: Cursor<Vec<u8>>,
     starts: Vec<u64>,
+    end: u64,
     calls: usize,
     fail: Option<(usize, io::ErrorKind)>,
+    piece: usize,
+    seek_fail: Option<io::ErrorKind>,
+    eof_chunk: Option<usize>,
 }
 
 impl Recorded {
@@ -24,8 +31,12 @@ impl Recorded {
         Self {
             file: Cursor::new(file),
             starts: Vec::new(),
+            end: 0,
             calls: 0,
             fail: None,
+            piece: usize::MAX,
+            seek_fail: None,
+            eof_chunk: None,
         }
     }
 
@@ -46,15 +57,29 @@ impl Read for Recorded {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let call = self.calls;
         self.calls = self.calls.saturating_add(1);
-        match self.fail {
-            Some((at, kind)) if at == call => Err(io::Error::from(kind)),
-            _ => self.file.read(buf),
+        if let Some((at, kind)) = self.fail
+            && at == call
+        {
+            return Err(io::Error::from(kind));
         }
+        let at = usize::try_from(self.file.position()).expect("small");
+        if self.eof_chunk == Some(at / CHUNK) {
+            return Ok(0);
+        }
+        let n = buf.len().min(self.piece);
+        let got = self
+            .file
+            .read(buf.get_mut(..n).expect("within the buffer"))?;
+        self.end = self.end.max(self.file.position());
+        Ok(got)
     }
 }
 
 impl Seek for Recorded {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        if let Some(kind) = self.seek_fail {
+            return Err(io::Error::from(kind));
+        }
         let at = self.file.seek(pos)?;
         self.starts.push(at);
         Ok(at)
@@ -230,7 +255,7 @@ fn the_read_ahead_wraps_and_skips_held_chunks() {
             Path::new("x.pdf"),
             &mut source,
             &mut opening,
-            &chunks,
+            chunks.as_slice(),
             Ahead { held: 2, floor },
             &mut buf,
         );
@@ -243,69 +268,145 @@ fn the_read_ahead_wraps_and_skips_held_chunks() {
     }
 }
 
-/// An interrupted read is retried (#971), first or after a part of a chunk was read: the open
-/// answers as without it. Any other error kind ends the open as `cannot read`, with its text.
+/// The read-ahead starts after the last chunk named, not at chunk 0 (S1.5 of PR #1434): of six
+/// chunks, 0 and 5 held, chunk 3 named, floor 1, the answer reads 3 and then 4.
+#[test]
+fn the_read_ahead_starts_after_an_interior_chunk() {
+    let file = vec![b'x'; 6 * CHUNK];
+    let store = FileBytes::new(file.len() as u64, &Limits::default()).expect("within the limit");
+    let mut opening = Opening::new(store, &Limits::default()).expect("within the limit");
+    for i in [0, 5] {
+        let span = opening.chunk_span(i).expect("a chunk");
+        opening.supply(i, &file[span]).expect("supplied");
+    }
+    let mut source = Recorded::new(file.clone());
+    let mut buf = [0u8; CHUNK];
+    let got = answer(
+        Path::new("x.pdf"),
+        &mut source,
+        &mut opening,
+        &[3],
+        Ahead { held: 2, floor: 1 },
+        &mut buf,
+    );
+    assert_eq!(got.map_err(|f| f.message), Ok(4));
+    assert_eq!(source.chunks(), [3, 4]);
+}
+
+/// The one-page file read in pieces of 100 bytes, so each chunk takes several read calls.
+fn in_pieces(file: &[u8]) -> Recorded {
+    let mut source = Recorded::new(file.to_vec());
+    source.piece = 100;
+    source
+}
+
+/// What `open` answers for `source` (declared `len` bytes), as an exit code and a message.
+fn failure(source: &mut Recorded, len: usize) -> (u8, String) {
+    match open(Path::new("x.pdf"), source, len, &Limits::default()) {
+        Err(f) => (f.code, f.message.into_owned()),
+        Ok(doc) => panic!("opened {} pages", doc.page_count()),
+    }
+}
+
+/// An interrupted read is retried (#971), first or after part of a chunk was read (read calls
+/// of 100 bytes, so calls 1 and 2 come after progress): the open answers as without it. Any
+/// other error kind, first or after progress, ends the open as `cannot read` with its text, at
+/// that call.
 #[test]
 fn an_interrupted_read_is_retried_and_another_error_is_cannot_read() {
     let file = jpdf_testgen::minimal_pdf(1);
-    for at in [0, 1] {
-        let mut source = Recorded::new(file.clone());
+    assert!(file.len() > 300, "a chunk takes several calls");
+    for at in [0, 1, 2] {
+        let mut source = in_pieces(&file);
         source.fail = Some((at, io::ErrorKind::Interrupted));
         assert_eq!(
             opened(&mut source, READ_AHEAD_FLOOR).0.page_count(),
             1,
             "interrupted at {at}"
         );
+        assert!(source.calls > at + 1, "the call after it ran: {at}");
     }
+    let blocked = format!(
+        "cannot read \"x.pdf\": {}",
+        io::Error::from(io::ErrorKind::WouldBlock)
+    );
+    for at in [0, 1, 2] {
+        let mut source = in_pieces(&file);
+        source.fail = Some((at, io::ErrorKind::WouldBlock));
+        assert_eq!(
+            failure(&mut source, file.len()),
+            (2, blocked.clone()),
+            "at {at}"
+        );
+        assert_eq!(source.calls, at + 1, "no read after the error: {at}");
+    }
+}
+
+/// A seek that fails is `cannot read` with its text, and nothing is read after it (S1.6 of
+/// PR #1434).
+#[test]
+fn a_failed_seek_is_cannot_read() {
+    let file = jpdf_testgen::minimal_pdf(1);
     let mut source = Recorded::new(file.clone());
-    source.fail = Some((0, io::ErrorKind::WouldBlock));
-    let len = source.len();
-    match open(Path::new("x.pdf"), &mut source, len, &Limits::default()) {
-        Err(f) => assert_eq!(
-            (f.code, f.message.into_owned()),
-            (
-                2,
-                format!(
-                    "cannot read \"x.pdf\": {}",
-                    io::Error::from(io::ErrorKind::WouldBlock)
-                )
-            )
-        ),
-        Ok(doc) => panic!("opened {} pages", doc.page_count()),
-    }
+    source.seek_fail = Some(io::ErrorKind::PermissionDenied);
+    let want = format!(
+        "cannot read \"x.pdf\": {}",
+        io::Error::from(io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(failure(&mut source, file.len()), (2, want));
+    assert_eq!(source.calls, 0);
 }
 
 /// A file shorter than its declared length (it shrank after `fstat`): a chunk read that meets
 /// the end first is `cannot read "FILE": the file shrank while it was read`, exit 2, whichever
-/// chunk it is. A file longer than declared (it grew) is read at the declared length.
+/// chunk it is: a named one (cut by 1 byte, a chunk, all but 1 byte) or one the read-ahead
+/// adds (chunk 1 of `far_apart` at floor 1, read ahead after chunk 0, S1.6 of PR #1434).
 #[test]
 fn a_file_that_shrank_is_cannot_read() {
     let file = far_apart();
+    let shrank = (2, format!("cannot read \"x.pdf\": {SHRANK}"));
     for cut in [1, CHUNK, file.len() - 1] {
-        let short = file.get(..file.len() - cut).expect("shorter").to_vec();
-        let mut source = Recorded::new(short);
-        match open(
-            Path::new("x.pdf"),
-            &mut source,
-            file.len(),
-            &Limits::default(),
-        ) {
-            Err(f) => assert_eq!(
-                (f.code, f.message.into_owned()),
-                (2, format!("cannot read \"x.pdf\": {SHRANK}")),
-                "cut {cut}"
-            ),
-            Ok(doc) => panic!("cut {cut}: opened {} pages", doc.page_count()),
-        }
+        let mut source = Recorded::new(file.get(..file.len() - cut).expect("shorter").to_vec());
+        assert_eq!(failure(&mut source, file.len()), shrank, "cut {cut}");
     }
-    let mut grown = file.clone();
-    grown.extend_from_slice(b"% appended after the size was read\n");
-    let mut source = Recorded::new(grown);
-    let doc = open(
+    let mut source = Recorded::new(file.clone());
+    source.eof_chunk = Some(1);
+    let got = open_counting(
         Path::new("x.pdf"),
         &mut source,
         file.len(),
         &Limits::default(),
+        1,
     );
-    assert_eq!(doc.map(|d| d.page_count()).map_err(|f| f.message), Ok(1));
+    assert_eq!(
+        got.map(|(d, _)| d.page_count())
+            .map_err(|f| (f.code, f.message.into_owned())),
+        Err(shrank)
+    );
+    assert_eq!(source.chunks(), [39, 40, 0, 1], "chunk 1 is the read-ahead");
+}
+
+/// No read passes the declared length (S1.4 of PR #1434): a file that grew after `fstat` is read
+/// to exactly its declared length, the bytes after it never, and the same holds for a file of
+/// exactly that length.
+#[test]
+fn no_read_passes_the_declared_length() {
+    let file = jpdf_testgen::minimal_pdf(1);
+    let mut grown = file.clone();
+    grown.extend_from_slice(b"% appended after the size was read\n");
+    for source in [file.clone(), grown] {
+        let mut source = Recorded::new(source);
+        let doc = open(
+            Path::new("x.pdf"),
+            &mut source,
+            file.len(),
+            &Limits::default(),
+        );
+        assert_eq!(doc.map(|d| d.page_count()).map_err(|f| f.message), Ok(1));
+        assert_eq!(
+            source.end,
+            file.len() as u64,
+            "read to the declared length only"
+        );
+    }
 }

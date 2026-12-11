@@ -209,20 +209,25 @@ Reading FILE (#77), in order:
    last one named, in ascending order, then those from chunk 0, until it has supplied
    `max(chunks named, chunks held before it, floor − chunks held before it)` or every chunk is
    held. So the first answer brings the store to the floor or the whole file, each answer at
-   least doubles the chunks held, and an open takes at most
-   `1 + ceil(log2(chunk count / floor))` answers, each followed by one rerun. The bound is on
+   least doubles the chunks held, and an open of a non-empty file takes at most
+   `1 + ceil(log2(ceil(chunk count / floor)))` answers for a positive floor (1 when the file
+   has at most `floor` chunks), each followed by one rerun; an empty file has no chunk, so its
+   one run reads nothing and it takes no answer. The bound is on
    the reruns, not on the bytes read: the read-ahead reads chunks the open may never need, and
    every chunk is read at most once.
    **The floor is the whole file** (`READ_AHEAD_FLOOR` = `usize::MAX` chunks) until the open
-   can resume: the first run stops at once at the `startxref` window, the answer supplies every
-   chunk, and the second run is the open with every chunk held. So `info` reads the whole file,
-   once, and costs what it did before #1260 (ADR 0045 point 11: a file may be supplied whole);
-   the unit tests run the doubling at floors of 1 and 8 chunks.
+   can resume: for a non-empty file the first run stops at once at the `startxref` window, the
+   answer supplies every chunk, and the second run is the open with every chunk held. So
+   `info` reads the whole file, once, and costs what it did before #1260. ADR 0045 point 11
+   lets a small file be supplied whole; supplying every file whole, up to `max_file_size`, is
+   an interim choice past that, which the measurements below support, until #1435 lowers the
+   floor. The unit tests run the doubling at floors of 1 and 8 chunks.
    **Why** (#1260, measured with `cargo xtask limits` on the Mac mini, macOS 26.5.1, against
    main 2f1719bd on the same machine, whose 15 cases all pass at 64 and 500 MiB): a rerun
    after the open has parsed large objects costs that parse's time again, and libmalloc keeps
-   the memory each earlier run freed, which the macOS footprint counts. Counted peaks stayed
-   within 0.2 MB of main's in every run below.
+   the memory each earlier run freed, which the macOS footprint counts. In the doubling, factor
+   and 64 MiB floor runs below, every case's counted peak but `memory-cap`'s stayed within
+   0.2 MB of main's (`memory-cap`'s: last item).
    - Doubling alone (floor 1, about 11 answers for 1024 chunks), at 64 MiB: 7 of 15 cases
      `over_footprint` (`many-small` 1539 MB against main's 739 MB, `cache-history` 1001 MB
      against 331 MB), times 1.5 to 3.5 times main's (`cache-history` 2230 ms against 647 ms).
@@ -237,10 +242,13 @@ Reading FILE (#77), in order:
      against 3177 ms).
    - The whole file at the first answer (this floor), at 64 and 500 MiB: every case passes,
      times within 10 % of main's, footprints within 1 % of main's (`cache-history` at 500 MiB
-     20 % below), counted peaks 49 KB (64) and 385 KB (500) above main's: the store's entry per
-     chunk. `memory-cap`'s counted peak rose from about 2 KB to about 0.99 MB, under its
-     baseline's tolerance (`B + B / 10 + 1 MiB`): its refusal now comes at a chunk's copy once
-     1 MiB of chunks is held, where main refused the whole file's buffer at once.
+     20 % below), every counted peak but `memory-cap`'s 49 KB (64) and 385 KB (500) above
+     main's: each chunk is now an allocation of its own (`FileBytes::supply`'s copy and its
+     `Arc`) where `from_vec`'s chunks shared one buffer, and the first `NeedData` adds the read
+     log. `memory-cap`'s counted peak rose from about 2 KB to about 0.99 MB (994 632 bytes at
+     64 MiB, 985 737 at 500), under its baseline's tolerance (`B + B / 10 + 1 MiB`): chunks are
+     supplied until a copy would pass the 1 MiB soft cap, where main refused the whole file's
+     buffer at once.
 
    Lowering the floor waits for #1161 and #1162 (#1435), measured the same way at both sizes.
 5. **I/O errors.** A chunk read that meets the end of the file first (the file shrank after
@@ -388,7 +396,9 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   string); without a global budget, resolving them rescans the same bytes and time grows
   quadratically.
 
-Memory: the CLI reserves exactly the file size before reading (no doubling); xref entries are
+Memory: the CLI holds the file as the store's 64 KiB chunks, each copied once from a stack
+buffer and charged as it is supplied (Reading FILE; a refused copy ends the open with some
+chunks held, never the file whole); xref entries are
 packed into a sorted `Vec` of 12-byte records (newest entry per object number); the stored
 trailer keeps one usable `/Root`, from the newest trailer only (ADR 0039 point 3), and one usable `/Size`, from the newest trailer in the `/Prev` chain that has one (#78; at most 2 entries, since #109); the
 page-tree walk keeps at most one uncached parsed object alive. Since #107 the resolve cache
@@ -645,8 +655,8 @@ Same on Linux and macOS. Not shipped in the apps.
 ## Performance
 `info` on the smoke corpus must stay far below the judge's 20 s limit. It reads each chunk the
 open asks for, and those the read-ahead adds, at most once (today every chunk, once: the
-floor is the whole file), and runs the open at most `2 + ceil(log2(chunk count / floor))`
-times, twice today (Reading FILE step 4), each run repeating the open up to its first missing
+floor is the whole file), and runs the open at most `2 + ceil(log2(ceil(chunk count /
+floor)))` times for a non-empty file, twice today (Reading FILE step 4), each run repeating the open up to its first missing
 chunk; the walk resolves only the catalog, the page-tree root and its kids, plus, one hop each, the root's
 indirect `/Kids`, a kid's indirect `/Type`, and an untyped kid's indirect `/Kids` (#555).
 Each is resolved after the handle to the dictionary holding it is dropped, so the walk still
@@ -662,8 +672,11 @@ holds at most one uncached parsed object.
   floor))` answers, every chunk read once, the answer `open_vec`'s),
   `the_read_ahead_wraps_and_skips_held_chunks`,
   `an_interrupted_read_is_retried_and_another_error_is_cannot_read`,
-  `a_file_that_shrank_is_cannot_read` (cut by 1 byte, a chunk and all but 1 byte; a file that
-  grew is read at its declared length).
+  `the_read_ahead_starts_after_an_interior_chunk`, `a_failed_seek_is_cannot_read`,
+  `a_file_that_shrank_is_cannot_read` (cut by 1 byte, a chunk and all but 1 byte, and an end
+  met in a read-ahead chunk), `no_read_passes_the_declared_length` (a file that grew, and one
+  at its length, are read to exactly the declared length). The fixture can return short reads,
+  so the I/O errors come first and after part of a chunk.
 - `tools/jpdf-cli/tests/memory.rs` and the `mem.rs` unit tests: the Environment variables
   (specs/core/allocator.md, Tests).
 - `tools/jpdf-cli/tests/cli.rs`: every contract command with valid flags exits 3; argument errors

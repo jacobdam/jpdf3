@@ -126,7 +126,8 @@ any chunk is held (`from_vec` and `whole` at the limit pass, one byte more is
 **Memory.** New allocations, each through `jpdf-mem`:
 - `whole`: one copy of the file, chunk by chunk (with its `Arc` and map entry per chunk). Only
   `parse(&[u8])`, `open(&[u8])` and `Document::open_slice(&[u8])` make it, for a caller that keeps its
-  own bytes; jpdf-cli uses `open_vec`.
+  own bytes; jpdf-cli used `open_vec` until #1260 and now supplies chunks to `FileBytes::new`'s
+  empty store (specs/cli/jpdf-cli.md, Reading FILE).
 - `from_vec`: the buffer's `Arc` and one map entry per chunk, no copy of the bytes.
 - Cross-chunk reads: a token's regular run, a record, the 2 bytes before `endstream`, the
   `startxref` window, a table record's 21 bytes, a stream's data from `stream_data`. Each is
@@ -210,7 +211,9 @@ Hand mutants (each fails the test named): `read_xref_stm` without its `NeedData`
 (the resolve, stream data and report tests); `resolve_for_report` restoring before it resets the flag (`a_report_read…`).
 
 `engine_open` (fuzz/fuzz_targets/engine_open.rs, specs/tooling/fuzz.md) now opens through
-`Document::open_vec`, so the fuzzer reaches the shared-buffer store jpdf-cli uses.
+`Document::open_vec`, so the fuzzer reaches the engine's full-store path (the shared-buffer
+store jpdf-cli used until #1260); it starts with every chunk held, so it reaches neither a
+`NeedData` nor a supply, which tools/jpdf-cli/src/supply_tests.rs covers for the CLI.
 
 Changed assertions: `every_allocation_site_is_a_charge` (crates/jpdf-syntax/src/mem_tests.rs)
 counts 4 more charges for the store's one chunk; `least_room`/`assert_boundary` there and
