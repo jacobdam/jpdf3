@@ -140,12 +140,12 @@ them.
    with no cap term; task 2 adds "at most the cap in chunks minus the chunks the segment has
    read" and its refusal. The scan also makes a commit point at least once per batch while it
    passes bytes between values (a comment line, whitespace, junk it skips), at the position it
-   would resume from. A commit point inside a comment's line keeps that it is inside the
-   comment until the line's end (the scan's `floor`, specs/core/rebuild.md item 2), so a rerun
-   from it finds no header the run with every chunk held would not (P30): `shared-body` holds
-   such headers on one comment line. So a top-level comment never makes one segment: the
-   `rebuild-` cases, `nested-strings`, `shared-body` and `stacked-prev` keep their results
-   under the cap (invariant (1)).
+   would resume from. A commit point inside a comment's line keeps a flag that it is inside the
+   comment, and the rerun moves `floor` to the line's end when it finds it (specs/core/rebuild.md
+   item 2), so a rerun from it finds no header the run with every chunk held would not (P30):
+   `shared-body` holds such headers on one comment line. So a top-level comment never makes one
+   segment: the `rebuild-` cases, `nested-strings`, `shared-body` and `stacked-prev` keep their
+   results under the cap (invariant (1)).
 2. **The page tree walk (#1162)** keeps one node per segment, as ADR 0045 point 6 says, so
    `max-per-object` and `dense-kids` at 500 MiB keep opening under the cap.
 3. **A new reader `open` runs** before task 2 lands reads within invariant (1), or names its
