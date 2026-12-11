@@ -905,10 +905,16 @@ impl<'a, 'b> Lexer<'a, 'b> {
         Ok(out)
     }
 
-    /// Copies the plain bytes of a literal string from the position (none of `(`, `)`, `\` and
-    /// CR, each of which stands for itself) to `out` as one span, steps over them and charges
-    /// them (#1456: byte by byte, the budget's bookkeeping took nearly all of the time of a
-    /// 16 MiB string). The caller has peeked a plain byte and run `check_string` on `out`.
+    /// Takes the plain bytes of a literal string from the position (none of `(`, `)`, `\` and
+    /// CR, each of which stands for itself) a span at a time (#1456: byte by byte, the budget's
+    /// bookkeeping took nearly all of the time of a 16 MiB string). The caller has peeked a
+    /// plain byte and run `check_string` on `out`.
+    ///
+    /// A span only fills the room `out` already has, so it allocates nothing: it is copied,
+    /// stepped over and charged, with no failure point between. A plain byte that finds `out`
+    /// full is taken as the byte loop takes it, charged and then pushed, so `out` grows only
+    /// there, by the push's doubling, with that byte already charged when a growth is refused:
+    /// every growth and its refusal are the byte loop's (S1.1 of PR #1458).
     ///
     /// The span ends where the byte loop's next check would first fail: with `out` holding `L`
     /// bytes and `U` bytes lexed, the check before span byte `j` sees `L + j` and `U + j`, so
@@ -922,6 +928,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             .saturating_add(1)
             .saturating_sub(out.len())
             .min(self.budget.remaining().saturating_add(1))
+            .min(out.capacity().saturating_sub(out.len()))
             .min(PLAIN_SPAN);
         let from = self.pos.saturating_sub(self.run_start);
         let held = self.run.get(from..).unwrap_or_default();
@@ -932,12 +939,12 @@ impl<'a, 'b> Lexer<'a, 'b> {
             .unwrap_or(held.len());
         let span = held.get(..n).unwrap_or(held);
         if span.is_empty() {
-            // `peek` leaves the run holding the position, so this is not reached; were it, the
-            // peeked byte alone, as the byte loop takes it, keeps the loop going.
+            // `out` is full (or, not reached, since `peek` leaves the run holding the
+            // position, the run is empty): the peeked byte as the byte loop takes it.
             self.bump();
             return mem::push(out, peeked);
         }
-        mem::extend_as_pushed(out, span)?;
+        mem::extend_from_slice(out, span)?;
         self.pos = self.pos.saturating_add(span.len());
         self.budget.charge(span.len());
         Ok(())

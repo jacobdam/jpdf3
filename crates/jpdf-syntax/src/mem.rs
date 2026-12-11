@@ -74,25 +74,6 @@ pub(crate) fn extend_from_slice<T: Copy>(v: &mut Vec<T>, s: &[T]) -> Result<(), 
     meter().try_extend_from_slice(v, s).map_err(refused)
 }
 
-/// Appends `s` with `v` grown as one `push` per element would grow it: by doubling its capacity
-/// (from the smallest non-zero one), each step admitted, until `s` fits. So the buffer ends at
-/// the capacity the pushes would reach, never past it: `extend_from_slice` grows to
-/// `max(len + s.len(), 2 × capacity)`, which a span that doesn't start at a power of two puts off
-/// the doubling sequence (#1456: a 32 MiB − 4096 string then held more than its 32 MiB buffer).
-pub(crate) fn extend_as_pushed<T: Copy>(v: &mut Vec<T>, s: &[T]) -> Result<(), SyntaxError> {
-    charged();
-    let m = meter();
-    loop {
-        let spare = v.capacity().saturating_sub(v.len());
-        if spare >= s.len() {
-            break;
-        }
-        // One more than the spare room: the capacity doubles, as a push into a full buffer's.
-        m.try_reserve(v, spare.saturating_add(1)).map_err(refused)?;
-    }
-    m.try_extend_from_slice(v, s).map_err(refused)
-}
-
 pub(crate) fn boxed<T>(x: T) -> Result<Box<T>, SyntaxError> {
     charged();
     meter().try_box(x).map_err(refused)

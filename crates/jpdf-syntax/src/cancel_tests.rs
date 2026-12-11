@@ -215,19 +215,41 @@ fn checks_of_slice(src: &[u8]) -> usize {
     signal.checks.load(SeqCst)
 }
 
-/// #1456: a literal string's plain bytes are copied a span of at most 64 KiB (`PLAIN_SPAN`)
-/// at a time, and each span is checked, so the cancel signal (and the memory checkpoint with
-/// it) runs at least once per 64 KiB of a plain run, also on a slice input, where the run held
-/// is the whole slice: `n` plain bytes take `ceil(n / 65 536)` spans, one check each, so
-/// against a 1-byte string a string of `n` bytes takes `ceil(n / 65 536) − 1` more checks. A
-/// span of 65 537 bytes or more fails at 65 537 and 196 609.
+/// The iterations of the literal string loop over `n` plain bytes (#1456): a byte that finds
+/// the buffer full is pushed, which doubles the capacity (to at least 8); otherwise one span
+/// fills the room left, at most 64 KiB of it.
+fn plain_iterations(n: usize) -> usize {
+    let (mut len, mut cap, mut iterations) = (0_usize, 0_usize, 0_usize);
+    while len < n {
+        let step = if cap == len {
+            cap = cap.saturating_mul(2).max(8);
+            1
+        } else {
+            cap.saturating_sub(len)
+                .min(64 * 1024)
+                .min(n.saturating_sub(len))
+        };
+        len = len.saturating_add(step);
+        iterations = iterations.saturating_add(1);
+    }
+    iterations
+}
+
+/// #1456: a literal string's plain bytes are taken a span of at most 64 KiB (`PLAIN_SPAN`) at a
+/// time, and each span is checked, so the cancel signal (and the memory checkpoint with it)
+/// runs at least once per 64 KiB of a plain run, also on a slice input, where the run held is
+/// the whole slice. One check per iteration: against a 1-byte string, a string of `n` bytes
+/// takes `plain_iterations(n) − 1` more checks. The lengths put the span bound to the test:
+/// after the push at 131 072 bytes 131 071 bytes of room are left, so 196 609 and 196 610 bytes
+/// end one byte either side of a 64 KiB span, and 262 144 bytes need two spans. `PLAIN_SPAN`
+/// at 65 535, 65 537 or `usize::MAX` fails it.
 #[test]
 fn a_plain_run_is_checked_once_per_64_kib_span() {
     let plain = |n: usize| [&b"("[..], &vec![b'p'; n], b")"].concat();
     let one = checks_of_slice(&plain(1));
-    for n in "65536 65537 131072 196608 196609".split(' ') {
+    for n in "65536 131072 196609 196610 262144 300000".split(' ') {
         let n: usize = n.parse().expect("a number");
         let extra = checks_of_slice(&plain(n)) - one;
-        assert_eq!(extra, n.div_ceil(64 * 1024) - 1, "{n}");
+        assert_eq!(extra, plain_iterations(n) - 1, "{n}");
     }
 }

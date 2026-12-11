@@ -971,7 +971,7 @@ fn string_room_stops_a_long_string_at_the_byte_loops_count() {
 
 /// #1456: the bytes that end a span read as before (ISO 32000-2 §7.3.4.2): CR LF and a lone CR
 /// as LF, a nested pair of parentheses, escapes and a line continuation, the first two right
-/// after runs of plain bytes that cross the 64 KiB span boundary.
+/// after runs of plain bytes of 65 535 and 65 537 bytes, one byte either side of 64 KiB.
 #[test]
 fn a_long_string_with_specials_after_its_spans_decodes_as_before() {
     let a = vec![b'a'; 65_535];
@@ -998,8 +998,8 @@ fn a_long_string_with_specials_after_its_spans_decodes_as_before() {
 
 /// #1456: a string's buffer grows as one push per byte grew it, by doubling, also when a span
 /// starts off a power of two: `abc)` (4 bytes, the last an escape) and then 200 000 plain bytes
-/// end at a capacity of 2^18, the power of two over 200 004; growing to `len + span` would have
-/// put it at 65 540 × 4 = 262 160.
+/// end at a capacity of 2^18, the power of two over 200 004; a span that grew the buffer for
+/// itself (`extend_from_slice`, to `len + span`) would have put it at 65 540 × 4 = 262 160.
 #[test]
 fn a_long_strings_buffer_doubles_as_the_byte_loops_did() {
     let src = [&b"(abc\\)"[..], &vec![b'p'; 200_000], b")"].concat();

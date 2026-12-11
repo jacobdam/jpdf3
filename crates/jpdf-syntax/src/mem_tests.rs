@@ -509,12 +509,10 @@ fn every_allocation_site_is_a_charge() {
         1,
         "generation"
     );
-    // One decoded byte is one push, on every path that produces one, except a literal string's
-    // run of plain bytes, which is one copy (#1456): `ab` is one charge, and in `a\r\nb` each
-    // of `a` and `b` is one.
+    // One decoded byte is one push, on every path that produces one.
     let limits = Limits::default();
     for (src, pushes) in [
-        (&b"(ab)"[..], 1),
+        (&b"(ab)"[..], 2),
         (b"(\\n\\101\\q)", 3),
         (b"(\\r\\t\\b\\f)", 4),
         (b"(a\r\nb)", 3),
@@ -1001,4 +999,56 @@ fn the_compressed_resolve_propagates_a_refusal() {
         [true, true],
         "refusals before and after the table's entry"
     );
+}
+
+/// #1456 (S1.1 of PR #1458): a literal string's buffer grows at the plain byte that finds it
+/// full, after that byte is charged, as one push per byte did, also inside a run copied a span
+/// at a time. A string of 5000 plain bytes on a slice, with room for every growth but the one
+/// from 4096 to 8192 bytes: the memory error, with the `(` and 4097 string bytes lexed, so a
+/// retry in the same job pays for them. Copying a span before charging it, and growing for the
+/// span as a whole, left 1 byte lexed. With the room lifted the whole string parses.
+#[test]
+fn a_refused_string_growth_leaves_its_bytes_charged() {
+    let gauge = fake();
+    let src = [&b"("[..], &b"x".repeat(5000), b")"].concat();
+    let limits = Limits::default();
+    let parse = |room: usize| {
+        gauge.set_room(room);
+        let budget = LexBudget::new(src.len(), &limits);
+        let r = Parser::new(&src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
+        (r.map(|_| ()), budget.used())
+    };
+    assert_eq!(parse(4095), (Err(MEMORY), 1 + 4097));
+    assert_eq!(parse(usize::MAX), (Ok(()), src.len()));
+}
+
+/// #1456 (S1.4 of PR #1458): a long string's spans are in the resolve's record, which a cached
+/// object's replay charges to a later job (specs/core/resolve-cache.md item 2), as its bytes
+/// were byte by byte: the record of a 140 000-byte string has the events of a 1-byte one, with
+/// 139 999 more bytes lexed in them. A span charged to the job's count but not to the record
+/// would leave the two totals equal.
+#[test]
+fn a_long_strings_spans_are_in_its_record() {
+    let lexed_in = |e: &Event| match *e {
+        Event::Lexed(n) | Event::Checked(n) => n,
+        _ => 0,
+    };
+    let record = |n: usize| {
+        let data = file(&[&[&b"("[..], &b"p".repeat(n), b")"].concat()]);
+        let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+        doc.resolve(obj(1)).unwrap();
+        let events = doc
+            .state()
+            .cached(obj(1))
+            .unwrap()
+            .record()
+            .events()
+            .to_vec();
+        let total: usize = events.iter().map(lexed_in).sum();
+        (events.len(), total)
+    };
+    let (short, long) = (record(1), record(140_000));
+    assert_eq!(long, (short.0, short.1 + 139_999));
 }
