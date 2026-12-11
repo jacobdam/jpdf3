@@ -50,10 +50,10 @@ Status: implemented
    `tools/jpdf-testgen/src/store_tests.rs` checks; `filters` gets ten of at most 4096 bytes each (text, a zero group,
    long runs, a byte ramp; three whose raw part is an LZWDecode stream: ISO 32000-2's
    example, the encoding of 6000 bytes whose codes take every width, and PNG rows the header
-   picks, which the template clears mid-stream from 4096 varied bytes; and three whose raw
-   part is a zlib stream, `jpdf_testgen::zlib_stored` or `zlib_wrap`: text in a stored block,
-   259 bytes from a literal and a fixed-Huffman copy, and the same PNG rows; each seed is read
-   raw and through the template), whose ASCII85 encoder is checked against CPython's
+   picks (the template's LZW encoder clears its table mid-stream from 4096 varied bytes); and
+   three whose raw part is a zlib stream, `jpdf_testgen::zlib_stored` or `zlib_wrap`: text in
+   a stored block, 259 bytes from a literal and a fixed-Huffman copy, and the same PNG rows;
+   each seed is read raw and through the template), whose ASCII85 encoder is checked against CPython's
    `base64.a85encode` in its tests, whose LZW and predictor encoders against qpdf 12.4.2 by
    pinned fingerprints, and whose zlib wrapping against CPython's `zlib`. The same generator writes the test files
    of `crates/jpdf-engine/tests/open.rs` and `tools/jpdf-cli/tests/cli.rs` (a dev-dependency of
