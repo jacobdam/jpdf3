@@ -113,7 +113,8 @@ assignment (`TMPDIR=<path>`, `export`, `env`, `${TMPDIR:=<path>}`), or in a late
 when a `read`, `printf -v` or `for` sets the name (`echo <path> | read GIT_TRACE`, which zsh runs
 in the current shell). `$TMPDIR` alone stays residual 1: its value is not in the command. A `$`
 right before a quote is dropped with the quotes before any of this (the words of clause 1), so
-the ANSI-C and locale forms `$'GIT_TRACE'` and `$"TMPDIR"` are the names, not expansions, and
+`$'GIT_TRACE'` (ANSI-C quoting) and, in bash, `$"TMPDIR"` (locale quoting) are the names, not
+expansions (in zsh `$"x"` is a literal `$` and `x`, which the rule reads as `x`), and
 `$'ops/judge/x'` is the path `ops/judge/x` for every writer (R1.1, R1.2).
 
 **Bounded and fail-closed (clause 4).** A command over `WRITE_MAX` (65536 characters, the cap

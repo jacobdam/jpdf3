@@ -199,7 +199,7 @@
 +    """The write rule (ADR 0047): block a write to a protected path or under ~/.claude."""
 +    if len(cwd) > CWD_MAX or cwd.count("/") > CWD_PARTS_MAX:
 +        raise Block("the working directory is too long to check a write")
-+    # a $ right before a quote ($'x', $"x": ANSI-C and locale quoting) goes with the quotes, so
++    # a $ right before a quote ($'x' ANSI-C quoting, bash's $"x" locale quoting) goes with the quotes, so
 +    # $'GIT_TRACE' is the name GIT_TRACE and $'ops/judge' the path ops/judge (#1296 R1.1, R1.2)
 +    t = _QUOTE_DOLLAR.sub("", text.replace("\\\n", "")).replace("'", "").replace('"', "").replace("\\", "")
 +    if (len(_EXPAND.findall(t)) + t.count("~")) * max(len(cwd), len(HOME)) > WRITE_MAX:
