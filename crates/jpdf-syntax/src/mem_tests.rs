@@ -1011,9 +1011,10 @@ fn the_compressed_resolve_propagates_a_refusal() {
 /// The room lifted, the retry in the same job pays the whole 5002 bytes again: a lexing budget
 /// of 4098 + 5002 = 9100 bytes parses it, 9099 is `bytes lexed per job`. Copying a span before
 /// charging it, and growing for the span as a whole, left 1 byte lexed, so 5003 would have done.
-/// This pins the parser's tally at the refusal; what `XrefDocument::resolve` does with a refused
-/// production is code this test doesn't reach (its retry is
-/// `a_retry_needs_the_refused_bytes_in_the_lexing_budget`'s; S3.4 of PR #1458).
+/// This pins the parser's tally at the refusal; what `XrefDocument::resolve` does with a
+/// production refused inside its parse is code this test doesn't reach, and no test retries a
+/// resolve after a refused string growth (`a_retry_needs_the_refused_bytes_in_the_lexing_budget`
+/// retries one refused at its cache entry, after the parse; S3.4, S4.1 of PR #1458).
 #[test]
 fn a_refused_string_growth_leaves_its_bytes_charged() {
     let gauge = fake();

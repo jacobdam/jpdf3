@@ -225,8 +225,9 @@ of `shrink_to_fit`.
   the `(` and 4097 string bytes lexed, as the byte loop left them; the room lifted, the retry
   in the same job parses at a lexing budget of 9100 bytes and is `bytes lexed per job` at 9099
   (a span that grew the buffer before it was charged left 1 byte lexed). It pins the parser's
-  tally; a resolve's retry after a refusal is
-  `a_retry_needs_the_refused_bytes_in_the_lexing_budget`'s.
+  tally. No test retries a resolve after a refused string growth:
+  `a_retry_needs_the_refused_bytes_in_the_lexing_budget` retries one refused at its cache entry,
+  after the parse.
 - `mem_tests::a_long_strings_spans_are_in_its_record` (#1456): the resolve record of a
   300 000-byte string, one of whose spans is a full 64 KiB chunk, has as many events as a
   1-byte string's and 299 999 more bytes lexed in them, so a cached replay charges a later job
