@@ -178,7 +178,7 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
     (two gauge reads, one for a refusal past the cap); one that keeps its first buffer alive
     through the counting pass and the exact decode makes the same charges (the fake gauge counts
     reads, not bytes held) but fails tests/flate_memory.rs's allocator peak (PR #1370 R1.1:
-    33.6 MB against a bound of 28.3 MB); one whose counting pass wraps its window
+    29.4 MB against a bound of 24.1 MB); one whose counting pass wraps its window
     from the start counts a copy from before the output's start as zeros and passes every
     length test, but not `the_counting_pass_refuses_a_distance_past_the_start` (`Malformed`,
     not `LimitExceeded`, at a cap below the output; checked by that mutant); one that maps every level to 6 passes the round
@@ -275,8 +275,8 @@ issue allowed). The first buffer and the exact buffer are zero-filled before dec
   first buffer twice the input, one read). First, with `jpdf_alloc::CappedAlloc` as the
   binary's global allocator: 3 MiB of noise in stored blocks then 16 MiB of deflated zeros (an
   input of about 3 MiB, a first buffer of about 6 MiB, an output of 19 MiB, capacity exactly
-  19 MiB) raise the allocator's peak to at least the input plus the output and less than that
-  plus 1 MiB, so the first buffer is not alive beside the exact one (the earlier peak is
+  19 MiB) raise the allocator's peak to at least what is live before the call (the input) plus
+  the output and less than that plus 1 MiB, so the first buffer is not alive beside the exact one (the earlier peak is
   checked to be below that bound first).
 - `tools/jpdf-testgen/src/flate.rs`: the template's stored-block layout byte for byte, and the
   seeds' stream fingerprints, both read once with CPython's `zlib.decompress(…, -15)`.

@@ -145,7 +145,10 @@ fn inflate_holds_one_output_buffer_at_a_time() {
     let tail = MinizFlate.deflate(&zeros, FlateFormat::Raw, CompressionLevel::Default, &small);
     drop(zeros);
     input.extend(tail.unwrap_or_default());
-    let input = input.as_slice().to_vec();
+    // An exact-length copy, the built buffer (its spare capacity) dropped.
+    let exact = input.as_slice().to_vec();
+    drop(input);
+    let input = exact;
     let n = noise_len + zeros_len;
     let first = input.len().saturating_mul(2);
     assert!(first > 5 * MIB && first < n, "{first}");
@@ -161,7 +164,7 @@ fn inflate_holds_one_output_buffer_at_a_time() {
     assert!(out.iter().skip(noise_len).all(|&b| b == 0));
     assert!(
         peak >= held && peak < bound,
-        "peak {peak}, input and output {}",
+        "peak {peak}, live before the call plus the output {}",
         held
     );
 }
