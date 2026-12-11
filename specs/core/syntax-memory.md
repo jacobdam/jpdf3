@@ -63,8 +63,13 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    an admission of that bound (ADR 0017 §2, `admit`), which can only refuse it early.
    `Limits` is copied with `clone`, which allocates nothing (every field is a number).
 5. **A refused charge mid-operation** leaves the document as it was, apart from the per-document
-   work it already spent: a refused resolve records no span and caches nothing (and
-   `retained_bytes` is unchanged). The `Arc` is charged before the object's span is recorded,
+   work it already spent: a refused resolve records no span, caches nothing for its own key
+   and admits nothing (`retained_bytes` is unchanged but for a dependency it read: an object
+   stream's table is a value of its own, read through `read(key)`, and stays cached when its
+   entry was made before the refusal; specs/core/resolve-cache.md item 1). The spans a
+   dependency read adds follow this item: a table records none, and a compressed object's
+   resolve records its object stream's span as its own (taken back with it) until #1240 moves
+   spans into the tally. The `Arc` is charged before the object's span is recorded,
    and a span the resolve recorded is taken back when its cache entry is refused, so a failed
    resolve makes no other object overlap. The bytes it lexed and the objects it produced stay
    charged to the lexing budget and `max_objects_per_job`, as for any re-parse. Resolving

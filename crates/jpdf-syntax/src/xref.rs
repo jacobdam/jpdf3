@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::Limits;
 use crate::cancel::Cancel;
-use crate::doc_state::{Cached, DocState, Event, Operation, Record};
+use crate::doc_state::{Cached, DocState, Event, Key, Operation, Record, Value};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
 use crate::file_bytes::{FileBytes, FileSlice, SupplyError};
@@ -133,25 +133,9 @@ pub(crate) fn newest_per_number(entries: &mut Vec<Entry>) -> Result<(), SyntaxEr
     Ok(())
 }
 
-/// What [`XrefDocument::objstm_table`] returns: the table, whether that call cached it, and
-/// the object stream's span (start, end) when that call read it.
-type TableRead = (Arc<crate::objstm::Table>, bool, Option<(usize, usize)>);
-
-/// What a production wrote besides its value (`XrefDocument::produce`): the span it recorded
-/// (its key) and the table it cached (the object stream's number and the table's cost), taken
-/// back when the value's read then fails.
-#[derive(Clone, Copy)]
-struct Made {
-    span: Option<usize>,
-    table: Option<(u32, u64)>,
-}
-
-impl Made {
-    const NONE: Self = Self {
-        span: None,
-        table: None,
-    };
-}
+/// What a production wrote besides its value (`XrefDocument::produce`): the key of the span it
+/// recorded, if it added one, taken back when the value's read then fails.
+type Made = Option<usize>;
 
 /// Where [`XrefDocument::locate`] finds an object.
 enum Location {
@@ -918,11 +902,11 @@ impl XrefDocument {
         self.state.retained()
     }
 
-    /// The retained cost of the cached offset table of object stream `stream`, if it is cached
-    /// (tests).
+    /// The retained cost of the cache entry of object stream `stream`'s offset table
+    /// ([`entry_cost`]), if it is cached (tests).
     #[cfg(test)]
     pub(crate) fn objstm_cost(&self, stream: u32) -> Option<u64> {
-        self.state.table(stream).map(|t| t.retained_cost())
+        self.state.cached(Key::Table(stream)).map(|e| e.cost())
     }
 
     /// What `r`'s cache entry costs beyond its value's [`retained_cost`]: the entry's `Arc` and
@@ -931,7 +915,7 @@ impl XrefDocument {
     pub(crate) fn entry_extra(&self, r: ObjRef) -> u64 {
         self.state
             .cached(r)
-            .map_or(0, |e| e.cost().saturating_sub(retained_cost(e.value())))
+            .map_or(0, |e| e.cost().saturating_sub(value_cost(e.value())))
     }
 
     /// Objects built so far, against `max_objects_per_job` (tests).
@@ -958,61 +942,87 @@ impl XrefDocument {
     /// state is back at the last commit point of the operation in progress (ADR 0045 point 4;
     /// without one, nothing is put back).
     pub fn resolve(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
-        self.stopped(self.read_key(r))
+        self.stopped(self.read_object(r))
     }
 
-    /// `read(key)` for an object (ADR 0046 point 4; specs/core/resolve-cache.md item 1), the one
-    /// path of every object read, without the restore after `NeedData`. It appends the
-    /// value-read event to the production that reads `r`, if any, then: a value the job
-    /// admitted is returned as it is; a cached one replays its record ([`Self::replay`]), then
-    /// is admitted if it fits; any other is produced with its record and cached and admitted if
-    /// it fits ([`Self::remember`]). A read that fails takes back the kinds it noted and caches
-    /// and admits nothing.
-    fn read_key(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
+    /// [`Self::read_key`] for the object `r`.
+    fn read_object(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
+        match self.read_key(Key::Object(r))? {
+            Value::Object(value) => Ok(value),
+            // An object's key is never produced as a table (`Self::produce`).
+            Value::Table(_) => Err(malformed("object read as an object stream table", 0)),
+        }
+    }
+
+    /// [`Self::read_key`] for the offset table of the object stream numbered `stream`.
+    fn read_table(&self, stream: u32) -> Result<Arc<objstm::Table>, SyntaxError> {
+        match self.read_key(Key::Table(stream))? {
+            Value::Table(table) => Ok(table),
+            // A table's key is never produced as an object (`Self::produce`).
+            Value::Object(_) => Err(malformed("object stream table read as an object", 0)),
+        }
+    }
+
+    /// `read(key)` (ADR 0046 point 4; specs/core/resolve-cache.md item 1), the one path of every
+    /// read of an object or an object stream's table, without the restore after `NeedData`. It
+    /// appends the value-read event to the production that reads `key`, if any, then: a value
+    /// the job admitted is returned as it is; a cached one replays its record
+    /// ([`Self::replay`]), then is admitted if it fits; any other is produced with its record and
+    /// cached and admitted if it fits ([`Self::remember`]). A read that fails takes back the
+    /// kinds it noted and caches and admits nothing.
+    fn read_key(&self, key: Key) -> Result<Value, SyntaxError> {
         let budget = self.state.budget();
-        budget.record(Event::Read(r));
+        budget.record(Event::Read(key));
         budget.refused()?;
-        let hit = self.state.cached(r);
+        let hit = self.state.cached(key);
         if let Some(entry) = &hit
-            && self.state.is_admitted(r)
+            && self.state.is_admitted(key)
         {
-            return Ok(Arc::clone(entry.value()));
+            return Ok(entry.value().clone());
         }
         let noted = budget.noted();
+        let admissions = budget.admissions();
         let got = match hit {
             Some(entry) => self.replay(entry.record()).and_then(|()| {
                 if self.fits_job(entry.cost()) {
-                    self.state.admit(r, entry.cost())?;
+                    self.state.admit(key, entry.cost())?;
                 }
-                Ok(Arc::clone(entry.value()))
+                Ok(entry.value().clone())
             }),
-            None => self.produce(r),
+            None => self.produce(key),
         };
         if got.is_err() {
             budget.restore(noted);
+            budget.take_back_admissions(admissions);
         }
         got
     }
 
-    /// Parses `r` with its record (a miss of [`Self::read_key`]), then caches it if it fits. A
-    /// failure takes back what the production made (its span, its object stream's table).
-    fn produce(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
-        let location = match self.locate(r) {
-            Location::Null => return mem::arc(Object::Null),
-            location => location,
-        };
+    /// Produces `key` with its record (a miss of [`Self::read_key`]), then caches it if it
+    /// fits. An object is parsed where its entry puts it; a table is read from its object
+    /// stream ([`Self::objstm_table`]). A failure takes back the span the production added.
+    fn produce(&self, key: Key) -> Result<Value, SyntaxError> {
+        if let Key::Object(r) = key
+            && let Location::Null = self.locate(r)
+        {
+            return mem::arc(Object::Null).map(Value::Object);
+        }
         let budget = self.state.budget();
         budget.begin_frame(true)?;
-        let made = match location {
-            Location::At(offset) => self.parse_at(r, offset),
-            Location::Compressed { stream, index } => self.compressed(r, stream, index, true),
-            Location::Null => mem::arc(Object::Null).map(|v| (v, Made::NONE)),
+        let made = match key {
+            Key::Object(r) => match self.locate(r) {
+                Location::At(offset) => self.parse_at(r, offset),
+                Location::Compressed { stream, index } => self.compressed(r, stream, index, true),
+                Location::Null => mem::arc(Object::Null).map(|v| (v, None)),
+            }
+            .map(|(value, span)| (Value::Object(value), span)),
+            Key::Table(stream) => self.objstm_table(stream).map(|t| (Value::Table(t), None)),
         };
         // A production that fails keeps no record: its frame is dropped, with nothing copied.
         let (value, made) = made.inspect_err(|_| budget.drop_frame())?;
         let remembered = budget
             .end_frame()
-            .and_then(|record| self.remember(r, &value, record));
+            .and_then(|record| self.remember(key, &value, record));
         if let Err(e) = remembered {
             self.undo_made(made);
             return Err(e);
@@ -1036,7 +1046,7 @@ impl XrefDocument {
 
     fn replay_events(&self, events: &[Event]) -> Result<(), SyntaxError> {
         let budget = self.state.budget();
-        let mut marks: Vec<Tolerances> = Vec::new();
+        let mut marks: Vec<(Tolerances, usize)> = Vec::new();
         for event in events {
             match *event {
                 Event::Lexed(n) => budget.charge(n),
@@ -1046,10 +1056,13 @@ impl XrefDocument {
                 }
                 Event::Objects(n) => budget.charge_objects(n)?,
                 Event::Noted(kinds) => budget.note_all(kinds),
-                Event::Mark => mem::push(&mut marks, budget.noted())?,
+                Event::Mark => mem::push(&mut marks, (budget.noted(), budget.admissions()))?,
                 Event::TakeBack(number) => {
-                    if let Some(kinds) = usize::try_from(number).ok().and_then(|i| marks.get(i)) {
-                        budget.restore(*kinds);
+                    if let Some(&(kinds, admissions)) =
+                        usize::try_from(number).ok().and_then(|i| marks.get(i))
+                    {
+                        budget.restore(kinds);
+                        budget.take_back_admissions(admissions);
                     }
                 }
                 // Overlap is checked as before ADR 0046 (specs/core/resolve-cache.md item 5).
@@ -1077,13 +1090,8 @@ impl XrefDocument {
 
     /// Takes back what a production made, for a read that then fails.
     fn undo_made(&self, made: Made) {
-        if let Some(at) = made.span {
+        if let Some(at) = made {
             self.state.take_back_span(at);
-        }
-        if let Some((stream, cost)) = made.table {
-            self.state.take_back_table(stream);
-            self.state
-                .set_retained(self.state.retained().saturating_sub(cost));
         }
     }
 
@@ -1093,7 +1101,7 @@ impl XrefDocument {
     /// the rebuild (specs/core/rebuild.md item 1). A miss recorded before it stays.
     pub fn resolve_for_report(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
         let before = self.state.missed();
-        let got = self.read_key(r);
+        let got = self.read_object(r);
         self.state.set_missed(before);
         // After the flag, so a run ending in `NeedData` leaves the flag as the commit point had it.
         self.stopped(got)
@@ -1238,7 +1246,7 @@ impl XrefDocument {
         }
         let value = mem::arc(value)?;
         let span = self.record_span(offset, end)?;
-        Ok((value, Made { span, table: None }))
+        Ok((value, span))
     }
 
     /// Records the span `start..end` of an object just parsed, as a span event too; its key when
@@ -1321,60 +1329,53 @@ impl XrefDocument {
         }
     }
 
-    /// The compressed object `r`, object `index` of the object stream numbered `stream` (§7.5.7),
-    /// cached with its table when `cache` is set, and the object stream's span recorded if this
-    /// call read it, as a resolve records its object's ([`Self::record_span`]), so an overlap of
+    /// The compressed object `r`, object `index` of the object stream numbered `stream` (§7.5.7).
+    /// The object stream's table is a value of its own, read through [`Self::read_table`], so
+    /// the production that reads `r` records it as a value-read event and a hit replays the
+    /// table's record (or produces the table again when it isn't cached). With `record` set (a
+    /// resolve of `r`), the object stream's span is checked against the spans recorded so far
+    /// and recorded, as a resolve records its object's ([`Self::record_span`]), so an overlap of
     /// the object stream and a type 1 object is found whichever is read first: the later of the
-    /// two reads is malformed. With `cache` set, the table and span this call added are given
-    /// back with the value, so a read that then fails takes them back ([`Self::undo_made`]). A
-    /// failed read, or one with `cache` unset (a `/Length`, whose stream's resolve may still
-    /// fail; like an in-use `/Length`, it records nothing), takes back the table it added, so a
-    /// failed resolve leaves the document as it was but for the work it spent
-    /// (specs/core/syntax-memory.md item 5).
+    /// two reads is malformed. The span is the production's, not the table's: a read that then
+    /// fails takes it back ([`Self::undo_made`]), so a failed resolve leaves no span
+    /// (specs/core/syntax-memory.md item 5), while the table it read stays cached as the value
+    /// it is. With `record` unset (a `/Length`, whose stream's resolve may still fail; like an
+    /// in-use `/Length`, it records no span), nothing is recorded.
     fn compressed(
         &self,
         r: ObjRef,
         stream: u32,
         index: Option<u16>,
-        cache: bool,
+        record: bool,
     ) -> Result<(Arc<Object>, Made), SyntaxError> {
         if self.encrypted {
             return Err(objstm::ENCRYPTED);
         }
         let index = index.ok_or(objstm::WIDE)?;
-        let (table, added, span) = self.objstm_table(stream)?;
-        let got = table.slot(index, r.num).and_then(|slot| {
-            let value = mem::arc(objstm::parse(
-                self.input(),
-                slot,
-                &self.limits,
-                self.state.budget(),
-            )?)?;
-            let span = match span {
-                Some((at, end)) if cache => self.record_span(at, end)?,
-                _ => None,
-            };
-            Ok((value, span))
-        });
-        let cost = table.retained_cost();
-        if (got.is_err() || !cache) && added {
-            self.state.take_back_table(stream);
-            self.state
-                .set_retained(self.state.retained().saturating_sub(cost));
+        let table = self.read_table(stream)?;
+        let slot = table.slot(index, r.num)?;
+        let value = mem::arc(objstm::parse(
+            self.input(),
+            slot,
+            &self.limits,
+            self.state.budget(),
+        )?)?;
+        if !record {
+            return Ok((value, None));
         }
-        let (value, span) = got?;
-        let table = (cache && added).then_some((stream, cost));
-        Ok((value, Made { span, table }))
+        let (at, end) = table.span();
+        self.check_no_overlap(at, Some(end))?;
+        let span = self.record_span(at, end)?;
+        Ok((value, span))
     }
 
-    /// The offset table of the object stream numbered `stream`, whether this call cached it, and
-    /// the object stream's span when this call read it (not from the cache). The stream is the object `stream 0 R` at a type 1 entry (§7.5.7: an object stream's
-    /// generation is 0), read by [`Self::objstm_body`]; one at a type 2 entry is an object
-    /// stream in an object stream, and a free or missing one is not there.
-    fn objstm_table(&self, stream: u32) -> Result<TableRead, SyntaxError> {
-        if let Some(table) = self.state.table(stream) {
-            return Ok((table, false, None));
-        }
+    /// Reads the offset table of the object stream numbered `stream` (the production of
+    /// [`Key::Table`]). The stream is the object `stream 0 R` at a type 1 entry (§7.5.7: an
+    /// object stream's generation is 0), read by [`Self::objstm_body`]; one at a type 2 entry is
+    /// an object stream in an object stream, and a free or missing one is not there. It records
+    /// no span: each compressed object's resolve records the object stream's
+    /// ([`Self::compressed`]).
+    fn objstm_table(&self, stream: u32) -> Result<Arc<objstm::Table>, SyntaxError> {
         let s = ObjRef {
             num: stream,
             generation: 0,
@@ -1388,21 +1389,13 @@ impl XrefDocument {
             Location::Null => return Err(malformed("object stream not found", 0)),
         };
         let (body, end) = self.objstm_body(s, at)?;
-        let span = Some((at, end));
-        let table = mem::arc(objstm::Table::read(
+        mem::arc(objstm::Table::read(
             self.input(),
             &body,
-            at,
+            (at, end),
             &self.limits,
             self.state.budget(),
-        )?)?;
-        let total = self.state.retained().saturating_add(table.retained_cost());
-        if total > self.limits.max_retained_bytes_per_document {
-            return Ok((table, false, span));
-        }
-        self.state.cache_table(stream, &table)?;
-        self.state.set_retained(total);
-        Ok((table, true, span))
+        )?)
     }
 
     /// The object stream `s` at `at` and where it ends, read for its table whether or not a
@@ -1440,21 +1433,22 @@ impl XrefDocument {
         }
     }
 
-    /// Caches `value` with its `record` and admits it in the job when its cost
+    /// Caches `value` with its `record` as `key` and admits it in the job when its cost
     /// ([`entry_cost`]) fits the job's rule ([`Self::fits_job`]) and what is left of the
     /// retained-bytes budget; otherwise leaves the cache and the tally as they are (no eviction
-    /// yet), so the object is re-parsed when read again. A refused charge for the entry or the
-    /// admission is the memory limit, and nothing is cached or admitted.
-    fn remember(&self, r: ObjRef, value: &Arc<Object>, record: Record) -> Result<(), SyntaxError> {
+    /// yet), so the value is produced again when read again. A refused charge for the entry or
+    /// the admission is the memory limit, and nothing is cached or admitted.
+    fn remember(&self, key: Key, value: &Value, record: Record) -> Result<(), SyntaxError> {
         let cost = entry_cost(value, &record);
         let total = self.state.retained().saturating_add(cost);
         if !self.fits_job(cost) || total > self.limits.max_retained_bytes_per_document {
             return Ok(());
         }
-        let entry = mem::arc(Cached::new(Arc::clone(value), record, cost))?;
-        self.state.admit(r, cost)?;
-        if let Err(e) = self.state.cache_object(r, &entry) {
-            self.state.take_back_admission(r, cost);
+        let entry = mem::arc(Cached::new(value.clone(), record, cost))?;
+        let admissions = self.state.budget().admissions();
+        self.state.admit(key, cost)?;
+        if let Err(e) = self.state.cache_value(key, &entry) {
+            self.state.budget().take_back_admissions(admissions);
             return Err(e);
         }
         self.state.set_retained(total);
@@ -1472,17 +1466,26 @@ impl XrefDocument {
 }
 
 /// The retained cost of a cache entry holding `value` and its `record` (ADR 0046 point 5;
-/// specs/core/resolve-cache.md item 2): the value's ([`retained_cost`]), the entry's own `Arc`
+/// specs/core/resolve-cache.md item 2): the value's ([`value_cost`]), the entry's own `Arc`
 /// allocation (two counters and a [`Cached`]), and the record's buffer, none when it is empty.
-pub(crate) fn entry_cost(value: &Object, record: &Record) -> u64 {
+pub(crate) fn entry_cost(value: &Value, record: &Record) -> u64 {
     let entry = alloc_bytes(size_u64(size_of::<Cached>()).saturating_add(16));
     let events = match record.heap_len() {
         0 => 0,
         n => alloc_bytes(size_u64(n)),
     };
-    retained_cost(value)
+    value_cost(value)
         .saturating_add(entry)
         .saturating_add(events)
+}
+
+/// What a cached value keeps alive besides its entry and record: an object's
+/// [`retained_cost`], or a table's ([`objstm::Table::retained_cost`]).
+pub(crate) fn value_cost(value: &Value) -> u64 {
+    match value {
+        Value::Object(o) => retained_cost(o),
+        Value::Table(t) => t.retained_cost(),
+    }
 }
 
 /// Fixed cost of one cache entry in the map: the key and the `Arc` pointer (16 bytes) in a

@@ -460,7 +460,7 @@ fn every_allocation_site_is_a_charge() {
     // Name `A`, string `b`, 1 entry; the object's span; its `Arc`; its cache entry. Then its
     // record (specs/core/resolve-cache.md item 2): the production's frame, one charge per
     // event (each adds one, none is taken out), the exact copy (sized and extended), the
-    // entry's `Arc` and the admission.
+    // entry's `Arc`, and the admission (its place in the admission order, then the set).
     let (_, n) = charges_of(|| doc.resolve(obj(1)).unwrap());
     let record = doc.state().cached(obj(1)).unwrap().record().clone();
     assert_eq!(
@@ -474,7 +474,11 @@ fn every_allocation_site_is_a_charge() {
             Event::Span(9, 29),
         ])
     );
-    assert_eq!(n, 6 + 1 + record.events().len() + 2 + 1 + 1, "resolve");
+    assert_eq!(
+        n,
+        6 + 1 + record.events().len() + 2 + 1 + (1 + 1),
+        "resolve"
+    );
     assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 0, "cached");
     // A free object and a missing one: one `Arc` each.
     assert_eq!(charges_of(|| doc.resolve(obj(0)).unwrap()).1, 1, "free");
@@ -915,17 +919,20 @@ fn the_encrypted_open_propagates_a_refusal() {
 /// The gauge reads the encrypted open adds to the plain open of the same file, as measured:
 /// for the indirect dictionary its resolve (the lexing budget's checks, the token after the
 /// value that tells a stream, the `Arc`, the span, its record (the frame, the event buffer's growth and
-/// its exact copy), the cache entry's `Arc`, the cache entry and its admission) and the exempt set; for
+/// its exact copy), the cache entry's `Arc`, the cache entry and its admission, in the order and
+/// the set) and the exempt set; for
 /// the direct one its `Arc` and the exempt set (a checkpoint and an insert per reference).
 /// Removing the direct `Arc`'s charge or the walk's checkpoint changes them.
-const EXTRA_INDIRECT: usize = 146;
+const EXTRA_INDIRECT: usize = 147;
 const EXTRA_DIRECT: usize = 6;
 
 /// #576: a compressed resolve (the object stream's read, its offset table, the object
 /// and its cache entry) passes every refused charge through as the memory limit: each gauge
 /// read of the resolve refused in turn, alone, ends it there with the memory error, and leaves
-/// nothing cached, nothing charged to the retained bytes and no span recorded
-/// (specs/core/syntax-memory.md item 5).
+/// no span recorded and nothing admitted (specs/core/syntax-memory.md item 5). The object is
+/// not cached; the table, a value of its own read through `read(key)`, stays cached when the
+/// refusal comes after its entry (specs/core/resolve-cache.md item 1), and the retained bytes
+/// are its entry's cost then, else 0. Both cases occur.
 #[test]
 fn the_compressed_resolve_propagates_a_refusal() {
     let gauge = fake();
@@ -942,6 +949,7 @@ fn the_compressed_resolve_propagates_a_refusal() {
     doc.resolve(four).expect("resolves");
     let total = gauge.reads();
     drop(doc);
+    let mut kept = [false, false];
     assert!(
         total > opened.saturating_add(5),
         "{opened} then {total} reads"
@@ -959,10 +967,21 @@ fn the_compressed_resolve_propagates_a_refusal() {
             k.saturating_add(1),
             "ended at read {k} of {opened}..{total}"
         );
+        let table = doc.objstm_cost(1);
         assert_eq!(
-            (doc.objstm_cost(1), doc.retained_bytes(), doc.read_state().1),
-            (None, 0, spans),
+            (doc.retained_bytes(), doc.read_state().1),
+            (table.unwrap_or(0), spans),
             "read {k} refused"
         );
+        assert!(
+            !doc.is_cached(four) && doc.state().admitted_total() == 0,
+            "{k}"
+        );
+        kept[usize::from(table.is_some())] = true;
     }
+    assert_eq!(
+        kept,
+        [true, true],
+        "refusals before and after the table's entry"
+    );
 }

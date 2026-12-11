@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::XrefDocument;
-use crate::doc_state::{Event, LexBudget, Operation, Record};
+use crate::doc_state::{Event, Key, LexBudget, Operation, Record};
 use crate::doc_state_tests::{Seen, file, obj, seen};
 use crate::recovery::{Tolerance, Tolerances};
 use crate::{Limits, ObjRef, SyntaxError};
@@ -231,13 +231,17 @@ fn a_replay_reads_a_value_read_event_through_read_key() {
     doc.end();
     doc.begin(JOB).unwrap();
     let (_, fresh) = run(&data, &Limits::default(), &[], &[2]);
-    doc.replay(&Record::of(&[Event::Read(obj(2))])).unwrap();
+    doc.replay(&Record::of(&[Event::Read(obj(2).into())]))
+        .unwrap();
     assert_eq!(tally(&seen(&doc)), tally(&fresh));
     assert!(doc.state.is_admitted(obj(2)));
     // Object 3's entry misses its object: `Malformed`, and the replay goes on to its next event.
     let before = seen(&doc).used;
-    doc.replay(&Record::of(&[Event::Read(obj(3)), Event::Checked(5)]))
-        .unwrap();
+    doc.replay(&Record::of(&[
+        Event::Read(obj(3).into()),
+        Event::Checked(5),
+    ]))
+    .unwrap();
     assert!(seen(&doc).used >= before + 5);
     assert!(!doc.state.is_admitted(obj(3)));
     // A limit is final: the replay stops there, and the read after it is not made.
@@ -248,7 +252,7 @@ fn a_replay_reads_a_value_read_event_through_read_key() {
     assert_eq!(
         doc.replay(&Record::of(&[
             Event::Checked(usize::MAX / 2),
-            Event::Read(four)
+            Event::Read(four.into())
         ])),
         Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
@@ -454,4 +458,84 @@ fn a_restore_keeps_the_admissions_before_its_commit_point() {
     assert_eq!(tally(&seen(&doc)), at_commit);
     doc.resolve(obj(5)).unwrap();
     assert!(seen(&doc).used > at_commit.0);
+}
+
+/// The object stream of `objects` with `extra` added to its dictionary, as object 1, object 2
+/// `two`, and a type 2 entry for each object (#1238's cases).
+fn compressed_file(objects: &[(u32, &str)], extra: &str, two: &str) -> Vec<u8> {
+    let (dict, body) = crate::objstm_tests::objstm(objects);
+    let rows: Vec<(u32, u32, u32)> = (0u32..)
+        .zip(objects)
+        .map(|(i, (num, _))| (*num, 1, i))
+        .collect();
+    crate::objstm_tests::file(&format!("{dict}{extra}"), &body, two, &rows)
+}
+
+/// #1238: a compressed object produced in a job where its object stream's table was already
+/// admitted (another compressed object read it first) names the table by a value-read event, so
+/// its hit in a later job that never read the table replays the table's record and gives the
+/// fresh replica's tally (part 1 recorded no table event there and charged less).
+#[test]
+fn a_compressed_hit_replays_the_table_another_object_read() {
+    let data = compressed_file(&crate::objstm_tests::USUAL, "", "null");
+    let l = Limits::default();
+    let (fresh, cold) = run(&data, &l, &[], &[5]);
+    let (warm, hit) = run(&data, &l, &[4, 5], &[5]);
+    assert_eq!(fresh, warm);
+    assert_eq!(tally(&hit), tally(&cold));
+}
+
+/// #1238 (the R4.5 row of ADR 0046's table, without eviction): a compressed object cached by an
+/// earlier job whose table wasn't cached (the table didn't fit, the object's entry did) is read
+/// on a warm replica: its hit produces the table again, so the job gives the fresh replica's
+/// value and tally.
+#[test]
+fn a_compressed_hit_whose_table_is_not_cached_produces_it_again() {
+    let data = compressed_file(&crate::objstm_tests::USUAL, "", "null");
+    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    doc.resolve(obj(4)).unwrap();
+    let table = doc.objstm_cost(1).expect("cached");
+    let four = doc.state.cached(obj(4)).expect("cached").cost();
+    assert!(four < table);
+    let l = Limits {
+        max_retained_bytes_per_document: four,
+        ..Limits::default()
+    };
+    let mut doc = XrefDocument::parse(&data, &l).expect("opens");
+    doc.begin(WARM).unwrap();
+    doc.resolve(obj(4)).unwrap();
+    doc.end();
+    assert!(doc.state.is_cached(obj(4)) && !doc.state.is_cached(Key::Table(1)));
+    let (fresh, cold) = run(&data, &l, &[], &[4]);
+    let (warm, hit) = run(&data, &l, &[4], &[4]);
+    assert_eq!(fresh, warm);
+    assert_eq!(tally(&hit), tally(&cold));
+    // A hit that read no table would lex only the object's slot: what 4 adds after 5 read the
+    // table in the same job.
+    let d = Limits::default();
+    let slot = run(&data, &d, &[], &[5, 4]).1.used - run(&data, &d, &[], &[5]).1.used;
+    assert!(hit.used - run(&data, &l, &[], &[]).1.used > slot);
+}
+
+/// #1238: a stream whose compressed `/Length` (object 4, `/Foo`) is not an integer takes back
+/// what the length's read noted (R2.1 of PR #1069) and the admission of the object stream's
+/// table that read made, so a later compressed resolve in the job (object 5) replays the
+/// table's record and notes its kind (`NameEscape`, from its dictionary) again, on a fresh
+/// replica and on a warm one. Without the admission's take-back, 5 would find the table admitted
+/// and note nothing.
+#[test]
+fn a_taken_back_length_read_takes_back_its_tables_admission() {
+    let data = compressed_file(
+        &[(4, "/Foo"), (5, "(x)")],
+        " /Pad#zz 1",
+        "<< /Length 4 0 R >>\nstream\nabc\nendstream",
+    );
+    let l = Limits::default();
+    let (_, two) = run(&data, &l, &[], &[2]);
+    assert!(!two.recovery.tolerances().contains(Tolerance::NameEscape));
+    let (fresh, cold) = run(&data, &l, &[], &[2, 5]);
+    assert!(cold.recovery.tolerances().contains(Tolerance::NameEscape));
+    let (warm, hit) = run(&data, &l, &[2, 5], &[2, 5]);
+    assert_eq!(fresh, warm);
+    assert_eq!(tally(&hit), tally(&cold));
 }
