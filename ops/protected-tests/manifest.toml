@@ -108,6 +108,13 @@ platforms = ["linux", "macos"]
 tools = ["bash", "git", "python3"]
 
 [[entry]]
+name = "ci-test-shards"
+script = "ci-test-shards/test-shards.py"
+targets = [".github/workflows/ci.yml"]
+platforms = ["linux", "macos"]
+tools = ["bash", "python3"]
+
+[[entry]]
 name = "require-arithmetic-lint"
 script = "require-arithmetic-lint/test-arith-lint.py"
 targets = ["ops/judge/policy.py"]
