@@ -96,13 +96,18 @@ fn deflate(input: &[u8]) -> Result<Vec<u8>, BackendError> {
     )
 }
 
-fn inflate(input: &[u8]) -> Result<Vec<u8>, BackendError> {
+fn inflate(input: &[u8], cap: usize) -> Result<Vec<u8>, BackendError> {
+    let limits = DecodeLimits {
+        max_output_bytes: cap,
+        ..DecodeLimits::default()
+    };
     MinizFlate
-        .inflate(input, FlateFormat::Zlib, &DecodeLimits::default())
+        .inflate(input, FlateFormat::Zlib, &limits)
         .map(|d| d.value)
 }
 
 const MEMORY: BackendError = BackendError::LimitExceeded("memory");
+const OUTPUT: BackendError = BackendError::LimitExceeded("output");
 
 #[test]
 fn each_flate_charge_is_refused_one_byte_past_its_size() {
@@ -166,32 +171,23 @@ fn each_flate_charge_is_refused_one_byte_past_its_size() {
     assert_eq!((plain.len(), plain.capacity(), reads), (9_054, 9_054, 3));
 
     // Inflate, 20 000 zeros from a 30-odd-byte stream: read 1 creates the 4096-byte first
-    // buffer; each pass checkpoints (reads 2, 4, 6, 8) and the first three grow the buffer
-    // (reads 3, 5, 7: 4096, 8192 and 16 384 more bytes) before the fourth pass ends.
+    // buffer, which the stream overflows; it is dropped, the counting pass reads nothing, and
+    // read 2 creates the one buffer of exactly 20 000 bytes. No buffer grows.
     let zeros = vec![0; 20_000];
     let input = deflate(&zeros).unwrap_or_default();
     assert!(input.len() < 100, "{}", input.len());
-    let (result, reads) = run(0, 0, || inflate(&input));
+    let (result, reads) = run(0, 0, || inflate(&input, usize::MAX));
     assert_eq!(result.as_ref(), Ok(&zeros));
-    assert_eq!(reads, 8);
-    for (at, size) in [
-        (1, 4096),
-        (2, 0),
-        (3, 4096),
-        (4, 0),
-        (5, 8192),
-        (6, 0),
-        (7, 16_384),
-        (8, 0),
-    ] {
-        let (result, reads) = run(at, S - size, || inflate(&input));
+    assert_eq!(reads, 2);
+    for (at, size) in [(1, 4096), (2, 20_000)] {
+        let (result, reads) = run(at, S - size, || inflate(&input, usize::MAX));
         assert_eq!(
             result.as_ref(),
             Ok(&zeros),
             "inflate read {at} at {size} bytes left"
         );
-        assert_eq!(reads, 8, "inflate read {at} at {size} bytes left");
-        let (result, reads) = run(at, S - size + 1, || inflate(&input));
+        assert_eq!(reads, 2, "inflate read {at} at {size} bytes left");
+        let (result, reads) = run(at, S - size + 1, || inflate(&input, usize::MAX));
         assert_eq!(
             result,
             Err(MEMORY),
@@ -199,15 +195,29 @@ fn each_flate_charge_is_refused_one_byte_past_its_size() {
         );
         assert_eq!(reads, at, "inflate read {at} one byte short of {size}");
     }
+    let (result, reads) = run(0, 0, || inflate(&input, 20_000));
+    assert_eq!((result.as_ref(), reads), (Ok(&zeros), 2));
+    // One byte below the output: the counting pass stops past the cap, so only the first
+    // buffer was ever allocated (a bomb costs the first buffer, never the cap).
+    let (result, reads) = run(0, 0, || inflate(&input, 19_999));
+    assert_eq!((result, reads), (Err(OUTPUT), 1));
+    // An output that fills the 4096-byte first buffer exactly: the probe finds the stream's
+    // end, so no counting pass and no second buffer (one read); one byte more needs both.
+    for (n, expected) in [(4096, 1), (4097, 2)] {
+        let zeros = vec![0; n];
+        let input = deflate(&zeros).unwrap_or_default();
+        let (result, reads) = run(0, 0, || inflate(&input, usize::MAX));
+        assert_eq!((result.as_ref(), reads), (Ok(&zeros), expected), "{n}");
+    }
 
     // A first buffer of twice the input: 3000 bytes of noise in a 3000-odd-byte stream, one
-    // pass, no growth.
+    // decode, one gauge read.
     let plain = noise(3000, 5);
     let input = deflate(&plain).unwrap_or_default();
     let first = input.len() * 2;
     assert!(first > 4096, "{first}");
-    let (result, reads) = run(1, S - first, || inflate(&input));
-    assert_eq!((result.as_ref(), reads), (Ok(&plain), 2));
-    let (result, reads) = run(1, S - first + 1, || inflate(&input));
+    let (result, reads) = run(1, S - first, || inflate(&input, usize::MAX));
+    assert_eq!((result.as_ref(), reads), (Ok(&plain), 1));
+    let (result, reads) = run(1, S - first + 1, || inflate(&input, usize::MAX));
     assert_eq!((result, reads), (Err(MEMORY), 1));
 }

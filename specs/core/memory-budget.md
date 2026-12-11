@@ -98,9 +98,11 @@ answered here or there, or added here in the same PR):
   the next resolve.
 - `jpdf-filters`: an output buffer never reallocates past the output cap. It reserves the cap (or
   a known length) up front or writes in fixed chunks, so it never holds 1.5 × the cap during a
-  reallocation. FlateDecode's buffer is the miniz adapter's, which grows by doubling up to the
-  cap (specs/core/filters.md, Memory); #1008 reconciles the two before the open path decodes
-  streams.
+  reallocation. FlateDecode's buffer is the miniz adapter's, which meets this with a known
+  length (#1008): a first buffer from the input's length, and for a longer output a counting
+  pass that allocates nothing, then one buffer of the counted length; it never grows a buffer
+  (specs/core/backend-flate.md, Limits; specs/core/filters.md, Memory). Another `Inflate` a
+  caller passes must meet it too (specs/core/filters.md, Requirements on future callers).
 - **The inputs of one image decode share one 128 MiB allowance** (#168, audit 0003 CX.12).
   `Jbig2Decoder::decode` takes the page data and the decoded `/JBIG2Globals` at once. If each
   could fill the per-stream cap (both through Flate, say), one decode call would hold two caps of

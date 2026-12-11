@@ -50,6 +50,11 @@ fn grown_len(len: usize, needed: usize, cap: usize) -> usize {
     len.saturating_mul(2).max(needed).max(MIN_OUTPUT).min(cap)
 }
 
+/// The counting pass's window: deflate's largest distance (RFC 1951 §3.2.5: 32 768 bytes), a
+/// power of two as miniz_oxide's wrapping mode needs, and no smaller than any window a zlib
+/// header names (CINFO ≤ 7, RFC 1950 §2.2), which miniz_oxide checks against it.
+pub(crate) const WINDOW: usize = 32 * 1024;
+
 impl Inflate for MinizFlate {
     fn inflate(
         &self,
@@ -63,82 +68,141 @@ impl Inflate for MinizFlate {
         // `HAS_MORE_INPUT` is not set: the end of the input in a Huffman block is
         // `FailedCannotMakeProgress` (truncated); with the flag, miniz_oxide would report it as
         // `HasMoreOutput` whenever the buffer is full. A stored block cut short still reports
-        // `HasMoreOutput` on a full buffer (it checks for room before input), so at the cap
-        // `status_past_cap` decides. The Adler-32 is read but not compared: consensus readers
-        // ignore a mismatch, and the bytes don't change (jpdf_traits::Inflate).
+        // `HasMoreOutput` on a full buffer (it checks for room before input), so on a full
+        // buffer `status_past_cap` decides. The Adler-32 is read but not compared: consensus
+        // readers ignore a mismatch, and the bytes don't change (jpdf_traits::Inflate).
         let mut flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
             | inflate_flags::TINFL_FLAG_IGNORE_ADLER32;
         if format == FlateFormat::Zlib {
             flags |= inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER;
         }
-        // 10 504 bytes of state and tables (0.8.9, 64-bit), on the stack; `decompress`
-        // allocates nothing.
-        let mut state = DecompressorOxide::new();
-        let mut out = mem(jpdf_mem::try_filled(0u8, first_len(input.len(), cap)))?;
-        let mut in_pos = 0usize;
-        let mut out_pos = 0usize;
-        // Each pass either returns or grows `out` (at least doubling it, up to `cap`), so the
-        // loop runs at most about log2(cap / MIN_OUTPUT) + 2 times.
-        loop {
-            mem(jpdf_mem::checkpoint())?;
-            let rest = input.get(in_pos..).unwrap_or(&[]);
-            let (status, read, written) = decompress(&mut state, rest, &mut out, out_pos, flags);
-            in_pos = in_pos.saturating_add(read);
-            out_pos = out_pos.saturating_add(written);
-            let status = if status == TINFLStatus::HasMoreOutput && out.len() >= cap {
-                let rest = input.get(in_pos..).unwrap_or(&[]);
-                status_past_cap(&state, rest, flags)
-            } else {
-                status
-            };
-            let status = match status {
-                TINFLStatus::Done => DecodeStatus::Complete,
-                TINFLStatus::NeedsMoreInput | TINFLStatus::FailedCannotMakeProgress => {
-                    if out_pos == 0 {
-                        return Err(BackendError::Truncated);
-                    }
-                    DecodeStatus::Truncated
-                }
-                TINFLStatus::HasMoreOutput => {
-                    // The decoder has more to write than `out` holds.
-                    if out.len() >= cap {
-                        return Err(BackendError::LimitExceeded("output"));
-                    }
-                    grow_zeroed(&mut out, cap)?;
-                    continue;
-                }
-                TINFLStatus::Failed => return Err(BackendError::Malformed("invalid flate data")),
-                // Not returned while `TINFL_FLAG_IGNORE_ADLER32` is set.
-                TINFLStatus::Adler32Mismatch => {
-                    return Err(BackendError::Malformed("flate Adler-32 mismatch"));
-                }
-                TINFLStatus::BadParam => {
-                    return Err(BackendError::InvalidArgument(
-                        "flate decompressor parameters",
-                    ));
-                }
-            };
-            out.truncate(out_pos);
-            return Ok(Decoded {
-                value: out,
-                status,
-                usage: DecodeUsage::default(),
-            });
+        // The output buffer never grows (specs/core/memory-budget.md, the requirement on
+        // jpdf-filters): a first buffer from the input's length, and when the stream has more
+        // output than it holds (below the cap), the buffer is dropped, a counting pass that
+        // allocates nothing finds the output's exact length (or that it passes the cap), and
+        // one buffer of that length is decoded into. Inflate is deterministic, so the second
+        // decode writes exactly the counted bytes and ends with the counted status; at its own
+        // length as the cap, a stream with more output would be `LimitExceeded("output")`.
+        let first = first_len(input.len(), cap);
+        if let Some(decoded) = fill(input, flags, first, cap)? {
+            return Ok(decoded);
+        }
+        let len = count(input, flags, cap)?;
+        fill(input, flags, len, len)?.ok_or(BackendError::LimitExceeded("output"))
+    }
+}
+
+/// Decodes `input` into one buffer of exactly `len` zero bytes, never grown. `None` when the
+/// stream has more output than `len` and `len` is below `cap`; at the cap, that is
+/// `LimitExceeded("output")`. The result's capacity is `len`.
+fn fill(
+    input: &[u8],
+    flags: u32,
+    len: usize,
+    cap: usize,
+) -> Result<Option<Decoded<Vec<u8>>>, BackendError> {
+    let mut out = mem(jpdf_mem::try_filled(0u8, len))?;
+    // 10 504 bytes of state and tables (0.8.9, 64-bit), on the stack; `decompress`
+    // allocates nothing. One call decodes until the stream ends, the input ends, the data
+    // fails or the buffer is full.
+    let mut state = DecompressorOxide::new();
+    let (status, read, written) = decompress(&mut state, input, &mut out, 0, flags);
+    let status = if status == TINFLStatus::HasMoreOutput {
+        let rest = input.get(read..).unwrap_or(&[]);
+        status_past_cap(&state, rest, flags)
+    } else {
+        status
+    };
+    let status = match status {
+        TINFLStatus::Done => DecodeStatus::Complete,
+        TINFLStatus::NeedsMoreInput | TINFLStatus::FailedCannotMakeProgress => {
+            if written == 0 {
+                return Err(BackendError::Truncated);
+            }
+            DecodeStatus::Truncated
+        }
+        // The decoder has more to write than `out` holds.
+        TINFLStatus::HasMoreOutput => {
+            if len >= cap {
+                return Err(BackendError::LimitExceeded("output"));
+            }
+            return Ok(None);
+        }
+        other => return Err(failure(other)),
+    };
+    out.truncate(written);
+    Ok(Some(Decoded {
+        value: out,
+        status,
+        usage: DecodeUsage::default(),
+    }))
+}
+
+/// The counting pass: the exact length of `input`'s output, decoded into a [`WINDOW`]-byte
+/// window on the stack and counted, not kept; `LimitExceeded("output")` as soon as the count
+/// passes `cap`. It allocates nothing. The window is non-wrapping until it has been filled once,
+/// so a distance past the start of the output is `Failed` there as in [`fill`]; after
+/// [`WINDOW`] bytes no distance can reach past the start (deflate's largest is [`WINDOW`]), and
+/// the window wraps (miniz_oxide's wrapping mode). So the count and the status are the ones a
+/// non-wrapping buffer of any length would give. A stream that ends, is cut short or fails
+/// returns at once; each pass that continues has filled the window to its end, so it wrote at
+/// least one byte, and the loop runs at most `cap / WINDOW + 2` times.
+fn count(input: &[u8], flags: u32, cap: usize) -> Result<usize, BackendError> {
+    let mut window = [0u8; WINDOW];
+    let mut state = DecompressorOxide::new();
+    let mut flags = flags;
+    let mut in_pos = 0usize;
+    let mut out_pos = 0usize;
+    let mut total = 0usize;
+    loop {
+        let rest = input.get(in_pos..).unwrap_or(&[]);
+        let (status, read, written) = decompress(&mut state, rest, &mut window, out_pos, flags);
+        in_pos = in_pos.saturating_add(read);
+        out_pos = out_pos.saturating_add(written);
+        total = total.saturating_add(written);
+        if total > cap {
+            return Err(BackendError::LimitExceeded("output"));
+        }
+        match status {
+            TINFLStatus::HasMoreOutput if out_pos >= WINDOW => {
+                out_pos = 0;
+                flags &= !inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+            }
+            TINFLStatus::Done
+            | TINFLStatus::NeedsMoreInput
+            | TINFLStatus::FailedCannotMakeProgress => return Ok(total),
+            // `HasMoreOutput` with room left in the window is not returned by miniz_oxide
+            // 0.8.9; defensive, so the loop can't spin.
+            TINFLStatus::HasMoreOutput => {
+                return Err(BackendError::Malformed("invalid flate data"));
+            }
+            other => return Err(failure(other)),
         }
     }
 }
 
-/// At the cap, whether the decoder really has output past it: a clone of its state runs, with
-/// the rest of the input, on a one-byte output slot on the stack (miniz_oxide's wrapping mode,
-/// a buffer of length 1). Any output the stream still holds shows up as a written byte: a
+/// The error for a status that ends a decode with no result.
+fn failure(status: TINFLStatus) -> BackendError {
+    match status {
+        // Not returned while `TINFL_FLAG_IGNORE_ADLER32` is set.
+        TINFLStatus::Adler32Mismatch => BackendError::Malformed("flate Adler-32 mismatch"),
+        TINFLStatus::BadParam => BackendError::InvalidArgument("flate decompressor parameters"),
+        // `Failed`: a bad block type, code lengths, a distance too far back, a bad zlib header.
+        _ => BackendError::Malformed("invalid flate data"),
+    }
+}
+
+/// On a full buffer, whether the decoder really has output past it: a clone of its state runs,
+/// with the rest of the input, on a one-byte output slot on the stack (miniz_oxide's wrapping
+/// mode, a buffer of length 1). Any output the stream still holds shows up as a written byte: a
 /// literal, or the next byte of a copy (miniz_oxide resumes a copy the full buffer cut off in
 /// its copy state, which writes through the slot's mask whatever the distance). That is
 /// `HasMoreOutput`; so is a `Failed` probe, defensively (no test input reaches it). Otherwise
 /// its status stands:
 /// `FailedCannotMakeProgress` for a stored block cut short (it checks for room before input,
 /// so it reported `HasMoreOutput` on the full buffer), `Done` for a stream that ends exactly at
-/// the cap. No second output buffer exists and at most one byte is decoded past the cap
-/// (PR #724 S3.1). `out` is not changed.
+/// the buffer's end. No second output buffer exists and at most one byte is decoded past the
+/// buffer (PR #724 S3.1). `out` is not changed.
 fn status_past_cap(state: &DecompressorOxide, rest: &[u8], flags: u32) -> TINFLStatus {
     let mut slot = [0u8; 1];
     let mut probe = state.clone();
@@ -149,29 +213,6 @@ fn status_past_cap(state: &DecompressorOxide, rest: &[u8], flags: u32) -> TINFLS
     } else {
         status
     }
-}
-
-/// Zeros used to fill new room in the inflate buffer (no allocation: the room is reserved).
-const ZEROS: [u8; MIN_OUTPUT] = [0; MIN_OUTPUT];
-
-/// Grows `out` (full, below `cap`) to the next length, zero-filled. The capacity grows to
-/// exactly that length through `jpdf_mem::try_reserve_exact`, a reallocation of `out` itself:
-/// no second buffer is built and copied, so the adapter never holds two output buffers
-/// (specs/core/memory-budget.md: a stage keeps the buffers it holds at once within the cap).
-fn grow_zeroed(out: &mut Vec<u8>, cap: usize) -> Result<(), BackendError> {
-    let next = grown_len(out.len(), out.len().saturating_add(1), cap);
-    mem(jpdf_mem::try_reserve_exact(
-        out,
-        next.saturating_sub(out.len()),
-    ))?;
-    while out.len() < next {
-        let fill = ZEROS
-            .get(..next.saturating_sub(out.len()).min(MIN_OUTPUT))
-            .unwrap_or(&[]);
-        // Within the reserved capacity: no allocation.
-        mem(jpdf_mem::try_extend_from_slice(out, fill))?;
-    }
-    Ok(())
 }
 
 /// Appends `chunk` to `out`, growing it through `jpdf-mem` to at most `cap` bytes of capacity.
