@@ -37,6 +37,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0049 | product | [0049-the-open-path-decodes-stream-data-through-one-seam-and-one-budget.md](0049-the-open-path-decodes-stream-data-through-one-seam-and-one-budget.md): The open path decodes stream data through one seam that jpdf-filters implements, one decode counter in jpdf-syntax and the backends jpdf-engine builds |
 | 0050 | product | [0050-a-corpus-build-longer-than-a-session-resumes-from-checked-archive-records.md](0050-a-corpus-build-longer-than-a-session-resumes-from-checked-archive-records.md): A corpus build longer than a session resumes from checked per-archive records, and keeps what it read |
 | 0051 | product | [0051-the-first-apps-build-final-shape-interfaces-whose-missing-implementations-report-unsupported.md](0051-the-first-apps-build-final-shape-interfaces-whose-missing-implementations-report-unsupported.md): The first apps build final-shape interfaces whose missing implementations draw a reported placeholder, behind one versioned byte protocol |
+| 0052 | product | [0052-the-resident-cap-lands-after-the-readers-that-read-past-it-resume.md](0052-the-resident-cap-lands-after-the-readers-that-read-past-it-resume.md): The resident file cap lands after the rebuild scan and the page tree walk have commit points, so it counts the segments ADR 0045 point 8 names; amends ADR 0045 task order |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029
 
