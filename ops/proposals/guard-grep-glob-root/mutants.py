@@ -24,10 +24,10 @@ MUTANTS = [
     ("    if s.count(\"{\") > GLOB_GROUPS:", "    if s.count(\"{\") > GLOB_GROUPS + 1:"),
     ("        if len(todo) + len(done) > GLOB_ALTS:", "        if len(todo) + len(done) > GLOB_ALTS + 8:"),
     ("GLOB_MAX = 1024", "GLOB_MAX = 1025"),
-    # the components: no class skip in the split, no escape, no negation, no class
+    # the components: no class skip in the split, no escape, no class (a `^` read only as
+    # Python reads it is equivalent: Python negates on a leading `^` too)
     ("                cur += s[i:e]\n                i = e\n                continue\n", "                pass\n"),
     ("            out += re.escape(c[i + 1:i + 2])\n", "            out += re.escape(c[i:i + 2])\n"),
-    ("                neg = body[:1] in (\"!\", \"^\")", "                neg = body[:1] in (\"!\",)"),
     ("                if \"\\\\\" in body or \"[\" in body:\n                    out += \".\"",
      "                if \"\\\\\" in body or \"[\" in body:\n                    out += \"x\""),
     ("    if j < len(s) and s[j] == \"]\":\n        j += 1\n", ""),
@@ -38,6 +38,12 @@ MUTANTS = [
      "        comps = [c for c in _glob_components(a) if c != \"\"]"),
     ("zip(reversed(tail), reversed(SEALED_TAIL))", "zip(reversed(tail[-1:]), reversed(SEALED_TAIL))"),
     ("zip(reversed(tail), reversed(SEALED_TAIL))", "zip(tail, SEALED_TAIL)"),
+    # the star runs (R1.1 of PR #1437): one `.*` per star
+    ("            while i < len(c) and c[i] == \"*\":\n                i += 1\n", "            i += 1\n"),
+    # only exclusions (R1.3): not read, a word with braces split at commas, Python's whitespace
+    ("    return bool(parts) and all(p.startswith(\"!\") for p in parts)", "    return False"),
+    ("        parts += [w] if \"{\" in w and \"}\" in w else w.split(\",\")", "        parts += w.split(\",\")"),
+    ("    for w in _JS_SPACE.split(g):\n        parts", "    for w in _GLOB_SPACE.split(g):\n        parts"),
     # the crash: a reversed range fails open again
     ("    except re.error:  # a class Python reads otherwise (a reversed range): it may select it\n        return True",
      "    except KeyError:\n        return True"),

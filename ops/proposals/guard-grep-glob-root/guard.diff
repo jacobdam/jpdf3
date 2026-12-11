@@ -1,8 +1,8 @@
 diff --git a/.claude/hooks/guard.py b/.claude/hooks/guard.py
-index 5d92fb17..8aba3089 100644
+index 5d92fb17..9dc37a4c 100644
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -385,13 +385,173 @@ def _git_root(d):
+@@ -385,13 +385,196 @@ def _git_root(d):
      return p
  
  
@@ -108,10 +108,18 @@ index 5d92fb17..8aba3089 100644
 +
 +
 +def _glob_component_re(c):
-+    """A regular expression for one glob component, read as globset reads it."""
++    """A regular expression for one glob component, read as globset reads it. A run of `*` is
++    one `.*`, so the match backtracks over at most one `.*` per other glob token: a component
++    wider than the compared name fails at once (the pattern's minimum width), and a name has at
++    most 8 characters."""
 +    out, i = "", 0
 +    while i < len(c):
 +        ch = c[i]
++        if ch == "*":
++            out += ".*"
++            while i < len(c) and c[i] == "*":
++                i += 1
++            continue
 +        if ch == "\\":
 +            out += re.escape(c[i + 1:i + 2])
 +            i += 2
@@ -125,10 +133,10 @@ index 5d92fb17..8aba3089 100644
 +                if "\\" in body or "[" in body:
 +                    out += "."  # a class the guard doesn't read: any one character
 +                else:
-+                    out += "[" + ("^" if neg else "") + body.replace("]", "\\]").replace("^", "\\^") + "]"
++                    out += "[" + ("^" if neg else "") + body + "]"  # Python reads a first ] and a later ^ as globset does
 +                i = e
 +                continue
-+        out += ".*" if ch == "*" else "." if ch == "?" else re.escape(ch)
++        out += "." if ch == "?" else re.escape(ch)
 +        i += 1
 +    return out
 +
@@ -150,16 +158,31 @@ index 5d92fb17..8aba3089 100644
 +        tail = comps[rec[-1] + 1:] if rec else comps
 +        if not tail:
 +            return True
-+        if all(re.fullmatch(_glob_component_re(c), t, re.S) for c, t in zip(reversed(tail), reversed(SEALED_TAIL))):
++        if all(re.fullmatch(_glob_component_re(c), t) for c, t in zip(reversed(tail), reversed(SEALED_TAIL))):
 +            return True
 +    return False
 +
 +
++_JS_SPACE = re.compile("[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+")
++
++
++def _glob_negated_only(g):
++    """Whether every glob Claude Code passes for g starts with `!` (its split exactly: words at
++    JavaScript's \\s, a word without both braces at commas, empty parts dropped). ripgrep then
++    selects every file none of them excludes, as with no glob."""
++    parts = []
++    for w in _JS_SPACE.split(g):
++        parts += [w] if "{" in w and "}" in w else w.split(",")
++    parts = [p for p in parts if p]
++    return bool(parts) and all(p.startswith("!") for p in parts)
++
++
 +def _glob_selects_sealed(g):
 +    """Whether the lower-cased Grep `glob` g may select the sealed manifest: too long to read,
-+    naming it, matching it as a whole (fnmatch, as before #1208), or by one of its words."""
++    naming it, matching it as a whole (fnmatch, as before #1208), by one of its words, or by
++    excluding only."""
 +    try:
-+        return (len(g) > GLOB_MAX or "exam" in g or fnmatch.fnmatch("exam.tsv", g)
++        return (len(g) > GLOB_MAX or "exam" in g or _glob_negated_only(g) or fnmatch.fnmatch("exam.tsv", g)
 +                or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g) or any(map(_glob_may_select, _glob_words(g))))
 +    except re.error:  # a class Python reads otherwise (a reversed range): it may select it
 +        return True
@@ -177,7 +200,7 @@ index 5d92fb17..8aba3089 100644
      real = os.path.join(cwd, os.path.expanduser(str(ti.get("path") or ".")))
      if tool == "Glob":
          pat = os.path.expanduser(str(ti.get("pattern") or ""))
-@@ -410,7 +570,7 @@ def check_search(tool, ti, cwd):
+@@ -410,7 +593,7 @@ def check_search(tool, ti, cwd):
          git = _git_root(cwd)
          if holds or (git is not None and _reaches(root, _canon(os.path.join(git, "ops/judge/corpus")))):
              g = str(ti.get("glob") or "").lower()
@@ -186,7 +209,7 @@ index 5d92fb17..8aba3089 100644
                  raise Block("the exam corpus is sealed (CONSTITUTION 13)")
  
  
-@@ -1463,6 +1623,19 @@ def selftest():
+@@ -1463,6 +1646,22 @@ def selftest():
          ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
          ("Grep", {"pattern": "x", "path": ["a"]}, False),
          ("Glob", {"pattern": ["*"]}, False),
@@ -203,10 +226,13 @@ index 5d92fb17..8aba3089 100644
 +        ("Grep", {"pattern": "x", "glob": "*.{rs,toml}"}, False),
 +        ("Grep", {"pattern": "x", "glob": "crates/**/*.rs docs/*"}, False),
 +        ("Grep", {"pattern": "x", "glob": "ops/judge/x/e?am.tsv"}, False),
++        ("Grep", {"pattern": "x", "glob": "x/ops/judge/" + "*" * 200 + "corpus/e?am.tsv"}, True),
++        ("Grep", {"pattern": "x", "glob": "!*.rs"}, True),
++        ("Grep", {"pattern": "x", "glob": "!*.rs *.md"}, False),
      ]
      cases += [("Bash", {"command": c}, want) for c, want in push_cases()]
      failures = 0
-@@ -1490,6 +1663,9 @@ def selftest():
+@@ -1490,6 +1689,9 @@ def selftest():
          os.makedirs(os.path.join(tmp, "repo", ".git"))
          os.makedirs(os.path.join(tmp, "repo", "a", "b"))
          clone = os.path.join(tmp, "clone")
@@ -216,7 +242,7 @@ index 5d92fb17..8aba3089 100644
          for tool, ti, should, cwd in [
                  ("Grep", {"pattern": "x", "path": os.path.join(tmp, "real")}, True, root),
                  ("Grep", {"pattern": "x", "path": os.path.join(tmp, "link")}, True, root),
-@@ -1502,6 +1678,11 @@ def selftest():
+@@ -1502,6 +1704,11 @@ def selftest():
                  # tree up to its .git, so the result doesn't depend on the checkout's corpus
                  ("Grep", {"pattern": "x", "path": "../..", "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
                  ("Grep", {"pattern": "x", "path": "../..", "glob": "*.rs"}, False, os.path.join(tmp, "repo", "a", "b")),

@@ -34,6 +34,9 @@ ripgrep reads the glob otherwise, so each of these passes on main and selects th
 - **A crash:** `[z-a]xam.tsv` makes fnmatch raise `re.error` (a reversed range), the guard exits
   1 and the hook allows the call (fail open). ripgrep refuses that glob, so nothing is read, but
   a crash is still a pass.
+- **Exclusions only** (found in review round 1 of PR #1437): `!*.rs` passes main from a root
+  that holds a corpus. When every glob ripgrep gets is negated, it selects every file none of
+  them excludes, as with no glob (the bundled ripgrep with `--glob '!*.rs'` listed the probe).
 
 `*`, `?` and classes stop at `/` in ripgrep, a `**` component spans directories, and
 `repo/ops/judge/corpus/` (a trailing `/`) or `ops/judge/corpus` select no file in it (checked).
@@ -54,23 +57,32 @@ main's three tests, plus:
    outside an escape or class; empty and `.` components dropped (ripgrep matches neither, so
    this only blocks more). Each component becomes a regular expression the globset way: `\x` is
    x, `[!…]` and `[^…]` negate, a `]` first in a class is part of it, `*` and `?` stay in the
-   component, and a class holding `\` or `[` is read as any one character.
+   component, and a class holding `\` or `[` is read as any one character. A run of `*` becomes
+   one `.*` (one `.*` per star made the match backtrack exponentially in the run's length:
+   review round 1 of PR #1437, R1.1).
 5. **Alignment from the end** (`_glob_may_select`): the components after the last `**` (all of
    them if none) are compared, from the last one back, with `ops`, `judge`, `corpus` and the
    manifest's name; components further left are not compared, since the root and ripgrep's
    working directory may be any depth above the checkout. A `**` last selects everything below,
    so it blocks. The word may select the manifest when every compared pair matches.
+6. **Exclusions only** (`_glob_negated_only`): blocked when every part Claude Code passes starts
+   with `!`. This split is Claude Code's exactly (JavaScript's `\s`, commas in a word without
+   both braces, empty parts dropped), not a superset: a part it doesn't pass could be a positive
+   glob that turns the block into a pass.
 
-So `docs/*`, `*.{rs,toml}`, `crates/**/*.rs`, `repo/ops/judge/corpus2/e?am.tsv` and
-`*/*/ops/judge/corpus/e?am.tsv.md` stay allowed; every case of the Problem section is blocked.
-The guard's `--selftest` gains 15 Grep cases (575 on main, 590 with the diff): the issue's two
+So `docs/*`, `*.{rs,toml}`, `crates/**/*.rs`, `!*.rs *.md`, `repo/ops/judge/corpus2/e?am.tsv`
+and `*/*/ops/judge/corpus/e?am.tsv.md` stay allowed; every case of the Problem section is
+blocked. The guard's `--selftest` gains 18 Grep cases (575 on main, 593 with the diff): the issue's two
 globs from a root above a temp tree (a `w/repo` tree, so the root holds no credential
 directory) and an allowed near miss there; from the checkout's root a comma, a space, braces, a
-`/` in braces, an escape, a `^` class, an anchoring `/`, `**` first and last, and three allowed
-globs (`*.{rs,toml}`, two words `crates/**/*.rs docs/*`, a wrong middle directory).
+`/` in braces, an escape, a `^` class, an anchoring `/`, `**` first and last, a run of 200 `*`,
+`!*.rs`, and four allowed globs (`*.{rs,toml}`, two words `crates/**/*.rs docs/*`, a wrong
+middle directory, `!*.rs *.md`).
 
 ### Security self-check (ops/tick/worker.md step 2, for a PR with no spec)
-- **Bypass (CONSTITUTION 13).** The test's 51 block cases cover: the issue's globs from the
+- **Bypass (CONSTITUTION 13).** The test's 57 block cases cover: exclusions only (one word, two
+  words from the checkout's root and its parent, a comma, U+3000, a word with braces, a U+001C
+  that Claude Code doesn't split at); the issue's globs from the
   checkout's parent and grandparent, with `*`, `**` and `/` first; a worktree session whose root
   is above the main checkout; each splitting character class (space, tab, U+3000, U+FEFF,
   U+2028, U+001C), a comma, a word with braces after a comma or a space; braces holding the name,
@@ -78,7 +90,8 @@ globs (`*.{rs,toml}`, two words `crates/**/*.rs docs/*`, a wrong middle director
   holding `/`, a reversed range; an anchoring `/`, `./`, a doubled `/`; `corpus/*`,
   `**/corpus/*`, `ops/judge/corpus/**`, `repo/**`, `repo/*/*/*/*`; upper case; each bound one
   past its value.
-- **Over-blocking.** 21 allow cases stay allowed, such as `*.{rs,toml}`, `crates/**/*.rs`, `docs/*`,
+- **Over-blocking.** 24 allow cases stay allowed, such as `!*.rs *.md`, `!a,b`, `x<U+001C>!*.rs`
+  (one positive word to Claude Code), `*.{rs,toml}`, `crates/**/*.rs`, `docs/*`,
   `*.md,*.rs`, `*.md *.toml`, `{x,y}.tsv`, `[!e]xam.tsv`, `e\{xam.tsv`, the directory globs
   `ops/judge/corpus`, `ops/judge/corpus/` and `**/corpus`, `**/*.md`, a sibling directory
   `corpus2`, a wrong middle component, a longer name, each bound at its value, and a root that
@@ -88,10 +101,16 @@ globs (`*.{rs,toml}`, two words `crates/**/*.rs docs/*`, a wrong middle director
   (fnmatch's `*` crosses `/`).
 - **Crash.** A guard crash fails open; the test counts any exit other than the expected 0 or 2
   as a failure, and the reversed-range crash of main becomes a block.
-- **Time.** The hook fails open on a timeout. Six timing cases (a 99 000-character glob, 16 groups
-  with 970 commas, 64 alternatives with 940 slashes, 1024 `[`, 1024 `\`, 512 words) each run in
-  under 0.05 s in-process and are held under 5 s as a hook run; `_glob_class_end` makes the
-  worst case quadratic in at most 1024 characters.
+- **Time.** The hook fails open on a timeout. Ten timing cases (a 99 000-character glob, 16 groups
+  with 970 commas, 64 alternatives with 940 slashes, 1024 `[`, 1024 `\`, 512 words, a run of 200
+  `*` before `corpus`, 100 `*?` pairs, 70 components `*c*o*r*p*u*s*`, 60 components
+  `*a*b*c*d*e*f*g*h`) each ran in under 0.05 s in-process and are held under 5 s as a hook run.
+  The scans (class ends, brace expansion) are at most quadratic in the 1024 characters
+  `GLOB_MAX` lets through. The component match is bounded because each component's regular
+  expression has at most one `.*` per other glob token: a component with more than 8 tokens is
+  wider than every compared name (at most 8 characters) and fails on its minimum width before
+  any backtracking, and one with at most 8 tokens backtracks over at most 9 `.*` in at most 8
+  characters.
 - **Not covered, left to isolation (ops/proposals/sandbox-reads.md, #1194):**
   - a root whose corpus the gate doesn't see: another checkout two or more levels below the
     root while the session's own tree is outside it (from `~/other` with a clone at
@@ -114,27 +133,29 @@ fresh tree (`w/repo` with a `.git` directory, an empty `ops/judge/corpus` and
 `w/other`; under `$SCRATCH` or the system temp directory), runs it exactly as the PreToolUse hook
 does (`python3 -I guard.py`, a Grep event as JSON on stdin, `JPDF_OWNER` removed from the
 environment) and checks the exit code of each case, then runs the copy's `--selftest` in that
-tree: 51 block cases, 21 allow cases, 6 timing cases, the self-test. No case names the manifest
+tree: 57 block cases, 24 allow cases, 10 timing cases, the self-test. No case names the manifest
 outright, and the guard never runs ripgrep, so no case reads a file.
 
 Results on 2026-12-11 (macOS, `/usr/bin/python3` 3.9.6):
 
 | Guard | Result |
 |---|---|
-| main's `.claude/hooks/guard.py` (7156b14) | 37 passed, 42 failed: 41 block cases (every case above but the ones main's fnmatch or `exam` already catches; the reversed range crashes, exit 1) and the 99 000-character timing case (allowed, exit 0) |
-| the copy with `guard.diff` applied | 79 passed, 0 failed; its `--selftest` 590/590 |
+| main's `.claude/hooks/guard.py` (7156b14) | 43 passed, 49 failed: 47 block cases (every case above but the ones main's fnmatch or `exam` already catches; the reversed range crashes, exit 1) and two timing cases that expect a block (the 99 000-character glob and the run of 200 `*`; allowed, exit 0) |
+| the copy with `guard.diff` applied | 92 passed, 0 failed; its `--selftest` 593/593 |
 
 `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the copy>` on the same Mac: every
 entry passes (`guard-reactions` 165 passed, `guard-read-case` 98 passed,
 `rust-lexer-strip-guard` ok).
 
-Hand mutants of the copy (`mutants.py`, 20 replacements): the whole word dropped from the words,
+Hand mutants of the copy (`mutants.py`, 23 replacements): the whole word dropped from the words,
 no comma split, no U+FEFF, no whitespace split, no brace expansion, nested commas read as
 top-level, each bound raised by a little (`GLOB_GROUPS`, `GLOB_ALTS`, `GLOB_MAX`), no class skip
-in the component split, an escape kept with its backslash, `^` not negating, an unread class
-read as `x`, no `]`-first rule, no `**` handling, a `**` last allowed, `.` components kept,
-only the last component compared, components aligned from the start, `re.error` not caught. All
-20 are killed.
+in the component split, an escape kept with its backslash, an unread class read as `x`, no
+`]`-first rule, no `**` handling, a `**` last allowed, `.` components kept, only the last
+component compared, components aligned from the start, one `.*` per star (killed by the timing
+case: the hook run passes the test's 120 s timeout), exclusions not read, a word with braces
+split at commas for them, Python's whitespace for them, `re.error` not caught. All 23 are
+killed. `^` read only as Python reads it is not a mutant: Python negates on a leading `^` too.
 
 **Other guard proposals:** `git apply --check` of guard-write-rule's and guard-selftest-timing's
 `guard.diff` (#1274, #1347, both waiting for the owner) with this one passes in either order, so
@@ -143,7 +164,7 @@ they apply in any order.
 ## Apply steps (the owner, one signed commit on main)
 1. `git apply ops/proposals/guard-grep-glob-root/guard.diff` (with offsets if another guard proposal
    went first; anything else, ask for a rebased diff).
-2. `python3 -I .claude/hooks/guard.py --selftest` passes (590 cases on 7156b14's guard, more
+2. `python3 -I .claude/hooks/guard.py --selftest` passes (593 cases on 7156b14's guard, more
    after the other proposals).
 3. `git mv ops/proposals/guard-grep-glob-root/test-grep-glob-root.py ops/protected-tests/guard-grep-glob-root/test-grep-glob-root.py`
    (committed as 100755, which `git mv` keeps) and append to `ops/protected-tests/manifest.toml`:

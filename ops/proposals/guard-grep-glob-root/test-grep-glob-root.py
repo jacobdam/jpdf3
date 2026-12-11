@@ -88,6 +88,14 @@ BLOCK = [
     ("ops/judge/corpus/**", "repo", "."),
     ("ops/judge/corpus/*", "repo", "."),
     ("ops/*/corpus/e*", "repo", "."),
+    # only exclusions (every word Claude Code passes starts with !): ripgrep then selects
+    # every file none excludes
+    ("!*.rs", "repo", "."),
+    ("!*.rs !x", "repo", ".."),
+    ("!*.rs,!x", "repo", "."),
+    ("!*.rs\u3000!x", "repo", "."),
+    ("!{a,b}", "repo", "."),
+    ("!*.rs\x1cx", "repo", "."),  # U+001C is not JavaScript whitespace: one word, negated
     # the bounds: past them the glob is blocked unread
     ("x" * 1025, "repo", "."),
     ("{a}" * 17 + ".rs", "repo", "."),
@@ -100,6 +108,9 @@ ALLOW = [
     ("*.md,*.rs", "repo", "."),
     ("*.md *.toml", "repo", "."),
     ("{x,y}.tsv", "repo", "."),
+    ("!*.rs *.md", "repo", "."),
+    ("!a,b", "repo", "."),
+    ("x\x1c!*.rs", "repo", "."),  # U+001C is not JavaScript whitespace: one positive word
     # ([^e]xam.tsv stays blocked: main's fnmatch reads [^e] as the class of ^ and e)
     ("[!e]xam.tsv", "repo", "."),
     ("e\\{xam.tsv", "repo", "."),
@@ -127,6 +138,12 @@ TIMING = [
     ("[" * 1024, 0),
     ("\\" * 1024, 0),
     ("a " * 512, 0),
+    # runs of `*` in a component compared with a name (R1.1 of PR #1437: one `.*` per star
+    # backtracked exponentially); past fnmatch by the leading `x/`
+    ("x/ops/judge/" + "*" * 200 + "corpus/" + N, 2),
+    ("x/ops/judge/" + "*?" * 100 + "/" + N, 0),
+    ("/".join(["*c*o*r*p*u*s*"] * 70), 0),
+    ("/".join(["*a*b*c*d*e*f*g*h"] * 60), 0),
 ]
 
 
