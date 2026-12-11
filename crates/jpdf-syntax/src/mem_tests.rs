@@ -259,8 +259,10 @@ fn every_input_loop_checkpoints() {
     let k: usize = 2000;
     type Body = fn(usize) -> Vec<u8>;
     let loops: [(&str, Body); 8] = [
+        // An escape per iteration: plain bytes are taken a span at a time (#1456), checked
+        // below.
         ("literal string", |n| {
-            [&b"("[..], &b"x".repeat(n), b")"].concat()
+            [&b"("[..], &b"\\n".repeat(n), b")"].concat()
         }),
         ("hexadecimal string", |n| {
             [&b"<"[..], &b"7".repeat(n), b">"].concat()
@@ -290,6 +292,16 @@ fn every_input_loop_checkpoints() {
             "{what}: {short} reads, then {long} with {k} more"
         );
     }
+    // A literal string's plain bytes are copied a span of at most 64 KiB at a time, each span
+    // checked (#1456): 20 more spans of plain bytes give at least 20 more reads.
+    let spans: usize = 20;
+    let plain = |n: usize| [&b"("[..], &b"x".repeat(n), b")"].concat();
+    let short = reads_for(gauge, &file(&[&plain(1)]), 1);
+    let long = reads_for(gauge, &file(&[&plain(spans * 64 * 1024 + 1)]), 1);
+    assert!(
+        long.saturating_sub(short) >= spans,
+        "plain string bytes: {short}, {long}"
+    );
     // The xref rows: each row is three tokens.
     let rows = |n: usize| {
         let mut data = b"%PDF-1.7\n".to_vec();
@@ -494,10 +506,12 @@ fn every_allocation_site_is_a_charge() {
         1,
         "generation"
     );
-    // One decoded byte is one push, on every path that produces one.
+    // One decoded byte is one push, on every path that produces one, except a literal string's
+    // run of plain bytes, which is one copy (#1456): `ab` is one charge, and in `a\r\nb` each
+    // of `a` and `b` is one.
     let limits = Limits::default();
     for (src, pushes) in [
-        (&b"(ab)"[..], 2),
+        (&b"(ab)"[..], 1),
         (b"(\\n\\101\\q)", 3),
         (b"(\\r\\t\\b\\f)", 4),
         (b"(a\r\nb)", 3),
