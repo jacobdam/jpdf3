@@ -86,10 +86,15 @@ fn fake() -> &'static Fake {
 fn scanned_file(chunks: usize) -> Vec<u8> {
     let mut file = jpdf_testgen::HEADER.to_vec();
     file.push(b'%');
-    file.resize(jpdf_engine::CHUNK * (chunks - 1) + 1, b'x');
+    file.resize(
+        jpdf_engine::CHUNK
+            .saturating_mul(chunks.saturating_sub(1))
+            .saturating_add(1),
+        b'x',
+    );
     file.push(b'\n');
     for (num, body) in jpdf_testgen::page_tree(1).iter().enumerate() {
-        file.extend_from_slice(format!("{} 0 obj\n", num + 1).as_bytes());
+        file.extend_from_slice(format!("{} 0 obj\n", num.saturating_add(1)).as_bytes());
         file.extend_from_slice(body);
         file.extend_from_slice(b"\nendobj\n");
     }

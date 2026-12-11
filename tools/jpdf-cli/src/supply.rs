@@ -2,6 +2,8 @@
 //! specs/cli/jpdf-cli.md, Reading FILE): the CLI declares the file's length, runs the open on an
 //! empty store and answers each `NeedData` by reading the named chunks' byte ranges from the
 //! file, plus a read-ahead that at least doubles the chunks held, so the reruns are bounded.
+//! Until the open can resume (ADR 0045 tasks 11 and 12), the read-ahead's floor is the whole
+//! file: the first answer supplies every chunk ([`READ_AHEAD_FLOOR`]).
 
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -16,14 +18,15 @@ use crate::{Failure, mem, usage};
 /// length holds: the file got shorter after its size was read.
 pub(crate) const SHRANK: &str = "the file shrank while it was read";
 
-/// The fewest chunks the store holds after the first answer: 64 MiB (1024 chunks), or the
-/// whole file when it is smaller (ADR 0045 point 11: a small file may be supplied whole). Each
-/// run starts the open over until ADR 0045 tasks 11 and 12 give it commit points, and a rerun
-/// after the open has parsed large objects costs their time again and, with libmalloc, OS
-/// memory (#1260 measured both on the limits harness: specs/cli/jpdf-cli.md, Reading FILE
-/// step 4). With this floor an open of a file up to 64 MiB runs twice (the first run stops at
-/// once, at the `startxref` window), as cheap as reading the file whole.
-pub(crate) const READ_AHEAD_FLOOR: usize = (64 << 20) / CHUNK;
+/// The fewest chunks the store holds after the first answer: every chunk of the file (ADR 0045
+/// point 11: a file may be supplied whole). Each run starts the open over until ADR 0045 tasks
+/// 11 and 12 (#1161, #1162) give it commit points, and a rerun after the open has parsed large
+/// objects costs their time again and, under libmalloc, OS memory: #1260 measured a 64 MiB
+/// floor on the limits harness at 500 MiB past the 2 GiB ceiling (specs/cli/jpdf-cli.md,
+/// Reading FILE step 4). So an open runs twice (the first run stops at once, at the
+/// `startxref` window) and costs what reading the file whole cost. The doubling above the
+/// floor is tested at lower floors, for when the open can resume.
+pub(crate) const READ_AHEAD_FLOOR: usize = usize::MAX;
 
 /// Opens the document of the `len`-byte file `source` (`path` names it in messages): an empty
 /// store of the declared length, the open run on it, and each `NeedData` answered by

@@ -56,9 +56,9 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
      holds the data, a charged copy across chunks, empty for a range past the length (as
      before), `NeedData` for a missing chunk (ADR 0045 Enforcement 1).
 5. **`jpdf_engine::Document::open_vec(Vec<u8>)`** opens a file read whole without a copy;
-   `open_slice(&[u8])` (named `open` until part 2, item 9) copies, as `XrefDocument::parse` does. `jpdf-cli info` reads the file as before
-   (`read_limited`) and hands the buffer to `open_vec`, so its memory is the file once, as
-   before.
+   `open_slice(&[u8])` (named `open` until part 2, item 9) copies, as `XrefDocument::parse` does. `jpdf-cli info` read the file
+   whole (`read_limited`) and handed the buffer to `open_vec` until #1260, which made it
+   answer `NeedData` by ranges (specs/cli/jpdf-cli.md, Reading FILE).
 
 6. **Every reader passes `NeedData` on** (ADR 0045 point 2): none turns it into `Malformed`, a
    tolerance, a miss or another reading. The arms that catch errors, read from the code of
@@ -98,7 +98,7 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
 9. **`jpdf_engine::Document::open(FileBytes, &Limits)`** opens the file a store holds, after
    the clamp and the file size check on the clamped limits (specs/core/limits-ceiling.md).
    `open_slice(&[u8])` copies (the old `open`), `open_vec(Vec<u8>)` takes a buffer without a
-   copy (jpdf-cli `info`, which supplies the file whole). `jpdf-engine` re-exports `FileBytes`,
+   copy (jpdf-cli `info` until #1260). `jpdf-engine` re-exports `FileBytes`,
    `CHUNK` and `SupplyError`. The clamp tests and the file size boundary run through all three
    (`each_open` in crates/jpdf-engine/tests/open.rs, `file_size_limit_is_exact`). A store missing a chunk the open reads is
    `EngineError::NeedData` (task 9's supply loop, specs/core/supply-loop.md item 5); no engine

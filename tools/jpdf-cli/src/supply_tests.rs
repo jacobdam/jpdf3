@@ -45,7 +45,7 @@ impl Recorded {
 impl Read for Recorded {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let call = self.calls;
-        self.calls += 1;
+        self.calls = self.calls.saturating_add(1);
         match self.fail {
             Some((at, kind)) if at == call => Err(io::Error::from(kind)),
             _ => self.file.read(buf),
@@ -64,7 +64,7 @@ impl Seek for Recorded {
 /// A literal string object of `n` bytes inside its parentheses.
 fn string(n: usize) -> Vec<u8> {
     let mut s = b"(".to_vec();
-    s.resize(n + 1, b'x');
+    s.resize(n.saturating_add(1), b'x');
     s.extend_from_slice(b")");
     s
 }
@@ -98,8 +98,8 @@ fn opened(source: &mut Recorded, floor: usize) -> (Document, usize) {
 /// of 1 chunk, of `far_apart`'s 41 chunks: the `startxref` window's two (39 and 40, the last
 /// 64 KiB; named, nothing held, so no read-ahead), then chunk 0 (named) and chunk 1 (read
 /// ahead: two were held, so the answer supplies two). Chunks 2 to 38, which only the
-/// unreferenced string fills, are never read. With the real floor (64 MiB), the file is under
-/// it, so the first answer reads it whole and the open takes one answer.
+/// unreferenced string fills, are never read. With the real floor (the whole file), the first
+/// answer reads it whole and the open takes one answer.
 #[test]
 fn unread_chunks_are_never_read() {
     let file = far_apart();
@@ -125,11 +125,12 @@ fn unread_chunks_are_never_read() {
     assert_eq!(answers, 1);
 }
 
-/// The floor is 64 MiB of chunks.
+/// The floor is the whole file: no chunk count reaches it, so the first answer of any open
+/// supplies every chunk (the largest file, `max_file_size`, has 8192).
 #[test]
-fn the_read_ahead_floor_is_64_mib() {
-    assert_eq!(READ_AHEAD_FLOOR, 1024);
-    assert_eq!(READ_AHEAD_FLOOR * CHUNK, 64 << 20);
+fn the_read_ahead_floor_is_the_whole_file() {
+    assert_eq!(READ_AHEAD_FLOOR, usize::MAX);
+    assert_eq!(Limits::default().max_file_size.div_ceil(CHUNK), 8192);
 }
 
 /// A one-page file without `startxref`, padded by a comment after the header to `chunks`
@@ -137,10 +138,15 @@ fn the_read_ahead_floor_is_64_mib() {
 fn scanned(chunks: usize) -> Vec<u8> {
     let mut file = HEADER.to_vec();
     file.extend_from_slice(b"%");
-    file.resize(CHUNK * (chunks - 1) + 1, b'x');
+    file.resize(
+        CHUNK
+            .saturating_mul(chunks.saturating_sub(1))
+            .saturating_add(1),
+        b'x',
+    );
     file.extend_from_slice(b"\n");
     for (num, body) in page_tree(1).iter().enumerate() {
-        file.extend_from_slice(format!("{} 0 obj\n", num + 1).as_bytes());
+        file.extend_from_slice(format!("{} 0 obj\n", num.saturating_add(1)).as_bytes());
         file.extend_from_slice(body);
         file.extend_from_slice(b"\nendobj\n");
     }
@@ -152,7 +158,7 @@ fn scanned(chunks: usize) -> Vec<u8> {
 /// with the floor `floor`.
 fn bound(chunks: usize, floor: usize) -> usize {
     let doublings = chunks.div_ceil(floor).next_power_of_two().trailing_zeros();
-    usize::try_from(doublings).expect("small") + 1
+    usize::try_from(doublings).expect("small").saturating_add(1)
 }
 
 /// An open that reads the whole file takes at most `1 + ceil(log2(chunks / floor))` answers,
@@ -193,7 +199,7 @@ fn each_answer_at_least_doubles_the_chunks_held() {
 /// names chunk 5: the `startxref` window of a file whose length is a multiple of `CHUNK` is its
 /// last chunk.
 fn held_0_and_1(file: &[u8]) -> (Opening, jpdf_engine::ChunkSet) {
-    let store = FileBytes::new(6 * CHUNK as u64, &Limits::default()).expect("within the limit");
+    let store = FileBytes::new(file.len() as u64, &Limits::default()).expect("within the limit");
     let mut opening = Opening::new(store, &Limits::default()).expect("within the limit");
     for i in [0, 1] {
         let span = opening.chunk_span(i).expect("a chunk");
