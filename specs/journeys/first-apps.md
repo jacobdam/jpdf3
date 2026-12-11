@@ -8,7 +8,9 @@ Shared rules for every journey in this file:
 - Content the first apps don't implement yet (images, shadings, functions, fonts other than
   TrueType) is drawn as a visible placeholder and reported by the engine as unsupported, never
   silently left out or misdrawn. One exception: a non-embedded standard 14 font is drawn in the
-  bundled fallback font at the font dictionary's `/Widths`, not as a placeholder.
+  bundled fallback font, each glyph advanced by the font dictionary's `/Widths` entry, or by the
+  fallback font's own advance when the dictionary has no `/Widths` (ADR 0051 point 4), not as a
+  placeholder.
 - Web: files are opened from the local disk and never leave the device (PLAN R11).
 
 ## J-FA-01: Open, read, annotate, undo and save a simple PDF in the first apps
@@ -21,10 +23,13 @@ DeviceRGB 1 0 0 and a rectangle stroked in DeviceRGB 0 0 1, a line of text in an
 TrueType font, a line in the non-embedded standard 14 font Helvetica whose font dictionary
 carries `/Widths`; page 2: a rectangle filled in DeviceCMYK 0 0 1 0 and an image; page 3: an
 axial shading from DeviceRGB 0 1 0 to 0 0 1) through the file dialog → the page list shows 3
-pages → page 1's render at 72 dpi matches the fixture's reference render (generated with it)
-within the render-ratchet tolerance: the red fill, the blue stroke, the TrueType line in its own
-glyphs and the Helvetica line in the bundled fallback font with each glyph advanced by its
-`/Widths` entry → scroll to page 2 → the CMYK rectangle renders yellow and the image's area is a
+pages → page 1's render at 72 dpi matches the reference render within the render-ratchet
+tolerance. The reference render is MuPDF's (`mutool draw`, an external program) render at 72 dpi,
+made in the test run, of a twin of page 1 generated with the fixture, in which the Helvetica
+line's font is the bundled fallback font embedded with the same `/Widths` (ADR 0051 point 20), so
+our renderer is never its own reference. Page 1's render shows the red fill, the blue stroke, the
+TrueType line in its own glyphs and the Helvetica line in the bundled fallback font with each
+glyph advanced by its `/Widths` entry → scroll to page 2 → the CMYK rectangle renders yellow and the image's area is a
 placeholder box with an "unsupported" marker → page 3 → the shading's area is a placeholder box
 with the marker → back on page 1, Actual Size (100%), then Zoom In → the zoom indicator shows a
 percentage z above 100 and page 1's rendered width is its 100% width × z / 100 (±1 px) → Zoom
