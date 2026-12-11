@@ -65,6 +65,11 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   5. `gh issue list --state closed --search closed:<since>..<until> --limit 1000 --json number,title,closedAt,labels`
      → `raw/issues-closed.json`;
   6. `gh issue list --state open --limit 1000 --json number,title,createdAt,labels` → `raw/issues-open.json`;
+  6a. `gh issue list --state all --search created:<since>..<until> --limit 1000 --json number,createdAt,labels`
+     → `raw/issues-opened.json`: the issues created in the period, open or closed now (#809);
+  6b. `gh issue list --state all --search "\"Follow-up of\" in:body" --limit 1000 --json number,body,labels`
+     → `raw/follow-ups.json`: every issue whose body GitHub's search matches for the phrase (the
+     search is one argument, so this command doesn't go through the space-split helper);
   7. `gh run list --workflow ci.yml --created <since>..<until> --limit 1000 --json databaseId,conclusion,event,headBranch,attempt,createdAt`
      → `raw/runs.json`;
   8. for each of the newest 100 failed runs (below), `gh run view <id> --json jobs`
@@ -76,8 +81,10 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   running any command (a saved `raw/` directory, or test fixtures), so a report can be rebuilt
   offline. With `--from`, the index defaults to `DIR/index.tsv` (`--index` still overrides it)
   and may be missing, and so may each `jobs-<id>.json` (that run's jobs count as unknown);
-  every other file must exist, `runs.json` and `retros.txt` included (a `raw/` directory saved
-  before #219 has no `runs.json`, one saved before #1275 no `retros.txt`). A run without an index deletes any `raw/index.tsv` an earlier run left in the same
+  every other file must exist, `runs.json`, `retros.txt`, `issues-opened.json` and
+  `follow-ups.json` included (a `raw/` directory saved
+  before #219 has no `runs.json`, one saved before #1275 no `retros.txt`, one saved before #809
+  neither of the last two). A run without an index deletes any `raw/index.tsv` an earlier run left in the same
   `--out`, so `--from` on that `raw/` sees no session data instead of the old sessions
   (audit 0006 CX.11). Other files from an earlier run can stay: every required file is
   rewritten, and `jobs-<id>.json` is read only for the runs that `runs.json` selects for the
@@ -162,8 +169,32 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      days since the previous one; days from the last of them to `--until` (never negative:
      records dated after `--until` are left out, as for the default `--since`; audit 0006
      AC.3).
+  6. *Areas* (ADR 0011 §4, #809; printed between *Stuck* and *Audit and retro lag*;
+     `xtask/src/metrics/areas.rs`): one row per area, by name, then `(no single area)` for the
+     issues without exactly one `area:X` label (none, or several; `X` not empty; the prefix is
+     case-sensitive, as the labels are). An area appears when one of the four counts below
+     has an issue in it; the names come from the labels, not from `ops/areas.toml`, so an
+     area with no issue in any list has no row, and an empty report says `No issues.`
+     - *Open:* open issues now (`issues-open.json`, not filtered by the period).
+     - *Opened:* issues whose `createdAt` UTC day is in the period (`issues-opened.json`).
+     - *Closed:* issues whose `closedAt` UTC day is in the period (`issues-closed.json`, the
+       list Throughput counts). Each issue counts under its labels as they are now, not as
+       they were when it was opened or closed.
+     - *Opened per closed:* opened / closed, one decimal rounded down (`5/3` is `1.6`), `n/a`
+       with none closed.
+     - *Deepest chain* (all history): the number of issues on the longest `Follow-up of:` path
+       ending in an issue of the area, root included, and that issue (`3 (#154)`); `-` when
+       no issue of the area has a link. A link is a listed issue's first line, after leading
+       whitespace, in the exact form `cargo xtask issue-lint` checks (`Follow-up of: #N`, N
+       without a leading zero, trailing whitespace allowed); a line in another form, or the
+       phrase mid-line, is no link. A walk follows links from the issue until an issue with
+       no link (the root, which the search need not list), counting each issue once: a link
+       back to an issue already on the walk (an edit made a cycle) ends it, and an issue that
+       names itself is a chain of 1. Of equal chains in an area, the lowest-numbered end is
+       shown. The area is the end issue's, whatever the areas of the issues before it.
 - **Truncation.** A `gh` list that returns `--limit` (1000) entries may be cut off; the report
-  warns for each such list (merged PRs, closed issues, open issues, CI runs). `gh pr list`
+  warns for each such list (merged PRs, closed issues, open issues, opened issues, follow-up
+  issues, CI runs), once each. `gh pr list`
   fetches at most 100 conversation comments per PR (`comments(first: 100)`, not paginated), so
   a merged PR in the period with exactly 100 comments may have lost review headers: the report
   lists those PRs in one warning, since their review figures may be incomplete (audit 0006
@@ -179,7 +210,9 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   `design_final_check`, `subagent`, `second` and `regrades`), `ci` (`runs`, `by_conclusion` as an object,
   `failed_main`, `failed_other`, `reruns`, `reruns_success`, `jobs_read`, `jobs_unknown`,
   `jobs_capped`, `failing_jobs` as an object of name to count), `stuck` (`blocked` and
-  `flaky`, each a list of `{number, title, age_days}`) and `lag` (`audits` and `retros`, each a
+  `flaky`, each a list of `{number, title, age_days}`), `areas` (a list in the report's
+  order of `{area, open, opened, closed, deepest_chain, chain_end}`, the last two `null`
+  without a chain) and `lag` (`audits` and `retros`, each a
   list of `{record, date, since_previous}`, plus `merges_since_audit` and `days_since_retro`).
   A missing value (no median, no previous record, no audit) is `null`. Strings are escaped by
   the escaper the tools share (`jpdf_bench::json::string`, so limits.json and the bench report
@@ -264,7 +297,9 @@ Not applicable (read-only report; delete `--out` to undo).
 - Per-PR comments: 100 (gh's own page size); exactly 100 is flagged, 99 is not.
 - JSON nesting is capped at 128 (tools/jpdf-testgen/src/json.rs, moved from xtask in #235).
 - `gh` lists are capped at 1000 entries and report truncation. Boundary test, for each of the
-  four lists: 999 entries aren't flagged, exactly 1000 are.
+  six lists: 999 entries aren't flagged, exactly 1000 are.
+- The chain walk is at most the follow-up list's length per listed issue (each issue counted
+  once per walk), so at most 1000 × 1000 steps.
 - Job reads are capped at 100 failed runs (at most 100 `gh run view` calls). Boundary test:
   100 failed runs are all read and not flagged; with 101 the newest 100 are read, the oldest
   is left out and the report says so. Job data is held one command at a time: its stdout and
@@ -283,8 +318,8 @@ characters and U+2028/U+2029 turned into spaces, so a value can't break a table 
 - **What could go wrong:** a stranger's comment starting with the agent tag would be counted
   as a review, and a description edited to `Lane: light` would move a PR's cap to 2. Accepted: the report is retro input, not a gate, and a forged comment can only
   change numbers in a report that a session reads as data (CONSTITUTION 1).
-- **Commands:** fixed argument lists, no shell; the only interpolated values are the two
-  validated dates and run ids parsed as `u64` (digits only, so `jobs-<id>.json` can't name
+- **Commands:** fixed argument lists, no shell (the follow-up search is a constant); the only
+  interpolated values are the two validated dates and run ids parsed as `u64` (digits only, so `jobs-<id>.json` can't name
   another path).
 - Self-check:
   - Arithmetic on input-derived values: line counts and durations (`saturating_add`), day
@@ -304,8 +339,13 @@ characters and U+2028/U+2029 turned into spaces, so a value can't break a table 
     branch is; both are. A JSON writer that escaped only quotes passes printable titles, so the
     test round-trips a title with a quote, a backslash, a newline, U+0001 and U+2028 through
     xtask's JSON parser.
-  - What the tests can't see: `gh`'s own pagination and search semantics (the `merged:` and
-    `closed:` ranges); a live run is checked by hand before review and recorded in the PR.
+  - A chain walk that counted a cycle until a bound, or a tie that kept the newer end, passes
+    a fixture with neither; the fixture has a two-issue cycle, a self-link and a tie. A
+    period filter left off the opened or closed list passes unless a later period moves a
+    row; the test computes three periods.
+  - What the tests can't see: `gh`'s own pagination and search semantics (the `merged:`,
+    `closed:` and `created:` ranges, and whether the body search finds every issue with the
+    phrase); a live run is checked by hand before review and recorded in the PR.
 
 ## Accessibility
 Plain markdown tables with header rows; no color.
@@ -315,7 +355,7 @@ Runs on macOS and Linux wherever `git` and an authenticated `gh` are on `PATH`. 
 exists only on the machine running the driver.
 
 ## Performance
-One `git log`, one `git grep` (three lines per retro record), four `gh` lists and one `gh run view` per failed run read (at most 100). A week
+One `git log`, one `git grep` (three lines per retro record), six `gh` lists and one `gh run view` per failed run read (at most 100). A week
 took about 20 s locally before the CI section, nearly all of it `gh pr list` fetching comments.
 With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) took 37 s.
 
@@ -345,7 +385,15 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   stale `raw/index.tsv`, escaping of titles, and
   `metrics.json` (it parses, its numbers match the report, and escaped strings round-trip),
   and `--weekly` (alone, and refused with `--since`), and the default `--until` (yesterday:
-  `--since` today is refused, yesterday accepted).
+  `--since` today is refused, yesterday accepted), and the *Areas* section (#809): area labels
+  (one, two of one name, two names, an empty name, the wrong case, a prefix inside a word,
+  none), `Follow-up of:` lines (indented, trailing whitespace, the first exact line winning
+  over a later one and over an earlier malformed one; near misses mid-line, lowercase, without
+  `#`), the memory chain #109 → #146 → #154 as 3 with one more link in another area as 4, a
+  tie kept at the lower end, a two-issue cycle and a self-link, a malformed line and a missing
+  body making no link, opened and closed counted on the period's first and last second and
+  not one second outside (three periods), the ratio rounded down and `n/a`, the row order,
+  the JSON objects, an empty report, and a missing field or file in either new list.
 - Unit tests in xtask/src/metrics/period.rs, the period rule (ADR 0018 Verification): a
   daily period after a `Period:` ending 2 days before yesterday; a weekly period of 7 days
   next to a daily one of 1 (the weekly lookup skips daily records); an incident record after

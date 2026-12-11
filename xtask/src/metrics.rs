@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::tag::after_tag;
 
+pub mod areas;
 pub mod per_type;
 pub mod period;
 
@@ -689,6 +690,8 @@ struct Report {
     ci: Ci,
     blocked: Vec<Issue>,
     flaky: Vec<Issue>,
+    /// Per `area:` label (ADR 0011 §4; `areas`).
+    areas: BTreeMap<String, areas::Row>,
     /// (record, day, merges since the previous record; None for the first)
     audits: Vec<(String, i64, Option<u64>)>,
     merges_since_audit: Option<u64>,
@@ -710,6 +713,10 @@ pub struct Inputs {
     prs: String,
     issues_closed: String,
     issues_open: String,
+    /// Issues created in the period, open or closed (#809).
+    issues_opened: String,
+    /// Issues whose body the search matched for `Follow-up of` (#809).
+    follow_ups: String,
     runs: String,
     /// Failing job names per run id read (`failing_jobs`); a run missing here has no job data.
     jobs: BTreeMap<u64, Vec<String>>,
@@ -910,6 +917,20 @@ fn compute(inp: &Inputs, commits: &[Commit], since: i64, until: i64) -> Result<R
         }
         if labels.contains(&"blocked") {
             rep.blocked.push(issue);
+        }
+    }
+
+    let (rows, cut) = areas::rows(
+        &inp.issues_open,
+        &inp.issues_opened,
+        &inp.issues_closed,
+        &inp.follow_ups,
+        &|i, key, what| Ok(in_period(day_of(i, key, what)?)),
+    )?;
+    rep.areas = rows;
+    for list in cut {
+        if !rep.truncated.contains(&list) {
+            rep.truncated.push(list);
         }
     }
 
@@ -1226,6 +1247,7 @@ fn render_json(rep: &Report) -> String {
         json_issues(&rep.blocked),
         json_issues(&rep.flaky)
     );
+    let _ = write!(o, "\"areas\":{},", areas::json(&rep.areas));
     let _ = writeln!(
         o,
         "\"lag\":{{\"audits\":{},\"merges_since_audit\":{},\"retros\":{},\"days_since_retro\":{}}}}}",
@@ -1381,6 +1403,8 @@ fn render_md(rep: &Report) -> String {
         o.push('\n');
     }
 
+    areas::md(&mut o, &rep.areas);
+
     o.push_str("## Audit and retro lag (all history)\n\n");
     for (path, day, prev) in &rep.audits {
         let prev = prev.map_or_else(
@@ -1424,6 +1448,10 @@ fn render_md(rep: &Report) -> String {
 // ---------------------------------------------------------------------------------------------
 // Running
 
+/// The issue search for `follow-ups.json`: every issue whose body holds the phrase (the
+/// `Follow-up of: #N` line among them; `areas::parent_of` reads the line exactly).
+const FOLLOW_UP_SEARCH: &str = "\"Follow-up of\" in:body";
+
 const GIT_LOG_ARGS: &[&str] = &[
     "log",
     "--first-parent",
@@ -1465,6 +1493,8 @@ fn save_raw(out: &Path, inp: &Inputs) -> Result<(), String> {
     write("prs.json", &inp.prs)?;
     write("issues-closed.json", &inp.issues_closed)?;
     write("issues-open.json", &inp.issues_open)?;
+    write("issues-opened.json", &inp.issues_opened)?;
+    write("follow-ups.json", &inp.follow_ups)?;
     write("runs.json", &inp.runs)
 }
 
@@ -1543,6 +1573,12 @@ pub fn run(repo: &Path, opts: &Options) -> Result<String, String> {
             ),
         ),
         (
+            "issues-opened.json",
+            format!(
+                "issue list --state all --search created:{range} --limit {LIST_LIMIT} --json number,createdAt,labels"
+            ),
+        ),
+        (
             "runs.json",
             format!(
                 "run list --workflow ci.yml --created {range} --limit {LIST_LIMIT} --json databaseId,conclusion,event,headBranch,attempt,createdAt"
@@ -1567,6 +1603,26 @@ pub fn run(repo: &Path, opts: &Options) -> Result<String, String> {
             None => gh(args)?,
         });
     }
+    // The search phrase holds spaces, so this list takes its own argument vector.
+    let follow_ups = match from {
+        Some(dir) => read(dir, "follow-ups.json")?,
+        None => {
+            let limit = LIST_LIMIT.to_string();
+            let argv = [
+                "issue",
+                "list",
+                "--state",
+                "all",
+                "--search",
+                FOLLOW_UP_SEARCH,
+                "--limit",
+                &limit,
+                "--json",
+                "number,body,labels",
+            ];
+            crate::macos::capture("gh", &argv, None)?.0
+        }
+    };
     let mut it = texts.into_iter();
     let index_tsv = match (from, &opts.index) {
         (_, Some(file)) => read_optional(file)?,
@@ -1580,6 +1636,8 @@ pub fn run(repo: &Path, opts: &Options) -> Result<String, String> {
         prs: it.next().unwrap_or_default(),
         issues_closed: it.next().unwrap_or_default(),
         issues_open: it.next().unwrap_or_default(),
+        issues_opened: it.next().unwrap_or_default(),
+        follow_ups,
         runs: it.next().unwrap_or_default(),
         jobs: BTreeMap::new(),
     };
@@ -2003,6 +2061,10 @@ mod tests {
         (id, failing_jobs(text, id).unwrap())
     }
 
+    const OPENED: &str = "[{\"number\":7,\"createdAt\":\"2026-11-15T00:00:00Z\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":8,\"createdAt\":\"2026-11-22T23:59:59Z\",\"labels\":[{\"name\":\"area:syntax\"},{\"name\":\"area:render\"}]},{\"number\":9,\"createdAt\":\"2026-11-14T23:59:59Z\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":10,\"createdAt\":\"2026-11-23T00:00:00Z\",\"labels\":[{\"name\":\"area:syntax\"}]}]";
+
+    const FOLLOW_UPS: &str = "[{\"number\":109,\"body\":\"see the Follow-up of: #1 rule\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":146,\"body\":\"Follow-up of: #109\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":154,\"body\":\"x\\n  Follow-up of: #146\\r\\ny\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":160,\"body\":\"Follow-up of: #146\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":200,\"body\":\"Follow-up of: #154\",\"labels\":[{\"name\":\"area:render\"}]},{\"number\":300,\"body\":\"Follow-up of: #301\",\"labels\":[{\"name\":\"area:process\"}]},{\"number\":301,\"body\":\"Follow-up of: #300\",\"labels\":[{\"name\":\"area:process\"}]},{\"number\":302,\"body\":\"Follow-up of: #302\",\"labels\":[{\"name\":\"area:process\"}]},{\"number\":303,\"body\":\"Follow-up of: #07\",\"labels\":[{\"name\":\"area:edit\"}]},{\"number\":304,\"body\":\"Follow-up of: #x\\nFollow-up of: #303\\nFollow-up of: #146\",\"labels\":[{\"name\":\"area:annot\"}]},{\"number\":305,\"labels\":[{\"name\":\"area:write\"}]}]";
+
     fn inputs() -> Inputs {
         let review = "{\"body\":\"🤖 jpdf-agent **AI review, round 3** of x\\nR3.1 [major] y\"}";
         Inputs {
@@ -2016,8 +2078,10 @@ mod tests {
                 pr(3, "2026-11-14T23:59:59Z", review),
                 pr(4, "2026-11-23T00:00:00Z", review)
             ),
-            issues_closed: "[{\"number\":1,\"closedAt\":\"2026-11-15T00:00:00Z\"},{\"number\":2,\"closedAt\":\"2026-11-14T23:59:59Z\"},{\"number\":3,\"closedAt\":\"2026-11-22T23:59:59Z\"},{\"number\":4,\"closedAt\":\"2026-11-23T00:00:00Z\"}]".to_owned(),
-            issues_open: "[{\"number\":5,\"title\":\"a|b\\nc\",\"createdAt\":\"2026-11-12T00:00:00Z\",\"labels\":[{\"name\":\"blocked\"},{\"name\":\"flaky\"}]},{\"number\":6,\"title\":\"x\",\"createdAt\":\"2026-11-20T00:00:00Z\",\"labels\":[{\"name\":\"ready\"}]}]".to_owned(),
+            issues_closed: "[{\"number\":1,\"closedAt\":\"2026-11-15T00:00:00Z\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":2,\"closedAt\":\"2026-11-14T23:59:59Z\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":3,\"closedAt\":\"2026-11-22T23:59:59Z\",\"labels\":[{\"name\":\"area:process\"}]},{\"number\":4,\"closedAt\":\"2026-11-23T00:00:00Z\",\"labels\":[{\"name\":\"area:syntax\"}]}]".to_owned(),
+            issues_open: "[{\"number\":5,\"title\":\"a|b\\nc\",\"createdAt\":\"2026-11-12T00:00:00Z\",\"labels\":[{\"name\":\"blocked\"},{\"name\":\"flaky\"},{\"name\":\"area:syntax\"}]},{\"number\":6,\"title\":\"x\",\"createdAt\":\"2026-11-20T00:00:00Z\",\"labels\":[{\"name\":\"ready\"},{\"name\":\"area:process\"}]}]".to_owned(),
+            issues_opened: OPENED.to_owned(),
+            follow_ups: FOLLOW_UPS.to_owned(),
             runs: format!("[{}]", [
                 run_json(10, "failure", "push", "main", 1, "2026-11-15T00:00:00Z"),
                 run_json(11, "failure", "pull_request", "t/x", 1, "2026-11-22T23:59:59Z"),
@@ -2268,6 +2332,164 @@ mod tests {
                 .unwrap_err()
                 .contains("not a count")
         );
+        type Field = fn(&mut Inputs) -> &mut String;
+        let cases: [(Field, &str, &str); 5] = [
+            (
+                |i| &mut i.issues_opened,
+                "[{\"number\":1}]",
+                "issues-opened.json: missing string `createdAt`",
+            ),
+            (
+                |i| &mut i.issues_opened,
+                "{}",
+                "issues-opened.json: not a JSON array",
+            ),
+            (
+                |i| &mut i.issues_closed,
+                "[{\"closedAt\":\"2026-11-15T00:00:00Z\"}]",
+                "issues-closed.json: missing number `number`",
+            ),
+            (
+                |i| &mut i.follow_ups,
+                "[{\"body\":\"Follow-up of: #1\"}]",
+                "follow-ups.json: missing number `number`",
+            ),
+            (|i| &mut i.follow_ups, "[", "follow-ups.json"),
+        ];
+        for (field, text, err) in cases {
+            let mut i = inputs();
+            *field(&mut i) = text.to_owned();
+            let got = compute(&i, &commits, 0, 1).unwrap_err();
+            assert!(got.contains(err), "{got}");
+        }
+    }
+
+    #[test]
+    fn areas_count_per_label_and_walk_follow_up_chains() {
+        let rep = compute(&inputs(), &[], d("2026-11-15"), d("2026-11-22")).unwrap();
+        let row = |open, opened, closed, chain| areas::Row {
+            open,
+            opened,
+            closed,
+            chain,
+        };
+        let want = BTreeMap::from([
+            ("syntax".to_owned(), row(1, 1, 1, Some((3, 154)))),
+            ("render".to_owned(), row(0, 0, 0, Some((4, 200)))),
+            ("process".to_owned(), row(1, 0, 1, Some((2, 300)))),
+            ("annot".to_owned(), row(0, 0, 0, Some((2, 304)))),
+            (areas::NO_AREA.to_owned(), row(0, 1, 0, None)),
+        ]);
+        assert_eq!(rep.areas, want);
+        let md = render_md(&rep);
+        for line in [
+            "| annot | 0 | 0 | 0 | n/a | 2 (#304) |",
+            "| process | 1 | 0 | 1 | 0.0 | 2 (#300) |",
+            "| syntax | 1 | 1 | 1 | 1.0 | 3 (#154) |",
+            "| (no single area) | 0 | 1 | 0 | n/a | - |",
+        ] {
+            assert!(md.contains(&format!("{line}\n")), "{line}\n{md}");
+        }
+        let json = render_json(&rep);
+        for obj in [
+            "{\"area\":\"syntax\",\"open\":1,\"opened\":1,\"closed\":1,\"deepest_chain\":3,\"chain_end\":154}",
+            "{\"area\":\"(no single area)\",\"open\":0,\"opened\":1,\"closed\":0,\"deepest_chain\":null,\"chain_end\":null}]",
+        ] {
+            assert!(json.contains(obj), "{obj}\n{json}");
+        }
+        assert!(json::parse(&json).is_ok());
+        // Areas by name, the issues without one last.
+        let at = |s: &str| md.find(s).unwrap();
+        assert!(at("| annot |") < at("| process |"));
+        assert!(at("| syntax |") < at("| (no single area) |"));
+        // Every row's numbers move with the period: one day later, #7 and #1 are out and
+        // #10 and #4 are in.
+        let later = compute(&inputs(), &[], d("2026-11-16"), d("2026-11-23")).unwrap();
+        assert_eq!(
+            later.areas.get("syntax"),
+            Some(&row(1, 1, 1, Some((3, 154))))
+        );
+        assert_eq!(
+            later.areas.get("process"),
+            Some(&row(1, 0, 1, Some((2, 300))))
+        );
+        let none = compute(&inputs(), &[], d("2026-11-24"), d("2026-11-30")).unwrap();
+        assert_eq!(
+            none.areas.get("syntax"),
+            Some(&row(1, 0, 0, Some((3, 154))))
+        );
+        assert_eq!(none.areas.get(areas::NO_AREA), None);
+        // No issues at all.
+        let mut empty = inputs();
+        for f in [
+            &mut empty.issues_open,
+            &mut empty.issues_opened,
+            &mut empty.issues_closed,
+            &mut empty.follow_ups,
+        ] {
+            *f = "[]".to_owned();
+        }
+        let rep = compute(&empty, &[], 0, 1).unwrap();
+        assert!(render_md(&rep).contains("## Areas (ADR 0011 §4)\n\nOpen issues"));
+        assert!(render_md(&rep).contains("No issues.\n"));
+        assert!(render_json(&rep).contains("\"areas\":[],"));
+    }
+
+    #[test]
+    fn area_labels_and_follow_up_lines() {
+        for (labels, want) in [
+            ("area:syntax", "syntax"),
+            ("ready area:syntax", "syntax"),
+            ("area:syntax area:syntax", areas::NO_AREA),
+            ("area:syntax area:render", areas::NO_AREA),
+            ("area: ready", areas::NO_AREA),
+            ("Area:syntax", areas::NO_AREA),
+            ("xarea:syntax", areas::NO_AREA),
+            ("", areas::NO_AREA),
+        ] {
+            let labels: Vec<&str> = labels.split(' ').filter(|l| !l.is_empty()).collect();
+            assert_eq!(areas::area_of(&labels), want, "{labels:?}");
+        }
+        for (body, want) in [
+            ("Follow-up of: #7", Some(7)),
+            (" \tFollow-up of: #7 ", Some(7)),
+            ("a\nFollow-up of: #8\nFollow-up of: #9", Some(8)),
+            ("Follow-up of: #07\nFollow-up of: #9", Some(9)),
+            ("x Follow-up of: #7", None),
+            ("follow-up of: #7", None),
+            ("Follow-up of: 7", None),
+            ("", None),
+        ] {
+            assert_eq!(areas::parent_of(body), want, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn opened_per_closed_rounds_down_to_one_decimal() {
+        let mut i = inputs();
+        let open = |n: u64| {
+            format!(
+                "{{\"number\":{n},\"createdAt\":\"2026-11-15T00:00:00Z\",\"labels\":[{{\"name\":\"area:x\"}}]}}"
+            )
+        };
+        let shut = |n: u64| {
+            format!(
+                "{{\"number\":{n},\"closedAt\":\"2026-11-15T00:00:00Z\",\"labels\":[{{\"name\":\"area:x\"}}]}}"
+            )
+        };
+        for (opened, closed, want) in [
+            (5, 3, "1.6"),
+            (2, 3, "0.6"),
+            (3, 3, "1.0"),
+            (0, 2, "0.0"),
+            (4, 0, "n/a"),
+        ] {
+            i.issues_opened = format!("[{}]", (0..opened).map(open).collect::<Vec<_>>().join(","));
+            i.issues_closed = format!("[{}]", (0..closed).map(shut).collect::<Vec<_>>().join(","));
+            let md = render_md(&compute(&i, &[], d("2026-11-15"), d("2026-11-15")).unwrap());
+            let line = format!("| x | 0 | {opened} | {closed} | {want} | - |\n");
+            assert!(md.contains(&line), "{line}{md}");
+        }
     }
 
     fn list_of(n: usize, item: &str) -> String {
@@ -2280,12 +2502,15 @@ mod tests {
         let pr = "{\"number\":1,\"mergedAt\":\"2026-11-15T01:00:00Z\"}";
         let closed = "{\"number\":1,\"closedAt\":\"2026-11-15T01:00:00Z\"}";
         let open = "{\"number\":1,\"createdAt\":\"2026-11-15T01:00:00Z\"}";
+        let follow_up = "{\"number\":1,\"body\":\"Follow-up of: #2\"}";
         let run = run_json(1, "success", "push", "main", 1, "2026-11-15T01:00:00Z");
         type Field = fn(&mut Inputs) -> &mut String;
-        let lists: [(Field, &str, &str); 4] = [
+        let lists: [(Field, &str, &str); 6] = [
             (|i| &mut i.prs, pr, "merged PRs"),
             (|i| &mut i.issues_closed, closed, "closed issues"),
             (|i| &mut i.issues_open, open, "open issues"),
+            (|i| &mut i.issues_opened, open, "opened issues"),
+            (|i| &mut i.follow_ups, follow_up, "follow-up issues"),
             (|i| &mut i.runs, &run, "CI runs"),
         ];
         for (field, item, name) in lists {
