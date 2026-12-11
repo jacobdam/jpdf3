@@ -66,14 +66,32 @@ impl Drop for Scratch {
     }
 }
 
-/// A valid one-page file of more than 2 MiB: a 2 MiB comment after the header, then the
-/// objects, whose xref offsets account for it.
+/// A valid one-page file of more than 2 MiB whose open reads every byte of it: the catalog
+/// dictionary holds a 2 MiB comment line, so the lexer reads through it and the CLI supplies
+/// each of its chunks (specs/cli/jpdf-cli.md, Reading FILE).
 fn big_pdf() -> io::Result<Scratch> {
+    let mut catalog = b"<< /Type /Catalog %".to_vec();
+    catalog.resize(2 * MIB, b'x');
+    catalog.extend_from_slice(b"\n/Pages 2 0 R >>");
+    let mut objs = page_tree(1);
+    objs[0] = catalog;
+    written(&objs, b"")
+}
+
+/// A valid one-page file of more than 2 MiB whose open reads only its ends: a 2 MiB comment
+/// after the header, which no read of the open reaches (the objects are found through the
+/// table), so its chunks are never read or held.
+fn unread_pdf() -> io::Result<Scratch> {
+    let mut lead = b"%".to_vec();
+    lead.resize(2 * MIB, b'x');
+    lead.extend_from_slice(b"\n");
+    written(&page_tree(1), &lead)
+}
+
+/// `HEADER`, `lead`, then `objs` numbered from 1 with their table, in a new scratch file.
+fn written(objs: &[Vec<u8>], lead: &[u8]) -> io::Result<Scratch> {
     let mut bytes = HEADER.to_vec();
-    bytes.push(b'%');
-    bytes.resize(2 * MIB, b'x');
-    bytes.push(b'\n');
-    let objs = page_tree(1);
+    bytes.extend_from_slice(lead);
     let objs: Vec<&[u8]> = objs.iter().map(Vec::as_slice).collect();
     write_revision(
         &mut bytes,
@@ -120,7 +138,8 @@ fn report_fields(line: &str) -> Option<(usize, usize)> {
 }
 
 /// With the report on, a run prints its counted peak and the cap `H` on one stderr line; the
-/// peak covers the 2 MiB file buffer and stays under the cap. With the report off, nothing.
+/// peak covers the 2 MiB the open reads (its chunks, held in the store) and stays under the
+/// cap. With the report off, nothing.
 #[test]
 fn the_report_shows_the_counted_peak_and_the_cap() -> io::Result<()> {
     let f = big_pdf()?;
@@ -138,6 +157,23 @@ fn the_report_shows_the_counted_peak_and_the_cap() -> io::Result<()> {
     let o = info(&f, &[])?;
     assert_eq!(o.status.code(), Some(0));
     assert_eq!(text(&o.stderr), "", "no report unless asked for");
+    Ok(())
+}
+
+/// The chunks the open never reads are never read into memory (#1260; ADR 0045 point 11):
+/// `unread_pdf`'s 2 MiB comment adds nothing to the counted peak, which stays under 1 MiB,
+/// while `big_pdf`, the same size read whole, peaks above its size.
+#[test]
+fn unread_chunks_are_not_held() -> io::Result<()> {
+    let f = unread_pdf()?;
+    let size = usize::try_from(std::fs::metadata(&*f)?.len()).unwrap();
+    assert!(size > 2 * MIB);
+    let o = info(&f, &[(REPORT, OsStr::new("1"))])?;
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout), "{\"pages\": 1}\n");
+    let err = text(&o.stderr);
+    let (peak, _) = report_fields(err.strip_suffix('\n').unwrap()).unwrap();
+    assert!(peak < MIB, "{peak} for a {size}-byte file read at its ends");
     Ok(())
 }
 
@@ -190,7 +226,10 @@ fn a_lowered_cap_fails_a_valid_file_with_limit_exceeded_memory() -> io::Result<(
     assert_eq!(lines[0], "jpdf-cli: limit exceeded: memory");
     let (peak, cap) = report_fields(lines[1]).unwrap();
     assert_eq!(cap, 129 * MIB);
-    assert!(peak < MIB, "the refused buffer was never allocated: {peak}");
+    assert!(
+        peak < 2 * MIB,
+        "the refused chunk was never held, nor the file whole: {peak}"
+    );
 
     // S = 32 MiB: room for the file.
     let o = info(&f, &[(CAP, OsStr::new("160"))])?;

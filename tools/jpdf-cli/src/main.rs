@@ -9,16 +9,17 @@
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Write as _};
-use std::fs::{self, Metadata};
-use std::io::{self, Read, Write};
+use std::fs::{self, File, Metadata};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use jpdf_engine::{Document, EngineError, Limits};
+use jpdf_engine::{EngineError, Limits};
 
 mod mem;
 #[cfg(test)]
 mod mem_tests;
+mod supply;
 
 const EXIT_ERROR: u8 = 2;
 const EXIT_NOT_IMPLEMENTED: u8 = 3;
@@ -131,8 +132,8 @@ impl From<EngineError> for Failure {
         let code = match e {
             EngineError::Unsupported(_) => EXIT_NOT_IMPLEMENTED,
             // `Cancelled` can't happen: the CLI opens with no signal (specs/core/cancel.md).
-            // Nor can `NeedData`: the CLI supplies the file whole (specs/core/supply-loop.md;
-            // #1260 answers it by ranges).
+            // Nor can `NeedData`: the CLI answers each one from the file (`supply`), and
+            // `Opening::run` returns it as a step, not as this error.
             EngineError::Malformed { .. }
             | EngineError::LimitExceeded(_)
             | EngineError::Cancelled
@@ -491,8 +492,8 @@ fn expect_word(
 /// encryption lands.
 fn info(inv: &Invocation, out: &mut impl Write) -> Result<(), Failure> {
     let limits = Limits::default();
-    let bytes = read_limited(inv.file, limits.max_file_size)?;
-    let doc = Document::open_vec(bytes, &limits)?;
+    let (mut file, len) = open_file(inv.file, limits.max_file_size)?;
+    let doc = supply::open(inv.file, &mut file, len, &limits)?;
     writeln!(out, "{{\"pages\": {}}}", doc.page_count())
         .map_err(|e| usage!("cannot write output: {e}"))
 }
@@ -509,73 +510,18 @@ fn check_metadata(path: &Path, meta: &Metadata, max: usize) -> Result<usize, Fai
     }
 }
 
-/// Reads at most `max` bytes. Non-regular files (FIFOs, devices, directories) and files larger
-/// than `max` are rejected from `stat` before the file is opened, so nothing is read. The open
-/// never waits for a FIFO writer where `jpdf_fsio::OPEN_FLAGS` is set; the opened file is
-/// checked again (the path may have been swapped), and the
-/// read stops after `max + 1` bytes in case the file grows while we read it.
-fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>, Failure> {
+/// Opens a regular file of at most `max` bytes and returns it with its length, the length the
+/// supply loop declares (`supply::open`). Non-regular files (FIFOs, devices, directories) and
+/// files larger than `max` are rejected from `stat` before the file is opened, so nothing is
+/// read. The open never waits for a FIFO writer where `jpdf_fsio::OPEN_FLAGS` is set; the
+/// opened file is checked again (the path may have been swapped). Nothing is read here: the
+/// supply loop reads the ranges the engine asks for.
+fn open_file(path: &Path, max: usize) -> Result<(File, usize), Failure> {
     let cannot = |e: io::Error| usage!("cannot read {path:?}: {e}");
     check_metadata(path, &fs::metadata(path).map_err(cannot)?, max)?;
     let file = jpdf_fsio::open_nonblocking(path).map_err(cannot)?;
-    let expected = check_metadata(path, &file.metadata().map_err(cannot)?, max)?;
-    read_capped(file, expected, max).map_err(|e| match e {
-        Capped::Io(e) => cannot(e),
-        Capped::Fail(f) => f,
-    })
-}
-
-#[derive(Debug)]
-enum Capped {
-    Io(io::Error),
-    Fail(Failure),
-}
-
-/// Bytes read per `read` call by [`read_capped`], through a stack buffer.
-const READ_CHUNK: usize = 65_536;
-
-/// Reads `reader` to the end, but never more than `max + 1` bytes: a source longer than its
-/// metadata said (a growing file) fails with the size limit instead of growing memory.
-/// `expected` is the size from metadata, reserved exactly up front, so a file that keeps its
-/// size never grows the buffer (doubling would otherwise reserve up to twice the file size,
-/// which matters under the judge's 2 GiB address-space limit). Every byte goes through
-/// `jpdf-mem`: the buffer is charged before it is allocated, each chunk is appended through
-/// it, and each read is a checkpoint, so a refused charge is `limit exceeded: memory`
-/// (specs/core/runtime-memory.md item 4).
-fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>, Capped> {
-    let cap = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-    let mut bytes =
-        mem::with_capacity(expected.min(max).saturating_add(1)).map_err(Capped::Fail)?;
-    let mut reader = reader.take(cap);
-    let mut chunk = [0u8; READ_CHUNK];
-    loop {
-        mem::checkpoint().map_err(Capped::Fail)?;
-        let n = match reader.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(Capped::Io(e)),
-        };
-        // `Read` promises `n <= chunk.len()`; a reader that breaks it within the cap is an I/O
-        // error here (past the cap, `Take`'s own assertion sees it first).
-        let got = chunk.get(..n).ok_or_else(|| {
-            Capped::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "read returned more bytes than asked for",
-            ))
-        })?;
-        // Past `max` the size limit is the error, before any growth is charged for the bytes
-        // past it (specs/core/runtime-memory.md item 4).
-        if bytes.len().saturating_add(n) > max {
-            return Err(Capped::Fail(Failure::usage("limit exceeded: file size")));
-        }
-        mem::extend_from_slice(&mut bytes, got).map_err(Capped::Fail)?;
-    }
-    // A backstop: the check in the loop already keeps `bytes` within `max`.
-    if bytes.len() > max {
-        return Err(Capped::Fail(Failure::usage("limit exceeded: file size")));
-    }
-    Ok(bytes)
+    let len = check_metadata(path, &file.metadata().map_err(cannot)?, max)?;
+    Ok((file, len))
 }
 
 #[cfg(test)]
@@ -707,60 +653,6 @@ mod tests {
         match check_metadata(path, &dir, 1) {
             Err(f) => assert_eq!(f.message, r#"cannot read "d\xFF\nir": not a regular file"#),
             Ok(n) => panic!("accepted a directory: {n}"),
-        }
-    }
-
-    /// The size cap holds even when the source is longer than its metadata said (a growing
-    /// file): exactly `max` bytes pass, `max + 1` and an endless source fail with the limit.
-    #[test]
-    fn read_stops_one_byte_past_the_limit() {
-        let at = read_capped(&[7u8; 100][..], 0, 100);
-        assert_eq!(at.map(|b| b.len()).ok(), Some(100));
-        for over in [
-            read_capped(&[7u8; 101][..], 0, 100),
-            read_capped(io::repeat(0), 0, 100),
-        ] {
-            match over {
-                Err(Capped::Fail(f)) => assert_eq!(f.message, "limit exceeded: file size"),
-                other => panic!("expected the size limit, got {other:?}"),
-            }
-        }
-    }
-
-    /// Answers each `read` call with the next step: bytes (one step per call, each shorter
-    /// than a chunk) or an error of that kind; then end of file.
-    struct Script(std::collections::VecDeque<Result<&'static [u8], io::ErrorKind>>);
-
-    impl Read for Script {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            match self.0.pop_front() {
-                None => Ok(0),
-                Some(Err(kind)) => Err(io::Error::from(kind)),
-                Some(Ok(data)) => (&*data).read(buf),
-            }
-        }
-    }
-
-    /// An interrupted `read` is retried (#971), first or after bytes were read: every byte
-    /// after it is read. Any other error kind ends the read as that I/O error, not retried.
-    #[test]
-    fn read_retries_an_interrupted_read_only() {
-        use io::ErrorKind::{Interrupted, WouldBlock};
-        let run = |steps: Vec<Result<&'static [u8], io::ErrorKind>>| {
-            read_capped(Script(steps.into()), 3, 100)
-        };
-        let first = run(vec![Err(Interrupted), Ok(b"abc")]);
-        assert_eq!(first.ok(), Some(b"abc".to_vec()));
-        let later = run(vec![Ok(b"ab"), Err(Interrupted), Ok(b"c")]);
-        assert_eq!(later.ok(), Some(b"abc".to_vec()));
-        for steps in [
-            vec![Err(WouldBlock), Ok(&b"abc"[..])],
-            vec![Ok(b"ab"), Err(WouldBlock)],
-        ] {
-            match run(steps) {
-                Err(Capped::Io(e)) => assert_eq!(e.kind(), WouldBlock),
-                other => panic!("expected the I/O error, got {other:?}"),
-            }
         }
     }
 
