@@ -475,8 +475,9 @@ fn compressed_entries_are_objects_for_size_and_lengths() {
     assert_eq!(value(&doc, 2), Err(NO_OBJSTM));
 }
 
-/// `/Filter`: absent, null or an empty array reads the data as it is; anything else is
-/// `Unsupported` until #1024 runs the filter pipeline.
+/// `/Filter`: absent, null or an empty array reads the data as it is; anything else goes to the
+/// decoder, and `NoDecoder` answers `Unsupported` (crates/jpdf-syntax/src/decode_tests.rs tests
+/// the seam with a fake decoder).
 #[test]
 fn a_filtered_stream_is_unsupported() {
     let with = |f: &str| usual(&[CATALOG], &format!("/Size 3 /W [1 4 1] {f}"));
@@ -819,8 +820,8 @@ fn a_stream_named_twice_is_read_once() {
     assert_eq!(parse(&data).expect("opens").recovery().tolerances(), layout);
 }
 
-/// A filtered `/XRefStm` is ignored until #1024 (the table read alone, as before #575), and a
-/// limit met while reading it fails the open.
+/// A filtered `/XRefStm` with `NoDecoder` is ignored (the table read alone, as before #575), and
+/// a limit met while reading it fails the open.
 #[test]
 fn a_hybrid_stream_that_is_filtered_or_over_a_limit() {
     let mut out = b"%PDF-1.7\n".to_vec();

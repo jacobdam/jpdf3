@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use super::{DecodeBudget, NoDecoder, StreamDecoder, StreamKind};
-use crate::doc_state::{DocState, LexBudget};
+use super::{NoDecoder, StreamDecoder, StreamKind};
+use crate::doc_state::{DecodeBudget, DocState, LexBudget};
 use crate::xref::chain_with_decoder;
 use crate::xref_stream_tests::{
     CATALOG, obj, put, put_stream, put_table, records, recs, stream_at, stream_file, tail,

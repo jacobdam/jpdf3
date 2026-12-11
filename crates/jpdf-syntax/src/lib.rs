@@ -48,8 +48,8 @@ mod xref_stream;
 mod xref_stream_tests;
 
 pub use cancel::{Cancel, CancelSignal};
-pub use decode::{DecodeBudget, NoDecoder, StreamDecoder, StreamKind};
-pub use doc_state::Operation;
+pub use decode::{NoDecoder, StreamDecoder, StreamKind};
+pub use doc_state::{DecodeBudget, Operation};
 pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;
 pub use file_bytes::{CHUNK, ChunkSet, FileBytes, FileSlice, SupplyError};

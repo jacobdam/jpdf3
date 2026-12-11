@@ -5,8 +5,9 @@ ISO 32000-2 clauses: §7.5.8 (cross-reference streams), §7.5.8.4 (hybrid-refere
 §7.5.6 (updates), §7.5.7 (object streams), §7.3.10 (null references)
 Journeys: none directly (every journey opens a file; most files written since PDF 1.5 have a
 cross-reference stream)
-Status: implemented (part 1 of #575: unfiltered streams; #1024 decodes filtered ones. Part 1
-of #576: unfiltered object streams; #1037 decodes filtered and encrypted ones)
+Status: implemented (part 1 of #575: unfiltered streams; #1024, ADR 0049 task 1: filtered ones
+through the decoder seam, with no decoder on any product path until task 3. Part 1 of #576:
+unfiltered object streams; #1037 decodes filtered and encrypted ones)
 
 ## Behavior
 `XrefDocument::parse` and `open` (crates/jpdf-syntax/src/xref.rs) read the `startxref` offset,
@@ -27,11 +28,22 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    `endstream`). §7.5.8.2 makes every value of this dictionary direct; a `/Length` that is a
    reference is not resolved and is `Unsupported("indirect /Length of a cross-reference
    stream")` until #1027 measures how the engines read it.
-3. **The filter.** `/Filter` absent, null or `[]`: the data is read as it is. Anything else is
-   `Unsupported("filtered cross-reference streams")` (exit 3) until #1024 decodes the data
-   through the filter pipeline (jpdf-filters, FlateDecode with its predictor the common case).
-   Part 1 needs no decoder: jpdf-syntax doesn't depend on jpdf-filters, and #1024 decides how
-   the decoder reaches the open.
+3. **The filter** (ADR 0049 points 1 to 3 and 6; crates/jpdf-syntax/src/decode.rs). `/Filter`
+   absent, null or `[]`: the data is read as it is. Anything else (a name, a non-empty array,
+   any other object) is filtered: the body is read whole (`Input::read`, so a missing chunk is
+   `NeedData` before the decode starts and a rerun charges no decode twice), then handed to the
+   document's `StreamDecoder` with the kind `StreamKind::XrefStream`, the dictionary, the
+   section's offset, the document's `Limits` (as `parse` or `open` got them) and the document's
+   `DecodeBudget`, and the records are read from the bytes it returns (items 4 to 6). Its error
+   is the section's, as it is: a decode `Malformed` is a malformed section (a rebuild cause,
+   ADR 0021), a `LimitExceeded` (the memory refusal included), `Unsupported` and `Cancelled` are
+   final. A failed decode's charges stay in the budget, and nothing of the read is kept.
+   `XrefDocument::parse`, `parse_bytes`, `parse_bytes_with_cancel`, `parse_keeping`, `open` and
+   `open_bytes` take the decoder as a required `Box<dyn StreamDecoder>`; the view keeps it, the
+   rebuilt view included. `NoDecoder` decodes nothing and answers
+   `Unsupported("filtered cross-reference streams")` (exit 3), the reader's answer before the
+   seam: every caller passes it today, jpdf-engine included, until ADR 0049 task 3 attaches
+   jpdf-filters' decoder (task 2) over the engine's Flate backend.
 4. **`/W`** (§7.5.8.2): exactly three integers, each from 0 to 8 (`MAX_FIELD_WIDTH`: a field is
    read into a `u64`), the second not 0 (it has no default). Anything else is
    `Malformed("invalid /W in cross-reference stream")`. A first width of 0 makes every entry
@@ -52,7 +64,9 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    `Malformed("cross-reference stream data too long")`, as all were before #1025; so are they
    when the data is not what the `/Length` spans (the `endstream` search found it,
    `StreamLengthRecovered`, specs/core/streams.md item 7), a shape the table has no row of
-   (the judge's smoke run of PR #1371 found one, `data_length_must_cover_the_records`). The engine
+   (the judge's smoke run of PR #1371 found one, `data_length_must_cover_the_records`), and
+   when it is decoded data (item 3), which no engine table measured
+   (`decoded_data_longer_than_its_records_is_malformed`). The engine
    table `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` (P14; 877 inputs: from one byte
    short to 100 bytes over; the bytes over zero, 0xFF, records of an object no section lists,
    and each value of one byte; `/Index` absent, one subsection, two, one under a larger
@@ -117,15 +131,17 @@ The stream's dictionary is not a trailer: its `/Prev`, `/Root` and other entries
 Once read, it counts as a section against `max_xref_sections` (an ignored one counts nothing)
 and its span joins the sections'. A stream an older table's `/XRefStm` names again (an update
 that copies the trailer) is not read again: its entries are already in, ahead of that table's,
-and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
-integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
-at white space before one, a malformed stream, an indirect `/Length`, a filtered one until
-#1024) leaves the entries, spans and noted tolerances as they were and sets `XRefStmIgnored`:
+and it counts once. An `/XRefStm` that is not a readable stream (negative, not an integer, past
+the end, inside a section read, at bytes that are not a cross-reference stream, at white space
+before one, a malformed stream, an indirect `/Length`, a filtered one whose decode is
+`Malformed` or `Unsupported`, `NoDecoder`'s answer included, ADR 0049 point 6) leaves the
+entries, spans and noted tolerances as they were and sets `XRefStmIgnored`:
 the table is read alone, as every hybrid file was before #575 (the existing tolerance,
 specs/core/recovery.md). The records a failed stream counted stay counted against
 `max_xref_entries`, so that limit bounds every record read in the document, and an offset that
-failed is not tried again when an older table names it (R2.1 of PR #1026). A limit met while
-reading it fails the open. A stream section's own `/XRefStm` is not read.
+failed is not tried again when an older table names it (R2.1 of PR #1026); a failed decode's
+charges stay in the decode budget. A limit met while reading it, its decode's included (the
+memory refusal too), and a cancel fail the open. A stream section's own `/XRefStm` is not read.
 
 ### Object streams
 `XrefDocument::resolve` of a type 2 entry, object `i` of the object stream `S`
@@ -200,8 +216,9 @@ None.
 
 ## Errors
 Every error above is a `SyntaxError`: `Malformed` (exit 2) with the section's offset,
-`Unsupported` (exit 3) for a filtered stream, a filtered object stream, a compressed object of
-an encrypted document and an object stream index past 65535, `LimitExceeded` (exit 2). The
+`Unsupported` (exit 3) for a filtered stream with `NoDecoder`, a filtered object stream, a
+compressed object of an encrypted document and an object stream index past 65535,
+`LimitExceeded` (exit 2); a filtered stream's decode errors are the decoder's (item 3). The
 errors of a compressed object's resolve are the resolve's: they fail the open only when
 `Document::open` needs the object (`jpdf-cli info` on a file whose catalog is in a filtered
 object stream is exit 3). `jpdf-cli info` on a file whose only section is an unfiltered stream
@@ -212,9 +229,10 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
 - `max_xref_entries`: every entry of every section, tables and streams: a stream's subsection
   counted once its records are found in its data, before they are read, and a table's entries
   one at a time as each is read (#1141, specs/core/rebuild.md item 1), so in both a count
-  stands only for entries the file holds. Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
-  stream on a table; a count of 2^21 − 2 with no data behind it is short data, charged nothing) and
-  `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails).
+  stands only for entries the file holds. Tests: `the_entry_limit_counts_streams_and_tables`
+  (7 opens, 6 fails, over a stream on a table; a count of 2^21 − 2 with no data behind it is
+  short data, charged nothing) and `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens,
+  3 fails).
 - `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read (a `/Prev 0`
   read as no `/Prev` is no section, #1141). Tests:
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails),
@@ -226,8 +244,26 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   row per exit: no end-of-line, no `endstream`, bad `/W`, filtered, opens; each at `n − 1` and
   `n`), and the look-ahead's rows in `section_offset_look_ahead_is_inside_the_lexing_budget`.
 - Field widths: 8 bytes at most (the `[8 8 8]` row reads, each 9 fails).
-- Memory: records are pushed through `jpdf-mem` as a table's are (`mem::push`); no buffer is
-  allocated for the data (it is a slice of the file). Test:
+- The decode budget, `max_decoded_bytes_per_job` (ADR 0049 point 2): the document holds one
+  `DecodeBudget`, built with the lexing budget at the start of the read and kept beside its
+  counters in the document's state, from the chain read on (the rebuilt view keeps it). Every
+  filtered stream's decode is charged to it, by the decoder, under the per-stream cap
+  `max_decoded_bytes_per_stream`, which the decoder reads from the `Limits` the seam hands it
+  (it holds none). A restore puts it back to its operation's last commit point with the other
+  counters; `begin` of another job leaves it, so until #1242 makes it part of the job's tally it
+  is per document (a later job's decodes see an earlier job's charges). It checks the lexing
+  budget's cancel signal (`XrefDocument::set_cancel`, `parse_bytes_with_cancel`). Tests
+  (crates/jpdf-syntax/src/decode_tests.rs): `two_decodes_in_one_open_share_the_documents_budget`
+  (two filtered sections open at the sum of their charges, 30, and fail one under it at the
+  second with what the first left), `a_filtered_section_decodes_through_the_seam` (the limits
+  the decoder gets, a tightened per-stream cap included, and the charge left in the view),
+  `the_documents_budget_is_restored_with_the_other_counters`, `the_budget_charges_down_to_zero`.
+- Memory: records are added through `jpdf-mem` as a table's are; no buffer is allocated for
+  unfiltered data (it is a slice of the file). Filtered data is read whole by `Input::read`: a
+  borrow within one chunk, a copy charged through `jpdf-mem` across chunks
+  (specs/core/reader-input.md); the raw bytes are dropped once the decoder returns, before the
+  records are read from its buffer, which the decoder allocates (jpdf-filters through
+  `jpdf-mem`, ADR 0049 point 1) and which is dropped once they are read. Test:
   `the_xref_stream_read_propagates_a_refusal` (every gauge read refused in turn, in a stream
   file and a hybrid file).
 - Object streams: the table read and each object's parse are lexed, so they charge the lexing
@@ -258,8 +294,17 @@ Self-check:
 - Each term of the readers: every `/W` shape, `/Index` shape, entry type and field range, data
   length and `/Filter` value has a rejecting row and an accepting neighbour in
   crates/jpdf-syntax/src/xref_stream_tests.rs.
-- A hostile file can't make the reader decode anything (no filter runs in part 1), nor read
-  outside the file (the body is a checked range; records are slices of it).
+- A hostile file can make the reader decode only through the document's decoder, which the
+  caller chose (`NoDecoder` decodes nothing), under the document's limits and one decode budget
+  that every decode of the open charges; it can't read outside the file (the body is a checked
+  range; records are slices of it or of the decoded buffer), and decoded data must hold the
+  records exactly (no `XrefStreamDataLong`). What broken implementation still passes? A
+  decoder that ignores the budget or the limits it is handed: the seam can't see it (ADR 0049
+  Enforcement 1; task 2's tests check jpdf-filters' decoder). Each seam rule has a hand mutant
+  that its test fails: a fresh budget per decode, default limits, the raw bytes read as the
+  records, decoded data read as `XrefStreamDataLong`, an `/XRefStm` limit read as ignored, a
+  restore that skips the budget, a cancel signal not passed to it, `NoDecoder`'s kinds swapped,
+  and an empty `/Filter` array read as filtered.
 - Object streams: `/N`, `/First`, the pairs, the index and the slot bounds are `usize`/`u32`
   through `try_from` and `checked_add`; every slot is inside the stream's data, which is inside
   the file. What broken implementation still passes? One that read past `/First` for pairs
@@ -275,8 +320,8 @@ Self-check:
   `an_object_streams_own_length_is_refused_in_any_order`).
   A hostile file can't make the reader decode anything in part 1 (no filter runs; a filtered
   or encrypted object stream is `Unsupported`).
-- Not seen by these tests: real-world streams, which are filtered (#1024's and #1037's corpus
-  checks).
+- Not seen by these tests: real-world streams, which are filtered; they reach the open with
+  ADR 0049 task 3 (its corpus checks), and #1037's.
 
 ## Accessibility
 None.
@@ -285,8 +330,8 @@ None.
 Same on every platform: the engine reads bytes.
 
 ## Performance
-Constant work per record, no copy of the data. Not measured separately: the corpus run covers
-it once #1024 makes real files reach it.
+Constant work per record, no copy of unfiltered data. Not measured separately: the corpus run
+covers it once ADR 0049 task 3 makes real files reach it.
 
 ## Tests
 crates/jpdf-syntax/src/xref_stream_tests.rs (one test per set above), the updated look-ahead
@@ -299,3 +344,8 @@ item of Object streams) and `the_compressed_resolve_propagates_a_refusal`. Item 
 over: `data_length_must_cover_the_records` and the `long` case of
 `a_hybrid_files_stream_comes_after_its_table` (xref_stream_tests.rs), and
 crates/jpdf-cos/tests/xref_stream_long.rs, which reads every row of the engine table (#1025).
+Item 3 and the decode budget: crates/jpdf-syntax/src/decode_tests.rs, with a fake decoder that
+records its arguments and takes a prefix off the raw bytes: the call's arguments, each error
+kind at a section offset and at an `/XRefStm`, two decodes sharing one budget, a starved
+stream that is `NeedData` before any call and decodes once on the rerun, decoded data with
+bytes left over, `NoDecoder`'s answer per kind, and the budget's restore.

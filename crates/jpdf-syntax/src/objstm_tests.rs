@@ -456,7 +456,8 @@ impl Decryptor for Plain {
 }
 
 /// In an encrypted document the object stream's data is encrypted (§7.6.2): a compressed
-/// object is `Unsupported` until the decoding step of #1024, with or without a handler.
+/// object is `Unsupported` until #581 decrypts it before the decode (ADR 0049 point 5), with or
+/// without a handler.
 #[test]
 fn an_encrypted_documents_compressed_objects_are_unsupported() {
     let (dict, data) = objstm(&USUAL);

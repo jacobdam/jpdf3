@@ -2,10 +2,10 @@
 //! points (ADR 0045 points 3 to 5; docs/PRINCIPLES.md P30; specs/core/doc-state.md). This module
 //! holds every `Cell` and `RefCell` of the reader: the lexing budget's counters, the spans, the
 //! object cache, the object-stream tables, `retained`, the missed-entry flag and the
-//! object-stream load flag, with one exception: the decode budget's counter (ADR 0049 point 2),
-//! a public type of `decode.rs` that jpdf-filters charges, which this module holds in the
-//! lexing budget and restores with the other counters. Their fields are private here, and every
-//! write that a restore must undo goes through a method of this module that logs it first.
+//! object-stream load flag, and the decode budget's counter (ADR 0049 point 2), a public type
+//! that jpdf-filters charges through `DecodeBudget::charge`, held in the lexing budget and
+//! restored with the other counters. Their fields are private here, and every write that a
+//! restore must undo goes through a method of this module that logs it first.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use crate::Limits;
 use crate::cancel::Cancel;
-use crate::decode::DecodeBudget;
 use crate::error::SyntaxError;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
@@ -171,6 +170,69 @@ impl LexBudget {
         }
         self.cancel.check()?;
         mem::checkpoint()
+    }
+}
+
+/// What is left of the decode budget, `Limits::max_decoded_bytes_per_job` (ADR 0046 point 2;
+/// ADR 0049 point 2): every stage's output is charged here before it is allocated (a time bound
+/// across many small bombs, not a memory bound). A document holds one, in its state beside the
+/// lexing budget's counters, from the chain read on; a restore puts it back to its operation's
+/// last commit point with the other counters (ADR 0045 point 4). Until #1242 it is per
+/// document: a later job's decodes see an earlier job's charges.
+///
+/// Neither `Copy` nor `Clone`: a copy charged in place of the original would lose the charge.
+///
+/// It also holds the job's cancel signal (ADR 0046 point 7; specs/core/cancel.md): every
+/// stage's budget checkpoint, where the stage reads its cap from the budget before it does any
+/// work, checks the signal first, and a set signal ends the decode with nothing charged for
+/// that stage.
+#[derive(Debug)]
+pub struct DecodeBudget {
+    remaining: Cell<u64>,
+    cancel: Cancel,
+}
+
+impl DecodeBudget {
+    /// A full budget under `limits`, with no cancel signal (jpdf-filters' own tests and fuzz
+    /// target; a document builds its one budget itself).
+    pub fn new(limits: &Limits) -> Self {
+        Self::with_cancel(limits, Cancel::never())
+    }
+
+    /// A full budget under `limits` that checks `cancel` at every stage's checkpoint.
+    pub fn with_cancel(limits: &Limits, cancel: Cancel) -> Self {
+        Self {
+            remaining: Cell::new(limits.max_decoded_bytes_per_job),
+            cancel,
+        }
+    }
+
+    /// Bytes the stages may still produce.
+    pub fn remaining(&self) -> u64 {
+        self.remaining.get()
+    }
+
+    /// Whether the cancel signal is set: a stage's checkpoint, before it reads its cap.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_set()
+    }
+
+    /// Charges `n` bytes a stage produced, or, for a stage that failed, the bound on what it
+    /// produced before failing (specs/core/filters.md, Limits, Per document). Callers keep `n`
+    /// within the stage's cap, which is at most [`Self::remaining`]; a larger `n` leaves 0.
+    pub fn charge(&self, n: usize) {
+        let n = u64::try_from(n).unwrap_or(u64::MAX);
+        self.remaining.set(self.remaining.get().saturating_sub(n));
+    }
+
+    /// Sets what is left back to `remaining`: a restore to a commit point.
+    fn set_remaining(&self, remaining: u64) {
+        self.remaining.set(remaining);
+    }
+
+    /// The signal every later checkpoint reads.
+    fn set_cancel(&mut self, cancel: Cancel) {
+        self.cancel = cancel;
     }
 }
 

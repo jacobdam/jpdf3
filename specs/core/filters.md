@@ -43,7 +43,7 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      `Malformed`.
    - The chain is a fixed array of `MAX_FILTERS` stages (filter and parameter dictionary,
      borrowed from the dictionary): reading it allocates nothing.
-2. **The pipeline** (`jpdf_filters::decode(&Chain, raw, &Limits, &mut DecodeBudget, &dyn
+2. **The pipeline** (`jpdf_filters::decode(&Chain, raw, &Limits, &DecodeBudget, &dyn
    Inflate) -> Result<Decoded, FilterError>`). Runs the stages in order:
    - ASCIIHexDecode, ASCII85Decode, RunLengthDecode, LZWDecode and FlateDecode are decoded
      (item 3), FlateDecode by the `Inflate` the caller passes in. LZWDecode's and FlateDecode's
@@ -168,12 +168,16 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      The bits after a row's last sample are set to zero: qpdf 12.4.2 and mutool 1.28.6 both
      output them so (2026-12-07, checked by hand; the probe is not committed, and #1336's
      committed script will cover it), and ISO 32000-2 gives them no value.
-5. **`DecodeBudget`** holds what is left of `Limits::max_decoded_bytes_per_job` for one
-   job (ADR 0046 point 2; `DecodeBudget::new(&limits)`, kept by the caller across the job's
-   calls; neither `Copy` nor `Clone`, so a charge can't be lost on a copy). No product code
-   makes one yet; ADR 0049 task 1 (#1024) moves the document's one counter into jpdf-syntax,
-   and #1242 then puts it in the job's tally (P34; specs/core/cancel.md item 7). In this spec, "the document budget" and the Per
-   document item name this counter. It also holds the job's cancel signal
+5. **`DecodeBudget`** holds what is left of `Limits::max_decoded_bytes_per_job` (ADR 0046
+   point 2). Since ADR 0049 task 1 (#1024) it is jpdf-syntax's type (crates/jpdf-syntax/src/
+   doc_state.rs, re-exported here as `jpdf_filters::DecodeBudget`): a document holds its one
+   counter in its state, beside the lexing budget's counters, and hands it to every decode
+   through the decoder seam (specs/core/xref.md item 3), so `decode` takes it by shared
+   reference and charges it in place (a `Cell`). `DecodeBudget::new(&limits)` stays public for
+   this crate's own tests and fuzz target; product code takes the document's (P34). Neither
+   `Copy` nor `Clone`, so a charge can't be lost on a copy. It is per document until #1242
+   puts it in the job's tally (specs/core/cancel.md item 7). In this spec, "the document
+   budget" and the Per document item name this counter. It also holds the job's cancel signal
    (`DecodeBudget::with_cancel`): every stage checks it before it reads its cap, and a set
    signal is `Cancelled` with nothing charged for that stage (specs/core/cancel.md item 6).
 

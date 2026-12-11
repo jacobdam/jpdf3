@@ -316,6 +316,8 @@ fn open_store(
     // supply-loop.md item 3; task 10, #1160, counts the undo log in P8).
     // The reader checks `cancel` at every budget checkpoint of the read, both walks and the
     // scan (the used-entry rebuild keeps the budget and its signal).
+    // No decoder yet: a filtered cross-reference stream is `Unsupported`, as before the seam,
+    // until ADR 0049 task 3 builds the backend and attaches jpdf-filters' decoder here.
     let xref =
         XrefDocument::parse_keeping(bytes, limits, cancel, Box::new(jpdf_syntax::NoDecoder))?;
     let (xref, walk) = walk(xref, limits)?;
