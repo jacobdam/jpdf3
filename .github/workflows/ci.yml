@@ -133,9 +133,7 @@ jobs:
         run: python3 judge/ops/judge/fetch_corpus.py judge/ops/judge/corpus/smoke.tsv corpus/smoke
       - name: Reference renders + probe plan (every run, #252)
         run: python3 judge/ops/judge/reference.py judge/ops/judge/corpus/smoke.tsv corpus/smoke ref/smoke --probes probes 2>/dev/null
-      - name: Judge self-test
-        run: python3 judge/ops/judge/selftest.py --e2e --corpus corpus/smoke
-      - name: Hand probe plan to the untrusted job (no reference renders inside)
+      - name: Hand probe plan to the untrusted-run job (no reference renders inside)
         id: plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -156,6 +154,23 @@ jobs:
             probes
           retention-days: 7
           compression-level: 0
+
+  # ---------------------------------------------------------------- trusted: judge self-test
+  # Its own job, beside the reference renders: selftest.py makes its own work directory and reads
+  # no output of the reference job, so the run waits for the longer of the two, not their sum.
+  selftest:
+    needs: classify
+    if: needs.classify.outputs.records_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *judge-checkout
+      - *tools
+      - *python
+      - *pydeps
+      - *fetch-smoke
+      - name: Judge self-test
+        run: python3 judge/ops/judge/selftest.py --e2e --corpus corpus/smoke
 
   # ---------------------------------------------------------------- trusted: static policy
   policy:
@@ -221,11 +236,15 @@ jobs:
         run: cat policy.md >> "$GITHUB_STEP_SUMMARY" || true
 
   # ---------------------------------------------------------------- UNTRUSTED: builds and runs agent code
+  # The build half: no reference job output reaches this runner, so it starts with the reference
+  # renders instead of after them. The run half (untrusted-run) takes its CLI and JUnit by id.
   untrusted:
-    needs: [classify, reference]
+    needs: classify
     if: needs.classify.outputs.records_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      build_id: ${{ steps.build.outputs.artifact-id }}
     steps:
       - *judge-checkout
       - *pr-checkout
@@ -233,14 +252,6 @@ jobs:
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-nextest
-      # A cache is fine here: this job runs PR code anyway, and fetch_corpus.py replaces any file
-      # whose hash is wrong. Only this job saves the entry now (#252).
-      - name: Corpus cache (smoke)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: corpus/smoke
-          key: corpus-smoke-${{ hashFiles('judge/ops/judge/corpus/smoke.tsv') }}
-      - *fetch-smoke
       - name: fmt
         working-directory: pr
         run: cargo fmt --all --check
@@ -257,25 +268,6 @@ jobs:
           if cargo metadata --no-deps --format-version 1 | grep -q '"name":"jpdf-cli"'; then
             cargo build --release --locked -p jpdf-cli
           fi
-      # #1133: the probe inputs land on disk only after the PR's build scripts and tests have
-      # run. This raises the bar only: a process they leave behind, or PR code holding the
-      # run's token (#252), can still read the plan and its inputs.
-      - name: Probe plan (the reference job's upload, by id)
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.reference.outputs.probe_plan_id }}
-          path: probes
-      - name: Run jpdf-cli on smoke corpus + probes
-        run: |
-          python3 judge/ops/judge/run_untrusted.py --bin pr/target/release/jpdf-cli \
-            --manifest judge/ops/judge/corpus/smoke.tsv --corpus corpus/smoke --probes probes --out results/smoke
-          cp pr/target/nextest/ci/junit.xml results/smoke/junit.xml 2>/dev/null || true
-      - name: Exam corpus (nightly)
-        if: env.NIGHTLY == 'true'
-        run: |
-          python3 judge/ops/judge/fetch_corpus.py judge/ops/judge/corpus/exam.tsv corpus/exam
-          python3 judge/ops/judge/run_untrusted.py --bin pr/target/release/jpdf-cli \
-            --manifest judge/ops/judge/corpus/exam.tsv --corpus corpus/exam --out results/exam
       - name: Fuzz (nightly)
         if: env.NIGHTLY == 'true'
         working-directory: pr
@@ -292,6 +284,74 @@ jobs:
             done
             echo "{\"result\": \"$result\"}" > ../fuzz.json
           fi
+      # The CLI (when the workspace has one), the JUnit report and, on nightlies, fuzz.json, for
+      # untrusted-run. An artifact drops the mode bits; untrusted-run sets the CLI's again.
+      - name: Hand the build to the run job
+        run: |
+          mkdir -p build-out
+          [ -f pr/target/release/jpdf-cli ] && cp pr/target/release/jpdf-cli build-out/
+          [ -f pr/target/nextest/ci/junit.xml ] && cp pr/target/nextest/ci/junit.xml build-out/
+          [ -f fuzz.json ] && cp fuzz.json build-out/
+          ls -l build-out > build-out/contents.txt
+          cat build-out/contents.txt
+      - name: Upload the build (untrusted-run takes it by id)
+        id: build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-build
+          path: build-out
+          retention-days: 1
+
+  # The run half: the PR's CLI over the smoke corpus and the probe plan. It waits for both the
+  # reference job (the plan) and the build. #1133: the probe inputs land on a runner where no
+  # build script or test of the PR ever ran, only the CLI under test. PR code holding the run's
+  # token (#252) can still read the plan and its inputs, as before.
+  untrusted-run:
+    needs: [classify, reference, untrusted]
+    if: needs.classify.outputs.records_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *judge-checkout
+      # A cache is fine here: this job runs PR code anyway, and fetch_corpus.py replaces any file
+      # whose hash is wrong. Only this job saves the entry (#252).
+      - name: Corpus cache (smoke)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: corpus/smoke
+          key: corpus-smoke-${{ hashFiles('judge/ops/judge/corpus/smoke.tsv') }}
+      - *fetch-smoke
+      # An empty id would make download-artifact take every artifact of the run.
+      - name: The upload ids
+        env:
+          BUILD_ID: ${{ needs.untrusted.outputs.build_id }}
+          PLAN_ID: ${{ needs.reference.outputs.probe_plan_id }}
+        run: |
+          [[ "$BUILD_ID" =~ ^[0-9]+$ ]] || { echo "no build artifact id: '$BUILD_ID'"; exit 1; }
+          [[ "$PLAN_ID" =~ ^[0-9]+$ ]] || { echo "no probe plan artifact id: '$PLAN_ID'"; exit 1; }
+      - name: The build (the untrusted job's upload, by id)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.untrusted.outputs.build_id }}
+          path: build
+      - name: Probe plan (the reference job's upload, by id)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.reference.outputs.probe_plan_id }}
+          path: probes
+      - name: Run jpdf-cli on smoke corpus + probes
+        run: |
+          [ -f build/jpdf-cli ] && chmod +x build/jpdf-cli
+          python3 judge/ops/judge/run_untrusted.py --bin build/jpdf-cli \
+            --manifest judge/ops/judge/corpus/smoke.tsv --corpus corpus/smoke --probes probes --out results/smoke
+          cp build/junit.xml results/smoke/junit.xml 2>/dev/null || true
+      - name: Exam corpus (nightly)
+        if: env.NIGHTLY == 'true'
+        run: |
+          python3 judge/ops/judge/fetch_corpus.py judge/ops/judge/corpus/exam.tsv corpus/exam
+          python3 judge/ops/judge/run_untrusted.py --bin build/jpdf-cli \
+            --manifest judge/ops/judge/corpus/exam.tsv --corpus corpus/exam --out results/exam
+          cp build/fuzz.json fuzz.json 2>/dev/null || echo '{"result": "none"}' > fuzz.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: results-smoke
@@ -428,7 +488,7 @@ jobs:
   # passes only if this job succeeded or the PR is records only and this job was skipped.
   verdict:
     name: judge-verdict (full)
-    needs: [classify, reference, policy, untrusted, project-linux, project-macos]
+    needs: [classify, reference, selftest, policy, untrusted, untrusted-run, project-linux, project-macos]
     if: always() && needs.classify.outputs.records_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -553,12 +613,14 @@ jobs:
         if: always() && env.NIGHTLY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          # The selftest job's own result: this step runs even when an upstream job failed.
+          SELFTEST: ${{ needs.selftest.result == 'success' && 'pass' || 'fail' }}
         run: |
           python3 judge/ops/judge/verdict.py --tier exam --ref ref/exam --results exam-results/results/exam \
             --corpus corpus/exam --out exam-report || true
           fuzz=$(python3 -c "import json;print(json.load(open('exam-results/fuzz.json'))['result'])" 2>/dev/null || echo none)
           python3 judge/ops/judge/gate.py --smoke report/report.json --exam exam-report/report.json \
-            --repo pr --prev prev-gates/gates.json --fuzz "$fuzz" --selftest pass \
+            --repo pr --prev prev-gates/gates.json --fuzz "$fuzz" --selftest "$SELFTEST" \
             --sev-counts sev-counts.json --out gates
           cat exam-report/summary.md gates/summary.md >> "$GITHUB_STEP_SUMMARY"
           # Seal the exam: per-file results never outlive grading (CONSTITUTION 13).
