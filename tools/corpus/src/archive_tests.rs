@@ -3,7 +3,40 @@
 //! signatures are literal bytes.
 
 use super::*;
+use crate::build::Row;
 use crate::sources::{Layout, REGRESS_ARCHIVES};
+
+static SCRATCH: AtomicUsize = AtomicUsize::new(0);
+
+/// A new empty directory for one test's cache, outside the repository.
+pub(crate) fn scratch(name: &str) -> std::path::PathBuf {
+    let n = SCRATCH.fetch_add(1, Ordering::SeqCst);
+    let d = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("jpdf-corpus-{name}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// [`sample`] on a fresh cache with no deadline, which always gives [`Sampled::Done`].
+fn fresh(
+    r: &dyn Ranges,
+    sources: &[ArchiveSource],
+    pins: Option<&[Pin]>,
+    jobs: usize,
+) -> Result<(Vec<Group>, Vec<Pin>), Error> {
+    let cache = scratch("fresh");
+    let store = Store::open(&cache, "regress").unwrap();
+    let got = sample(r, sources, pins, jobs, &store, None);
+    drop(store);
+    std::fs::remove_dir_all(&cache).unwrap();
+    match got? {
+        Sampled::Done(g, p) => Ok((g, p)),
+        Sampled::Partial { .. } => panic!("no deadline, but partial"),
+    }
+}
 
 const BASE: &str = "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/";
 
@@ -681,7 +714,7 @@ fn two_sources_keep_their_archives_and_counts_apart() {
          encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: other terms"
     );
     // The rows go to their own set's group, with that set's header line.
-    let (groups, _) = sample(&s, &sources, None, 4).unwrap();
+    let (groups, _) = fresh(&s, &sources, None, 4).unwrap();
     let heads: Vec<_> = groups.iter().map(|g| g.head.as_str()).collect();
     assert_eq!(
         heads,
@@ -754,7 +787,7 @@ fn par_map_runs_at_most_32_workers() {
 #[test]
 fn samples_reads_and_hashes_the_members() {
     let s = two_archives();
-    let (groups, pins) = sample(&s, &[source(2)], None, 3).unwrap();
+    let (groups, pins) = fresh(&s, &[source(2)], None, 3).unwrap();
     let [g] = &groups[..] else {
         panic!("one group")
     };
@@ -789,8 +822,12 @@ fn samples_reads_and_hashes_the_members() {
     assert_eq!(lengths, [(url("000"), l0), (url("001"), l1)]);
     // Per archive: its length, its whole tail (both archives are short), then per sampled
     // member its 44-byte local header and its data; nothing for the odd, the other and the
-    // too-large members.
+    // too-large members. The publish check then reads each local header once more (ADR 0050
+    // point 6).
     let mut want = vec![
+        (url("000"), 0, 44),
+        (url("000"), 125, 44),
+        (url("001"), 0, 44),
         (url("000"), 0, 0),
         (url("000"), 0, l0),
         (url("000"), 0, 44),
@@ -811,7 +848,7 @@ fn samples_reads_and_hashes_the_members() {
     let end = &a0[sub(a0.len(), add(22, add(6 * 46, names)))..];
     assert_eq!(&end[..4], b"PK\x01\x02");
     assert_eq!(pins[0].end_blob, git_blob_id(end));
-    assert_eq!(sample(&s, &[source(2)], Some(&pins), 1).unwrap().0, groups);
+    assert_eq!(fresh(&s, &[source(2)], Some(&pins), 1).unwrap().0, groups);
     // The merge drops the repeated file and counts the rows it kept.
     let m = crate::build::merge("regress", &groups).unwrap();
     assert_eq!(m.entries.len(), 2);
@@ -839,10 +876,10 @@ fn a_member_changed_behind_its_pins_fails_the_crc_check() {
         let mut a = archive(&[m], 0);
         let mut s = Served::default();
         s.files.insert(url("000"), a.clone());
-        let (_, pins) = sample(&s, &[source(1)], None, 1).unwrap();
+        let (_, pins) = fresh(&s, &[source(1)], None, 1).unwrap();
         a[at] = b'#';
         s.files.insert(url("000"), a);
-        let e = sample(&s, &[source(1)], Some(&pins), 1)
+        let e = fresh(&s, &[source(1)], Some(&pins), 1)
             .unwrap_err()
             .to_string();
         let want = format!("{}: 000/000002.pdf: CRC-32 is ", url("000"));
@@ -864,7 +901,7 @@ fn a_range_answered_from_another_offset_fails_the_crc_check() {
     let mut s = Served::default();
     s.files.insert(url("000"), a);
     s.moved.insert(44, 100);
-    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    let e = fresh(&s, &[source(1)], None, 1).unwrap_err().to_string();
     let want = format!("{}: 000/000002.pdf: CRC-32 is ", url("000"));
     assert!(e.contains(&want), "{e}");
 }
@@ -883,7 +920,7 @@ fn csize_at_its_bound_is_sampled() {
     m.raw = Some(raw);
     let mut s = Served::default();
     s.files.insert(url("000"), archive(&[m], 0));
-    let (groups, _) = sample(&s, &[source(1)], None, 1).unwrap();
+    let (groups, _) = fresh(&s, &[source(1)], None, 1).unwrap();
     let rows: Vec<_> = groups[0]
         .rows
         .iter()
@@ -904,7 +941,7 @@ fn errors_name_the_member() {
     a[44] = 0;
     let mut s = Served::default();
     s.files.insert(url("000"), a);
-    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    let e = fresh(&s, &[source(1)], None, 1).unwrap_err().to_string();
     let want = format!(
         "{}: 000/000002.pdf: deflate stream is truncated",
         url("000")
@@ -932,7 +969,12 @@ fn a_wide_shard_samples_its_archives_and_skips_prior_blobs() {
         s.files.insert(src.archive_url(k), archive(&members, 0));
     }
     let rel = crate::Tier::Wide(2).pins_rel().unwrap();
-    let (groups, pins) = sample_at(&s, &[src], None, &rel, 4).unwrap();
+    let cache = scratch("wide");
+    let store = Store::open(&cache, "wide-0002").unwrap();
+    let Sampled::Done(groups, pins) = sample_at(&s, &[src], None, &rel, 4, &store, None).unwrap()
+    else {
+        panic!("no deadline, but partial")
+    };
     let [g] = &groups[..] else {
         panic!("one group")
     };
@@ -1025,3 +1067,6 @@ fn pins_of_lines(pins: &[Pin], first: usize) -> Vec<Pin> {
         })
         .collect()
 }
+
+#[path = "resume_tests.rs"]
+mod resumed;
