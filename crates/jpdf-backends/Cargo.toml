@@ -31,3 +31,4 @@ miniz_oxide = { version = "=0.8.9", optional = true }
 [dev-dependencies]
 jpdf-traits = { path = "../jpdf-traits", features = ["conformance"] }
 jpdf-testgen = { path = "../../tools/jpdf-testgen" }
+jpdf-alloc = { path = "../jpdf-alloc" }

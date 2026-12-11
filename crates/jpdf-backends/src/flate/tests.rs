@@ -80,20 +80,161 @@ fn inflate_capacity_stays_within_the_cap_at_the_exact_boundary() {
     }
 }
 
+/// The output buffer never grows (specs/core/memory-budget.md, the requirement on
+/// jpdf-filters): its capacity is the first buffer when the output fits there, else exactly the
+/// output's length, at an unlimited cap and at the cap equal to the output; one below is over
+/// the limit. Zeros and text compress, so their first buffer (twice the input) is short and the
+/// counting pass runs; noise doesn't, so it fits its first buffer. The sizes straddle
+/// `MIN_OUTPUT` and the counting window's first fill and wraps.
 #[test]
-fn inflate_capacity_is_bounded_by_the_output_when_the_cap_is_large() {
-    // The first buffer is at least MIN_OUTPUT, and each growth at most doubles a full one.
-    for n in [10usize, 5000, 100_000, 1 << 20] {
-        let plain = text(n);
-        let encoded = deflated(&plain, FlateFormat::Zlib);
-        let d = MinizFlate.inflate(&encoded, FlateFormat::Zlib, &unlimited());
-        let Ok(d) = d else {
-            panic!("{n}: {d:?}");
-        };
-        let bound = n
-            .saturating_mul(2)
-            .max(first_len(encoded.len(), usize::MAX));
-        assert!(d.value.capacity() <= bound, "{n}: {}", d.value.capacity());
+fn inflate_never_grows_its_buffer() {
+    let sizes = "10 4096 4097 32767 32768 32769 65536 65537 100000 1048576";
+    for n in sizes.split(' ').filter_map(|s| s.parse::<usize>().ok()) {
+        for (name, plain) in [
+            ("zeros", vec![0; n]),
+            ("text", text(n)),
+            ("noise", noise(n, 5)),
+        ] {
+            for format in [FlateFormat::Zlib, FlateFormat::Raw] {
+                let encoded = deflated(&plain, format);
+                let first = first_len(encoded.len(), usize::MAX);
+                if name != "noise" && n > MIN_OUTPUT {
+                    assert!(first < n, "{name} {n}: the counting pass must run");
+                }
+                for cap in [usize::MAX, n] {
+                    let d = MinizFlate.inflate(&encoded, format, &limits(cap));
+                    let Ok(d) = d else {
+                        panic!("{name} {n} {format:?} at {cap}: {d:?}");
+                    };
+                    assert!(d.value == plain, "{name} {n} {format:?}: wrong bytes");
+                    assert_eq!(d.status, DecodeStatus::Complete);
+                    let expected = if n > first { n } else { first.min(cap) };
+                    assert_eq!(
+                        d.value.capacity(),
+                        expected,
+                        "{name} {n} {format:?} at {cap}"
+                    );
+                }
+                assert_eq!(
+                    MinizFlate.inflate(&encoded, format, &limits(n - 1)),
+                    Err(BackendError::LimitExceeded("output")),
+                    "{name} {n} {format:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Fuzz-template ops: `n` bytes of noise in stored blocks of at most 255 bytes.
+fn stored_ops(n: usize) -> Vec<u8> {
+    let data = noise(n, 21);
+    let mut ops = Vec::new();
+    for chunk in data.chunks(255) {
+        ops.extend([3, u8::try_from(chunk.len()).unwrap_or(0)]);
+        ops.extend_from_slice(chunk);
+    }
+    ops
+}
+
+/// Fuzz-template op: a copy of 258 bytes from `dist` bytes back (1 to 32 768).
+fn copy_op(dist: usize) -> [u8; 4] {
+    let [d0, d1, ..] = dist.saturating_sub(1).to_le_bytes();
+    [1, 255, d0, d1]
+}
+
+/// The counting pass decodes into a window that is non-wrapping until it is first full, so a
+/// distance past the start of the output is `Malformed` there as in a buffer of the output's
+/// length, not counted as a copy of the window's zeros (which would make an over-cap stream
+/// `LimitExceeded`). After the window wraps, the largest distances copy the right bytes.
+#[test]
+fn the_counting_pass_refuses_a_distance_past_the_start() {
+    // A literal and 38 copies of distance 1 (9805 bytes from a few hundred bytes of input, so
+    // the first buffer is `MIN_OUTPUT` and the copy from `dist` back is past it, where only the
+    // counting pass sees it), then 80 copies of distance 1: 30 703 bytes when it is valid.
+    let ops = |dist: usize| {
+        let mut ops = vec![0, b'x'];
+        for _ in 0..38 {
+            ops.extend(copy_op(1));
+        }
+        ops.extend(copy_op(dist));
+        for _ in 0..80 {
+            ops.extend(copy_op(1));
+        }
+        ops
+    };
+    for dist in [9806, 20_000, 32_768] {
+        let stream = jpdf_testgen::deflate_from_fuzz_ops(&ops(dist));
+        assert_eq!(first_len(stream.len(), usize::MAX), MIN_OUTPUT);
+        for cap in [usize::MAX, 30_703, 15_000] {
+            assert_eq!(
+                MinizFlate.inflate(&stream, FlateFormat::Raw, &limits(cap)),
+                Err(BackendError::Malformed("invalid flate data")),
+                "distance {dist} at cap {cap}"
+            );
+        }
+    }
+    // Its neighbor: a copy from exactly the start.
+    let data = ops(9805);
+    let stream = jpdf_testgen::deflate_from_fuzz_ops(&data);
+    let plain = model_of_fuzz_ops(&data).unwrap_or_default();
+    assert_eq!(plain.len(), 30_703);
+    let d = MinizFlate.inflate(&stream, FlateFormat::Raw, &limits(30_703));
+    assert_eq!(
+        d.map(|d| (d.status, d.value.capacity(), d.value == plain)),
+        Ok((DecodeStatus::Complete, 30_703, true))
+    );
+    assert_eq!(
+        MinizFlate.inflate(&stream, FlateFormat::Raw, &limits(15_000)),
+        Err(BackendError::LimitExceeded("output"))
+    );
+    // Past the first window fill: copies from 32 768 and 32 767 back, through the wrap, then
+    // 200 copies of distance 1 so the first buffer is short of the output.
+    let mut data = stored_ops(40_000);
+    data.extend(copy_op(32_768));
+    data.extend(copy_op(32_767));
+    for _ in 0..200 {
+        data.extend(copy_op(1));
+    }
+    let stream = jpdf_testgen::deflate_from_fuzz_ops(&data);
+    let plain = model_of_fuzz_ops(&data).unwrap_or_default();
+    assert_eq!(plain.len(), 92_116);
+    assert!(first_len(stream.len(), usize::MAX) < 92_116);
+    let d = MinizFlate.inflate(&stream, FlateFormat::Raw, &unlimited());
+    assert_eq!(
+        d.map(|d| (d.status, d.value == plain)),
+        Ok((DecodeStatus::Complete, true))
+    );
+}
+
+/// Every cut of streams whose output passes the first buffer and the counting window: the
+/// counted length is what the second pass decodes, a prefix of the plaintext, the same at the
+/// cap equal to it, over the limit one below.
+#[test]
+fn every_cut_counts_what_the_second_pass_decodes() {
+    for plain in [text(70_000), vec![0; 70_000]] {
+        let raw = deflated(&plain, FlateFormat::Raw);
+        let mut past_window = 0;
+        for cut in 1..raw.len() {
+            let prefix = raw.get(..cut).unwrap_or(&[]);
+            let Ok(full) = MinizFlate.inflate(prefix, FlateFormat::Raw, &unlimited()) else {
+                continue;
+            };
+            let n = full.value.len();
+            assert!(plain.starts_with(&full.value), "cut {cut}");
+            if n > WINDOW {
+                past_window += 1;
+            }
+            let at = MinizFlate.inflate(prefix, FlateFormat::Raw, &limits(n));
+            assert_eq!(at, Ok(full), "cut {cut}");
+            if let Some(below) = n.checked_sub(1) {
+                assert_eq!(
+                    MinizFlate.inflate(prefix, FlateFormat::Raw, &limits(below)),
+                    Err(BackendError::LimitExceeded("output")),
+                    "cut {cut}"
+                );
+            }
+        }
+        assert!(past_window > 0);
     }
 }
 
