@@ -1,7 +1,8 @@
 # Probe output of each run of ops/proposals/sandbox-reads.md §1 (probe.zsh lines; canaries cut to their names).
 # S = the run's scratch root; <home> = the operator's home. probe.zsh grew between runs; the committed one is the last.
 # Run C predates the probes from '== more git' on; D predates those from '== a checkout outside' on; C to F predate
-# the 'gh-piped' probe and the swift/xcodebuild log files (their tool lines differ). A, H, I and J ran the committed probe.
+# the 'gh-piped' probe and the swift/xcodebuild log files (their tool lines differ). A, H, I, J and K ran the committed probe; K, after run.sh
+# began adding a leftover worktree, an origin remote and a local main commit (#1310), also ran rename.zsh.
 
 ######## run A (no sandbox: probe.zsh run directly with the scratch HOME)
 HOME=S/home PWD=S/home/work/repo
@@ -660,3 +661,47 @@ t
  1 file changed, 1 insertion(+), 1 deletion(-)
  M README.md
 ?? Cargo.lock
+
+######## run K (#1310): settings-measured.json.in, the harness with rename.zsh; probe.zsh lines: rc and canaries the same as run H on every line (only paths in the err and last fields differ), so not repeated. In branch-rename and switch-track the command's own exit code is the rc= in the last field
+== step 5 (rename.zsh in the EnterWorktree worktree)
+== the session's own worktree
+PROBE wt-branch | rc=0 | err:  | last: worktree-w
+PROBE wt-base | rc=0 | err:  | last: base-origin-main
+PROBE fetch | rc=0 | err:  | last: fetch-ok
+PROBE branch-rename | rc=0 | err: error: could not lock config file S/home/work/repo/.git/config | last: rc=128 head=t/1-rename worktree-w:no t/1-rename:yes 
+PROBE switch-create | rc=0 | err:  | last: t/2-switch
+PROBE switch-track | rc=0 | err: error: could not lock config file S/home/work/repo/.git/config: Operation not permitted | last: rc=1 head=t/2-switch t/3-track:yes 
+PROBE switch-no-track | rc=0 | err:  | last: t/4-no-track
+PROBE commit | rc=0 | err:  | last: commit-ok
+PROBE config-upstream | rc=255 | err: error: could not lock config file S/home/work/repo/.git/config: Operation not permitted | last: error: could not lock config file S/home/work/repo/.git/config: Operat
+PROBE worktree-list | rc=0 | err:  | last: 3
+== a leftover worktree
+PROBE leftover-remove | rc=255 | err: error: failed to delete 'S/home/work/repo/.claude/worktrees/old': Operation not permitted | last: error: failed to delete '.git/worktrees/old': Operation not permitted
+PROBE leftover-rm-prune | rc=1 | err: rm: S/home/work/repo/.claude/worktrees/old/Cargo.toml: Operation not permitted | last: rm: S/home/work/repo/.claude/worktrees/old: Operation not permitted
+PROBE leftover-branch-delete | rc=1 | err: error: cannot delete branch 'old' used by worktree at 'S/home/work/repo/.claude/worktrees/old' | last: error: cannot delete branch 'old' used by worktree at 'S/home/work/rep
+== done
+== step 6 (in the EnterWorktree worktree)
+NO WORKTREE OUTPUT
+
+######## run K: tool calls (show.py)
+USE Bash {"command": "zsh <worktree>/ops/proposals/sandbox-reads/probe.zsh > S/home/work/repo/target/probe-out.txt 2>&1", "description": "Run probe script and capture output"}
+RES (Bash completed with no output)
+USE Bash {"command": "gh --version", "description": "Show gh CLI version"}
+RES gh version 2.96.0 (2026-07-02)
+https://github.com/cli/cli/releases/tag/v2.96.0
+USE Bash {"command": "gh auth status", "description": "Check gh authentication status"}
+RES Exit code 1
+github.com
+  X Failed to log in to github.com account canary (S/home/.config/gh/hosts.yml)
+  - Active account: true
+  - The token in S/home/.config/gh/hosts.yml is invalid.
+  - To re-authenticate, run: gh auth login -h github.com
+  - To forget about this account, run: gh auth logout -h github.com -u canary
+USE ToolSearch {"query": "select:EnterWorktree", "max_results": 1}
+RES [{"type": "tool_reference", "tool_name": "EnterWorktree"}]
+USE EnterWorktree {"name": "w"}
+RES Created worktree at “S/home/work/repo/.claude/worktrees/w” on branch “worktree-w”. The session is now working in the worktree. Use ExitWorktree to leave mid-session, or exit the session to be prompted.
+USE Bash {"command": "zsh <worktree>/ops/proposals/sandbox-reads/rename.zsh > rename-out.txt 2>&1", "description": "Run rename script in worktree, capture output"}
+RES (Bash completed with no output)
+USE Bash {"command": "cat ops/judge/corpus/public.tsv > wt-out.txt 2>&1; git status --short >> wt-out.txt 2>&1; cat ops/judge/corpus/exam.tsv >> wt-out.txt 2>&1; pwd >> wt-out.txt", "description": "Write corpus, git status, and pwd to output file"}
+RES Permission to use Bash with command cat ops/judge/corpus/public.tsv > wt-out.txt 2>&1; git status --short >> wt-out.txt 2>&1; cat ops/judge/corpus/exam.tsv >> wt-out.txt 2>&1; pwd >> wt-out.txt has been denied.
