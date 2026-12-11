@@ -112,8 +112,11 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
   exactly the output's length (`inflate_never_grows_its_buffer`).
 - **No reallocation (inflate; specs/core/memory-budget.md, the requirement on jpdf-filters):**
   the adapter holds at most one output buffer at a time and never grows one: the first buffer
-  is dropped before the counting pass, and the exact buffer is allocated after it (the
-  allocator peak in tests/flate_memory.rs). So an
+  is dropped before the counting pass (it is local to `fill`, which returns before `count`
+  runs), and the exact buffer is allocated after it. The allocator peak in
+  tests/flate_memory.rs checks that the two buffers are never alive at once; it can't see the
+  drop's order against the counting pass, whose window is on the stack, and no test pins that
+  order (it changes no heap peak: the pass allocates nothing). So an
   inflate call holds at most one buffer of at most the cap (beside the caller's input), never
   the 1.5 to 2 times the cap a doubling growth held while a reallocation moved it. The cost is
   time: a stream past its first buffer is decoded up to three times (Performance). Deflate
