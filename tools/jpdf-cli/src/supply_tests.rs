@@ -8,7 +8,7 @@ use std::path::Path;
 use jpdf_engine::{CHUNK, Document, FileBytes, Limits, Opening, Step};
 use jpdf_testgen::{HEADER, classic_pdf, page_tree};
 
-use super::{SHRANK, answer, open, open_counting};
+use super::{Ahead, READ_AHEAD_FLOOR, SHRANK, answer, open, open_counting};
 
 /// An in-memory file that records the start of every chunk read (each supply seeks once) and
 /// can fail its reads: `fail` is the error kind of the read call at that 0-based position.
@@ -84,26 +84,29 @@ fn whole(file: &[u8]) -> (usize, String) {
     (doc.page_count(), format!("{:?}", doc.recovery()))
 }
 
-/// The supply loop's document for `source`, opened as `x.pdf`, and its answers.
-fn opened(source: &mut Recorded) -> (Document, usize) {
+/// The supply loop's document for `source`, opened as `x.pdf` with the read-ahead floor
+/// `floor`, and its answers.
+fn opened(source: &mut Recorded, floor: usize) -> (Document, usize) {
     let len = source.len();
-    match open_counting(Path::new("x.pdf"), source, len, &Limits::default()) {
+    match open_counting(Path::new("x.pdf"), source, len, &Limits::default(), floor) {
         Ok(got) => got,
         Err(f) => panic!("{}", f.message),
     }
 }
 
-/// The open reads the chunks the engine names and the read-ahead's, and no other: of
-/// `far_apart`'s 41 chunks, the `startxref` window's two (39 and 40, the last 64 KiB) (named, nothing held, so no
-/// read-ahead), then chunk 0 (named) and chunk 1 (read ahead: two were held, so the answer
-/// supplies two). Chunks 2 to 38, which only the unreferenced string fills, are never read.
+/// The open reads the chunks the engine names and the read-ahead's, and no other. With a floor
+/// of 1 chunk, of `far_apart`'s 41 chunks: the `startxref` window's two (39 and 40, the last
+/// 64 KiB; named, nothing held, so no read-ahead), then chunk 0 (named) and chunk 1 (read
+/// ahead: two were held, so the answer supplies two). Chunks 2 to 38, which only the
+/// unreferenced string fills, are never read. With the real floor (64 MiB), the file is under
+/// it, so the first answer reads it whole and the open takes one answer.
 #[test]
 fn unread_chunks_are_never_read() {
     let file = far_apart();
     let count = file.len().div_ceil(CHUNK);
     assert_eq!(count, 41);
     let mut source = Recorded::new(file.clone());
-    let (doc, answers) = opened(&mut source);
+    let (doc, answers) = opened(&mut source, 1);
     assert_eq!(
         (doc.page_count(), format!("{:?}", doc.recovery())),
         whole(&file)
@@ -111,6 +114,22 @@ fn unread_chunks_are_never_read() {
     assert_eq!(source.chunks(), [39, 40, 0, 1]);
     assert_eq!(doc.read_log(), [39, 40, 0]);
     assert_eq!(answers, 2);
+
+    let mut source = Recorded::new(file.clone());
+    let (doc, answers) = opened(&mut source, READ_AHEAD_FLOOR);
+    assert_eq!(doc.page_count(), 1);
+    let mut want: Vec<usize> = vec![39, 40];
+    want.extend(0..39);
+    assert_eq!(source.chunks(), want, "named, then from chunk 0 on");
+    assert_eq!(doc.read_log(), [39, 40]);
+    assert_eq!(answers, 1);
+}
+
+/// The floor is 64 MiB of chunks.
+#[test]
+fn the_read_ahead_floor_is_64_mib() {
+    assert_eq!(READ_AHEAD_FLOOR, 1024);
+    assert_eq!(READ_AHEAD_FLOOR * CHUNK, 64 << 20);
 }
 
 /// A one-page file without `startxref`, padded by a comment after the header to `chunks`
@@ -129,68 +148,93 @@ fn scanned(chunks: usize) -> Vec<u8> {
     file
 }
 
-/// An open that reads the whole file takes at most `ceil(log2(chunk count)) + 1` answers,
-/// because each answer at least doubles the chunks held, and reads each chunk once; it
-/// answers as the open of the whole file does. 1, 2, 3, 40 and 64 chunks; 40 takes 7 answers
-/// at most (log2 40 ≈ 5.3), where one chunk per answer would take about 40.
+/// `1 + ceil(log2(ceil(chunks / floor)))`: the most answers an open of `chunks` chunks takes
+/// with the floor `floor`.
+fn bound(chunks: usize, floor: usize) -> usize {
+    let doublings = chunks.div_ceil(floor).next_power_of_two().trailing_zeros();
+    usize::try_from(doublings).expect("small") + 1
+}
+
+/// An open that reads the whole file takes at most `1 + ceil(log2(chunks / floor))` answers,
+/// because each answer at least doubles the chunks held and the first brings them to the
+/// floor, and reads each chunk once; it answers as the open of the whole file does. Floor 1
+/// with 1, 2, 3, 40 and 64 chunks (40 takes 7 answers at most, log2 40 ≈ 5.3, where one chunk
+/// per answer would take about 40), floor 8 with 40 and 64 (4 at most), and the real floor
+/// with 64 (1: the file is under it).
 #[test]
 fn each_answer_at_least_doubles_the_chunks_held() {
-    for chunks in [1usize, 2, 3, 40, 64] {
+    for (chunks, floor) in [(1, 1), (2, 1), (3, 1), (40, 1), (64, 1), (40, 8), (64, 8)]
+        .into_iter()
+        .chain([(64, READ_AHEAD_FLOOR)])
+    {
         let file = scanned(chunks);
         assert_eq!(file.len().div_ceil(CHUNK), chunks);
         let mut source = Recorded::new(file.clone());
-        let (doc, answers) = opened(&mut source);
+        let (doc, answers) = opened(&mut source, floor);
         assert_eq!(
             (doc.page_count(), format!("{:?}", doc.recovery())),
             whole(&file)
         );
-        let bound =
-            usize::try_from(chunks.next_power_of_two().trailing_zeros()).expect("small") + 1;
-        assert!(answers <= bound, "{chunks} chunks: {answers} answers");
+        assert!(
+            answers <= bound(chunks, floor),
+            "{chunks} chunks, floor {floor}: {answers} answers"
+        );
         let mut read = source.chunks();
         read.sort_unstable();
         assert_eq!(read, (0..chunks).collect::<Vec<_>>(), "{chunks} chunks");
     }
+    assert_eq!(
+        [bound(40, 1), bound(64, 1), bound(64, 8), bound(8192, 1024)],
+        [7, 7, 4, 4]
+    );
 }
 
-/// The read-ahead goes forward from the last chunk named and wraps to chunk 0, skipping held
-/// chunks: chunks 0 and 1 held, a `NeedData` naming the last chunk (5) supplies it and then
-/// chunk 2, the first not held after the wrap, for two in all (`max(named, held)`).
-#[test]
-fn the_read_ahead_wraps_and_skips_held_chunks() {
-    let file = vec![b'x'; 6 * CHUNK];
-    let mut source = Recorded::new(file.clone());
+/// The store of a 6-chunk file holding chunks 0 and 1, and the `NeedData` of its run, which
+/// names chunk 5: the `startxref` window of a file whose length is a multiple of `CHUNK` is its
+/// last chunk.
+fn held_0_and_1(file: &[u8]) -> (Opening, jpdf_engine::ChunkSet) {
     let store = FileBytes::new(6 * CHUNK as u64, &Limits::default()).expect("within the limit");
     let mut opening = Opening::new(store, &Limits::default()).expect("within the limit");
     for i in [0, 1] {
         let span = opening.chunk_span(i).expect("a chunk");
         opening.supply(i, &file[span]).expect("supplied");
     }
-    // The `startxref` window of a file whose length is a multiple of `CHUNK` is its last chunk.
-    let Ok(Step::NeedData {
-        opening: mut next,
-        chunks,
-    }) = opening.run()
-    else {
+    let Ok(Step::NeedData { opening, chunks }) = opening.run() else {
         panic!("the last chunk is not held");
     };
     assert_eq!(chunks.as_slice(), [5]);
-    let mut buf = [0u8; CHUNK];
-    let held = answer(
-        Path::new("x.pdf"),
-        &mut source,
-        &mut next,
-        &chunks,
-        2,
-        &mut buf,
-    );
-    assert_eq!(held.map_err(|f| f.message), Ok(4));
-    assert_eq!(source.chunks(), [5, 2]);
-    assert!(
-        (0..6)
-            .map(|i| next.is_held(i))
-            .eq([true, true, true, false, false, true])
-    );
+    (opening, chunks)
+}
+
+/// The read-ahead goes forward from the last chunk named and wraps to chunk 0, skipping held
+/// chunks. Chunks 0 and 1 held, a `NeedData` naming the last chunk (5): with floor 1 it
+/// supplies chunk 5 and then chunk 2, the first not held after the wrap, two in all
+/// (`max(named, held)`); with floor 5 it supplies 5, 2 and 3, three in all (`floor - held`).
+#[test]
+fn the_read_ahead_wraps_and_skips_held_chunks() {
+    let file = vec![b'x'; 6 * CHUNK];
+    for (floor, held, read, is_held) in [
+        (1, 4, vec![5, 2], [true, true, true, false, false, true]),
+        (5, 5, vec![5, 2, 3], [true, true, true, true, false, true]),
+    ] {
+        let (mut opening, chunks) = held_0_and_1(&file);
+        let mut source = Recorded::new(file.clone());
+        let mut buf = [0u8; CHUNK];
+        let got = answer(
+            Path::new("x.pdf"),
+            &mut source,
+            &mut opening,
+            &chunks,
+            Ahead { held: 2, floor },
+            &mut buf,
+        );
+        assert_eq!(got.map_err(|f| f.message), Ok(held), "floor {floor}");
+        assert_eq!(source.chunks(), read, "floor {floor}");
+        assert!(
+            (0..6).map(|i| opening.is_held(i)).eq(is_held),
+            "floor {floor}"
+        );
+    }
 }
 
 /// An interrupted read is retried (#971), first or after a part of a chunk was read: the open
@@ -201,7 +245,11 @@ fn an_interrupted_read_is_retried_and_another_error_is_cannot_read() {
     for at in [0, 1] {
         let mut source = Recorded::new(file.clone());
         source.fail = Some((at, io::ErrorKind::Interrupted));
-        assert_eq!(opened(&mut source).0.page_count(), 1, "interrupted at {at}");
+        assert_eq!(
+            opened(&mut source, READ_AHEAD_FLOOR).0.page_count(),
+            1,
+            "interrupted at {at}"
+        );
     }
     let mut source = Recorded::new(file.clone());
     source.fail = Some((0, io::ErrorKind::WouldBlock));

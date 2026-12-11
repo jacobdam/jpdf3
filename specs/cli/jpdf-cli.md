@@ -34,7 +34,8 @@ Argument validation (all failures exit **2** with one line on stderr, nothing on
 
 After validation every command except `info` exits **3** (not implemented) without reading FILE.
 
-`info`: the CLI reads FILE and hands the bytes to `jpdf_engine::Document::open(bytes, &Limits)`. On success it prints
+`info`: the CLI opens FILE and answers the engine's open (`jpdf_engine::Opening`) with the
+chunks of FILE it asks for (Reading FILE, below; #1260). On success it prints
 `{"pages": N}` and a newline and exits 0. The engine currently understands only:
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
@@ -191,8 +192,33 @@ Reading FILE (#77), in order:
    values per target). Other targets (mips, sparc, … use different values) open with plain
    flags and rely on step 1 alone. Step 1's checks run again on the opened
    file (`fstat`).
-3. Reserve exactly the file size and read at most `max_file_size + 1` bytes (a file growing
-   while it is read hits the limit instead of growing memory).
+3. **The supply loop** (ADR 0045 point 11 and task 9; specs/core/supply-loop.md;
+   `tools/jpdf-cli/src/supply.rs`, #1260). The CLI declares the file's length, the size step 2's
+   `fstat` read, to an empty store (`FileBytes::new`) and runs the open on it. Each
+   `NeedData` is answered by reading the byte ranges of the chunks it names (`chunk_span`:
+   64 KiB each, the last one shorter) from the opened file, each with one seek and one
+   `read_exact` into a 64 KiB stack buffer, and supplying each to the store, which copies it,
+   charged through `jpdf-mem`; then the open runs again. Nothing else of the file is read: a
+   region that neither a read of the open nor the read-ahead (step 4) reaches, such as a
+   comment after the header or an object nothing references, is never read or held.
+4. **Read-ahead.** Each run starts the open over (until ADR 0045 tasks 11 and 12 give the
+   rebuild scan and the page tree walk commit points), so answering one chunk at a time would
+   make a read of the whole file, the rebuild scan's, quadratic in the chunk count. Each
+   answer therefore supplies the chunks named, then the chunks not held after the last one
+   named, in ascending order, then those from chunk 0, until it has supplied
+   `max(chunks named, chunks held before it)` or every chunk is held. So each answer at least
+   doubles the chunks held, or holds them all, and an open takes at most
+   `ceil(log2(chunk count)) + 1` answers (14 for the 8192 chunks of a 512 MiB file), each
+   followed by one rerun. The bound is on the reruns, not on the bytes read: the read-ahead
+   reads chunks the open may never need (a file whose open needs a dozen scattered chunks can
+   be read whole, as before #1260), and every chunk is read at most once.
+5. **I/O errors.** A chunk read that meets the end of the file first (the file shrank after
+   step 2) is `cannot read "FILE": the file shrank while it was read`, exit 2; any other I/O
+   error of a seek or a read is `cannot read "FILE": <io error>`, exit 2. An interrupted read
+   is retried (`read_exact`). A file that grew after step 2 is read at the length declared:
+   the bytes past it are never read. A supply the store refuses for memory is
+   `limit exceeded: memory`; one it refuses for anything else can't happen (the span is the
+   store's own and the chunk not held) and would be `cannot read "FILE": <its text>`.
 
 Reading from a pipe (`/dev/stdin`, `<(…)`) is therefore refused with exit 2; CONTRACT §1 always
 passes a regular file path.
@@ -223,6 +249,7 @@ Not applicable (read-only).
 | FILE missing/unreadable | 2 | `jpdf-cli: cannot read "FILE": <io error>` |
 | FILE not a regular file (FIFO, device, directory, socket) | 2 | `jpdf-cli: cannot read "FILE": not a regular file` |
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
+| FILE shorter than its size at open (it shrank while it was read) | 2 | `jpdf-cli: cannot read "FILE": the file shrank while it was read` |
 | malformed file (no `startxref`, bad xref, … that the rebuild can't repair; object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
@@ -257,8 +284,8 @@ limit.
 
 `jpdf_syntax::Limits` (re-exported by `jpdf-engine`), defaults. `Document::open` clamps the limits it
 is given to these defaults, so a caller can only tighten them (specs/core/limits-ceiling.md):
-- `max_file_size` 512 MiB (checked by the CLI from `stat` before opening, again on the
-  opened file and after reading, and again by the engine). Boundary test: a write-only sparse
+- `max_file_size` 512 MiB (checked by the CLI from `stat` before opening and again on the
+  opened file, and by the engine on the length the CLI declares). Boundary test: a write-only sparse
   file of exactly 512 MiB passes the size check (the open then fails with "Permission
   denied"); 512 MiB + 1 is refused with the limit error without being opened;
 - `max_nesting_depth` 256 for arrays/dictionaries (stack-overflow guard);
@@ -382,8 +409,17 @@ Self-check (#77):
   A wrong `O_NONBLOCK` value, a `check_metadata` that accepts an opened FIFO, or
   `jpdf_fsio::OPEN_FLAGS` `None` where `OPEN_FLAGS_KNOWN` is `true` (macOS and the listed
   Linux architectures) fails `open_never_blocks_on_a_fifo` (Linux in CI; macOS locally, because the macOS CI job runs no
-  Rust tests). A missing `take(max + 1)` fails `read_stops_one_byte_past_the_limit` (an
-  endless reader). An `i64::MIN` regression fails `integer_range_boundaries`.
+  Rust tests). An `i64::MIN` regression fails `integer_range_boundaries`.
+  The supply loop (#1260): an answer without its read-ahead fails
+  `each_answer_at_least_doubles_the_chunks_held` (40 and 64 chunks take one answer per
+  chunk) and `unread_chunks_are_never_read` (chunk 1 is read ahead); a read-ahead that
+  supplies a held chunk fails both (the store refuses it, `chunk already supplied`) and
+  `the_read_ahead_wraps_and_skips_held_chunks`; one that doesn't wrap to chunk 0 fails the
+  last; reading the whole file instead of the chunks asked for fails
+  `unread_chunks_are_never_read` and `unread_chunks_are_not_held`; an early end shown as the
+  I/O error's text fails `a_file_that_shrank_is_cannot_read`; a read that gives up on an
+  interrupted call fails `an_interrupted_read_is_retried_and_another_error_is_cannot_read`; a
+  chunk read without its memory checkpoint fails `reading_checkpoints_every_chunk`.
   One stderr line (#557): showing the path or the unknown flag with `{}` instead of `{:?}`
   (the missing-file, not-a-regular-file or unknown-flag message) fails
   `user_text_with_a_line_break_stays_on_one_line` (LF, CR and U+2028 in each); a line writer
@@ -408,7 +444,7 @@ Self-check (#77):
   constant (inside the bytes-lexed slack; the length-boundary test catches it). The look-ahead
   test counts lexed bytes, not classify passes; classifying happens only on a run the bounded
   scan returned, so it is ≤ 64 bytes.
-  Still passing: deleting the `fstat` re-check call in `read_limited` (a swap between `stat`
+  Still passing: deleting the `fstat` re-check call in `open_file` (a swap between `stat`
   and `open` is a race no test can stage deterministically; both halves it combines are tested
   on their own), and dropping the pre-open FIFO check (the non-blocking open + `fstat` give the
   same message).
@@ -575,8 +611,10 @@ Not applicable (headless tool). Messages are plain text on stderr.
 Same on Linux and macOS. Not shipped in the apps.
 
 ## Performance
-`info` on the smoke corpus must stay far below the judge's 20 s limit; it reads the file once and
-resolves only the catalog, the page-tree root and its kids, plus, one hop each, the root's
+`info` on the smoke corpus must stay far below the judge's 20 s limit. It reads each chunk the
+open asks for, and those the read-ahead adds, at most once, and runs the open at most
+`ceil(log2(chunk count)) + 2` times (Reading FILE step 4), each run repeating the open up to its
+first missing chunk; the walk resolves only the catalog, the page-tree root and its kids, plus, one hop each, the root's
 indirect `/Kids`, a kid's indirect `/Type`, and an untyped kid's indirect `/Kids` (#555).
 Each is resolved after the handle to the dictionary holding it is dropped, so the walk still
 holds at most one uncached parsed object.
@@ -599,8 +637,7 @@ holds at most one uncached parsed object.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
-  own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
-  passes; `max + 1` and an endless source fail); the stderr line escapes every C0 and C1
+  own FIFO test) returns at once on a FIFO and the opened-file check refuses it; the stderr line escapes every C0 and C1
   control character, DEL, U+2028, U+2029, U+202E and U+200B and leaves other text (non-ASCII,
   quotes, backslashes) as it is (#557); the not-a-regular-file message shows a `0xFF` byte of
   the path as `\xFF`.

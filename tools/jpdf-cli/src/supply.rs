@@ -16,6 +16,15 @@ use crate::{Failure, mem, usage};
 /// length holds: the file got shorter after its size was read.
 pub(crate) const SHRANK: &str = "the file shrank while it was read";
 
+/// The fewest chunks the store holds after the first answer: 64 MiB (1024 chunks), or the
+/// whole file when it is smaller (ADR 0045 point 11: a small file may be supplied whole). Each
+/// run starts the open over until ADR 0045 tasks 11 and 12 give it commit points, and a rerun
+/// after the open has parsed large objects costs their time again and, with libmalloc, OS
+/// memory (#1260 measured both on the limits harness: specs/cli/jpdf-cli.md, Reading FILE
+/// step 4). With this floor an open of a file up to 64 MiB runs twice (the first run stops at
+/// once, at the `startxref` window), as cheap as reading the file whole.
+pub(crate) const READ_AHEAD_FLOOR: usize = (64 << 20) / CHUNK;
+
 /// Opens the document of the `len`-byte file `source` (`path` names it in messages): an empty
 /// store of the declared length, the open run on it, and each `NeedData` answered by
 /// [`answer`] before the next run. `len` comes from the opened file's metadata, already checked
@@ -26,15 +35,17 @@ pub(crate) fn open(
     len: usize,
     limits: &Limits,
 ) -> Result<Document, Failure> {
-    open_counting(path, source, len, limits).map(|(doc, _)| doc)
+    open_counting(path, source, len, limits, READ_AHEAD_FLOOR).map(|(doc, _)| doc)
 }
 
-/// [`open`], with the number of answers it gave (runs minus one), for the bound's tests.
+/// [`open`] with the read-ahead floor `floor` (in chunks; tests lower it to see the doubling
+/// on small files), and the number of answers it gave (runs minus one).
 pub(crate) fn open_counting(
     path: &Path,
     source: &mut (impl Read + Seek),
     len: usize,
     limits: &Limits,
+    floor: usize,
 ) -> Result<(Document, usize), Failure> {
     let declared = u64::try_from(len).unwrap_or(u64::MAX);
     let store = FileBytes::new(declared, limits).map_err(EngineError::from)?;
@@ -51,29 +62,39 @@ pub(crate) fn open_counting(
                 chunks,
             } => {
                 opening = next;
-                held = answer(path, source, &mut opening, &chunks, held, &mut buf)?;
+                let ahead = Ahead { held, floor };
+                held = answer(path, source, &mut opening, &chunks, ahead, &mut buf)?;
                 answers = answers.saturating_add(1);
             }
         }
     }
 }
 
+/// What an answer's read-ahead starts from: the chunks held before it and the floor.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ahead {
+    pub(crate) held: usize,
+    pub(crate) floor: usize,
+}
+
 /// Supplies every chunk `chunks` names, then reads ahead: the chunks not held after the last
 /// one named, ascending, then those from chunk 0, until this answer has supplied
-/// `max(named, held)` chunks or none is left. So each answer at least doubles the chunks held
-/// (or holds them all), and an open takes at most `ceil(log2(chunk count)) + 1` answers
-/// (specs/cli/jpdf-cli.md, Limits). `held` is the number of chunks held before it; the
-/// number after it is returned.
-fn answer(
+/// `max(named, held, floor - held)` chunks or none is left. So each answer at least doubles
+/// the chunks held and brings them to at least the floor (or holds them all), and an open
+/// takes at most `1 + ceil(log2(chunk count / floor))` answers, 1 when the file has at most
+/// `floor` chunks (specs/cli/jpdf-cli.md, Reading FILE step 4). The number of chunks held
+/// after it is returned.
+pub(crate) fn answer(
     path: &Path,
     source: &mut (impl Read + Seek),
     opening: &mut Opening,
     chunks: &ChunkSet,
-    held: usize,
+    ahead: Ahead,
     buf: &mut [u8; CHUNK],
 ) -> Result<usize, Failure> {
+    let Ahead { held, floor } = ahead;
     let named = chunks.as_slice();
-    let want = named.len().max(held);
+    let want = named.len().max(held).max(floor.saturating_sub(held));
     let mut supplied = 0usize;
     for &index in named {
         supply(path, source, opening, index, buf)?;

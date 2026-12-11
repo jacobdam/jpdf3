@@ -5,7 +5,7 @@
 
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -78,14 +78,41 @@ fn big_pdf() -> io::Result<Scratch> {
     written(&objs, b"")
 }
 
-/// A valid one-page file of more than 2 MiB whose open reads only its ends: a 2 MiB comment
-/// after the header, which no read of the open reaches (the objects are found through the
-/// table), so its chunks are never read or held.
+/// A valid one-page file of 192 MiB whose open reads only its last chunks: a comment line after
+/// the header holds a 192 MiB hole (sparse on disk, read as zero bytes), and the objects, their
+/// table and `startxref` follow it. No read of the open reaches the comment (the objects are
+/// found through the table), so its chunks are read only by the read-ahead, which stops at the
+/// 64 MiB floor (specs/cli/jpdf-cli.md, Reading FILE step 4).
 fn unread_pdf() -> io::Result<Scratch> {
-    let mut lead = b"%".to_vec();
-    lead.resize(2 * MIB, b'x');
-    lead.extend_from_slice(b"\n");
-    written(&page_tree(1), &lead)
+    let mut head = HEADER.to_vec();
+    head.extend_from_slice(b"%");
+    let tail_at = head.len() + 192 * MIB;
+    let mut tail = b"\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in page_tree(1).iter().enumerate() {
+        offsets.push(tail_at + tail.len());
+        tail.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        tail.extend_from_slice(body);
+        tail.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_at = tail_at + tail.len();
+    tail.extend_from_slice(b"xref\n0 4\n0000000000 65535 f\r\n");
+    for o in offsets {
+        tail.extend_from_slice(format!("{o:010} 00000 n\r\n").as_bytes());
+    }
+    tail.extend_from_slice(
+        format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
+    );
+    let file = Scratch::new()?;
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&*file)?;
+    f.write_all(&head)?;
+    f.set_len(u64::try_from(tail_at).unwrap())?;
+    f.seek(SeekFrom::Start(u64::try_from(tail_at).unwrap()))?;
+    f.write_all(&tail)?;
+    Ok(file)
 }
 
 /// `HEADER`, `lead`, then `objs` numbered from 1 with their table, in a new scratch file.
@@ -160,20 +187,24 @@ fn the_report_shows_the_counted_peak_and_the_cap() -> io::Result<()> {
     Ok(())
 }
 
-/// The chunks the open never reads are never read into memory (#1260; ADR 0045 point 11):
-/// `unread_pdf`'s 2 MiB comment adds nothing to the counted peak, which stays under 1 MiB,
-/// while `big_pdf`, the same size read whole, peaks above its size.
+/// The chunks the open never reads are never read into memory past the read-ahead (#1260; ADR
+/// 0045 point 11): `unread_pdf`'s 192 MiB comment is held only up to the 64 MiB floor, so the
+/// counted peak stays under 80 MiB, where reading the file whole held more than its size
+/// (`the_report_shows_the_counted_peak_and_the_cap`).
 #[test]
 fn unread_chunks_are_not_held() -> io::Result<()> {
     let f = unread_pdf()?;
     let size = usize::try_from(std::fs::metadata(&*f)?.len()).unwrap();
-    assert!(size > 2 * MIB);
+    assert!(size > 192 * MIB);
     let o = info(&f, &[(REPORT, OsStr::new("1"))])?;
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert_eq!(text(&o.stdout), "{\"pages\": 1}\n");
     let err = text(&o.stderr);
     let (peak, _) = report_fields(err.strip_suffix('\n').unwrap()).unwrap();
-    assert!(peak < MIB, "{peak} for a {size}-byte file read at its ends");
+    assert!(
+        peak > 64 * MIB && peak < 80 * MIB,
+        "{peak} for a {size}-byte file read at its end and to the floor"
+    );
     Ok(())
 }
 
