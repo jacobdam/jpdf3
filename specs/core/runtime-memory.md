@@ -154,8 +154,9 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
   in turn and find no panic and no other answer. The chunk read slices its stack buffer with
   `get` to the chunk's span (at most `CHUNK`), not an index, and reads it with std's
   `read_exact`; its sources are std's `File` and, in tests, in-memory cursors.
-- **Arithmetic:** `min(expected, max) + 1` saturates; the helpers compute their requests with
-  checked arithmetic (specs/core/memory-charging.md item 5).
+- **Arithmetic:** the supply loop's counts saturate (specs/cli/jpdf-cli.md, Reading FILE);
+  the helpers compute their requests with checked arithmetic (specs/core/memory-charging.md
+  item 5).
 - **Bypassed limits:** the memory check is in addition to every per-call limit (item 5); the
   `max_pages` check and jpdf-cli's metadata checks run before the first charge, so their
   errors are unchanged for a file under `S`.

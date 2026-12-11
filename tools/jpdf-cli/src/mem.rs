@@ -1,6 +1,7 @@
-//! jpdf-cli's charging path for its input-sized allocations: the argument list and the file
-//! buffer go through these wrappers over `jpdf-mem` (ADR 0017 §2, task 5; docs/PRINCIPLES.md
-//! P8; specs/core/runtime-memory.md item 4). A refused charge, whatever its `MemError`
+//! jpdf-cli's charging path for its input-sized allocations: the argument list and the
+//! failure messages go through these wrappers over `jpdf-mem`, and each chunk read takes its
+//! checkpoint here; the chunks' copies are charged by the store's `supply` in jpdf-syntax (ADR
+//! 0017 §2, task 5; docs/PRINCIPLES.md P8; specs/core/runtime-memory.md item 4). A refused charge, whatever its `MemError`
 //! variant, is the failure `limit exceeded: memory`, exit 2.
 //!
 //! It also sets up the global allocator from the environment before anything else runs
