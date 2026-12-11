@@ -29,8 +29,11 @@ security handler chain (#1011, #1120, #976, #739, #910 to #912), the ADR 0045 ta
   #1159; audit 0013 AO.1), writing #1108's and #1159's split maps;
 - readied ADR 0050's tasks #1215 and #1216 with `exit-path`, added them to #1182's
   `Depends on:` line (its #1192 closed with the ADR) and readied #1182;
-- filed design #1380 (`design`, `ready`, `exit-path`, a sub-issue of #1051): the first apps
-  split into task issues, due under the owner's option 1 on #1051 since ADR 0046 merged;
+- filed design #1380 (`design`, `ready`, `exit-path`, a sub-issue of #1051; step 4a): the
+  first apps split into task issues, due under the owner's option 1 on #1051 since ADR 0046
+  merged; the split needs design decisions a Planner doesn't make, so it goes to the design
+  queue instead of a step 2 sizing split;
+- put `exit-path` on #1057 and #1058 (the J-FA-01 journey text; PR #1381 R1.3);
 - readied, product: #1201, #1210, #1213, #1214, #1234, #1236, #1250, #1281, #1284, #1286,
   #1295, #1298, #1301, #1317, #1323, #1324, #1332, #1333, #1336, #1337, #1339, #1340, #1356,
   #1358, #1359, #1365, #1369, #1372, #1373, #1375;
@@ -57,15 +60,17 @@ Exit path, workable now:
    takes in #1198).
 3. #1237 jpdf-syntax read(key) 1/4: object records and their replay, marks and take-backs,
    the job admitted set (ADR 0046 task 2).
-4. #1260 jpdf-cli answers NeedData from its file by ranges (ADR 0045 task 9, part 2 of 2).
+4. #1057 J-FA-01: the large-file error branch's bound, fixture size and memory read
+   (`exit-path` since this run, R1.3: J-FA-01 green is an M1 exit criterion).
+5. #1058 J-FA-01: the reference render's source, strokes and one annotation appearance
+   (`exit-path` since this run, as #1057).
+6. #1260 jpdf-cli answers NeedData from its file by ranges (ADR 0045 task 9, part 2 of 2).
 
 Then the other product issues, lowest number first:
-5. #1027 Measure two cross-reference stream readings refused as Unsupported.
-6. #1028 A `/Prev` that reaches a cross-reference stream already read as a hybrid `/XRefStm`.
-7. #1038 Measure an object stream without `/Type /ObjStm`.
-8. #1045 Encrypt chain probe: the width regex and the item 8 sentence.
-9. #1057 J-FA-01: the large-file error branch's bound, fixture size and memory read.
-10. #1058 J-FA-01: the reference render's source, strokes and one annotation appearance.
+7. #1027 Measure two cross-reference stream readings refused as Unsupported.
+8. #1028 A `/Prev` that reaches a cross-reference stream already read as a hybrid `/XRefStm`.
+9. #1038 Measure an object stream without `/Type /ObjStm`.
+10. #1045 Encrypt chain probe: the width regex and the item 8 sentence.
 11. #1060 ADR 0043 follow-ups: quote where ADR 0046 settles R4.4 to R4.6, then close.
 12. #1092 Repeated keys: each crypt filter key's entry choice observable.
 13. #1111 PLAN.md: WASM on single-threaded Worker replicas, per-job budgets (ADR 0046
@@ -229,7 +234,7 @@ work mix: 13 of the last 20 work records on milestone work (65%; budget 70%)
 Step 4a: the M1 deliverable with no task issues was the first apps (#1051), whose split was
 due since ADR 0046 merged and which no session would have picked; design #1380 files those
 tasks. Every other deliverable of M1's row has issues in the queue above. What put the mix
-below budget is not a short product queue (this run leaves 49 workable product issues, 4 on
+below budget is not a short product queue (this run leaves 49 workable product issues, 6 on
 the exit path, up from 47 and 5): the newest work records outside the milestone are the Ops
 queue's picks under the capacity split (#809, #810, #816 and #890 among the newest eight),
 which ADR 0027 clause 8 leaves as they are.
