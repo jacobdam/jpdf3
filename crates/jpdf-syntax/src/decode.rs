@@ -45,12 +45,11 @@ pub trait StreamDecoder: fmt::Debug + Send {
     ) -> Result<Vec<u8>, SyntaxError>;
 
     /// The error this decoder gives every stream of kind `kind`, whatever its data, if it
-    /// decodes none: the reader returns it after the stream's framing and before it reads the
-    /// data whole, so such a decoder costs no whole read, no copy of the data and no decode
-    /// charge; the framing still reads, and may copy, the bytes it looks at (the `endstream`
-    /// search, an end-of-line across a chunk boundary), as before the seam (`NoDecoder`: the
-    /// reader's answer before the seam, given where it was). `None`, the default: the data is
-    /// read whole and decoded.
+    /// decodes none: the reader returns it after the stream's framing and before the separate
+    /// whole read of the data for decoding, so such a decoder skips that read, any copy it would
+    /// need and the decode charge; the framing reads, and may copy, what it reads as before the
+    /// seam (`NoDecoder`: the reader's answer before the seam, given where it was). `None`, the
+    /// default: the data is read whole and decoded.
     fn refusal(&self, kind: StreamKind) -> Option<SyntaxError> {
         let _ = kind;
         None
@@ -58,9 +57,9 @@ pub trait StreamDecoder: fmt::Debug + Send {
 }
 
 /// The decoder of the tests and tools that read unfiltered streams only (ADR 0049 point 3): it
-/// decodes nothing, reads no data whole and makes no decode charge ([`StreamDecoder::refusal`]),
-/// and answers by kind the `Unsupported` the reader returned before the seam (`filtered
-/// cross-reference streams`, `filtered object streams`).
+/// decodes nothing, skips the whole read for decoding and makes no decode charge
+/// ([`StreamDecoder::refusal`]), and answers by kind the `Unsupported` the reader returned
+/// before the seam (`filtered cross-reference streams`, `filtered object streams`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoDecoder;
 

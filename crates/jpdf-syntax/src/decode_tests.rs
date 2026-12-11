@@ -584,7 +584,7 @@ fn no_decoder_answers_before_the_data_is_read() {
 }
 
 /// The [`starved_start`] stream as the only section, and as the `/XRefStm` of a table listing
-/// object 1: its data, 2 × `CHUNK` + 11 bytes with the prefix, fills chunk 2.
+/// object 1: its data, over 2 × `CHUNK` bytes with the prefix, fills chunk 2.
 pub(crate) fn starved_files() -> [Vec<u8>; 2] {
     let (out, at, _, _) = starved_start("/Root 1 0 R");
     let mut section = out.clone();

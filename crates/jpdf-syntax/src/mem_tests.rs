@@ -940,7 +940,7 @@ fn no_decoder_copies_no_filtered_data() {
     assert_eq!(crossing, within);
     // Data larger than the room a whole read needs (S3.2 of PR #1383): with every chunk in the
     // store and room for 2 × `CHUNK` bytes in one allocation, `NoDecoder` answers as before the
-    // seam, and the fake decoder, which reads the data whole, meets the memory limit.
+    // seam, and the reader, reading the data whole for the fake decoder, meets the memory limit.
     let room = crate::CHUNK.saturating_mul(2);
     for (data, want) in crate::decode::tests::starved_files()
         .iter()
