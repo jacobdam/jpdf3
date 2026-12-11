@@ -185,9 +185,13 @@ gate them.
 2a. **Issue groups by judgement** (ADR 0012 §3, until #247's area threshold is built): when you
    see a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with no
    open `design` issue or merged design ADR covering it, file a `design` issue labeled `ready`
-   that lists the group, and name it in `ops/QUEUE.md`. An open `design` issue an audit filed
-   without `ready` (ADR 0030 invariant 2; ops/tick/audit.md, Groups): add `ready` when its group
-   meets this test, else say why in a tagged comment on it.
+   that lists the group, and name it in `ops/QUEUE.md`. **An audit's `design` issue** (ADR 0030
+   invariant 2; ops/tick/audit.md, Groups), in any milestone or none: list the open `design`
+   issues without `ready` (`gh issue list --state open --label design --search "-label:ready"
+   --limit 200`) and, for each one an audit filed, add `ready` when its group meets this test
+   with that issue itself left out of "no open `design` issue covering it", else say why in a
+   tagged comment on it. Only a full run does this: a `planner new-issues` rerun skips step 2a,
+   so such an issue waits for the next full Planner run.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it
