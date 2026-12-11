@@ -1,9 +1,6 @@
-//! What a `build` run keeps for the next one (ADR 0050, specs/tooling/corpus.md item 10): a
-//! record per sampled archive under `<cache>/build/<tier>/`, the members' decoded bytes in the
-//! tier's fetch cache `<cache>/<tier>/`, and the per-tier lock. A record is hostile input: it
-//! is read with no link followed at its name, non-blocking, from a regular file, under a cap,
-//! and parsed strictly. Only [`check`] makes a [`Checked`] archive, the one input the publish
-//! step takes (ADR 0050 Enforcement 1).
+//! What a `build` run keeps for the next one (ADR 0050, specs/tooling/corpus.md item 10): the
+//! per-archive records (hostile input), the kept files and the per-tier lock. Only [`check`]
+//! makes a [`Checked`] archive, the one input the publish step takes (ADR 0050 Enforcement 1).
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -66,10 +63,9 @@ pub struct Store {
     said: std::sync::Mutex<Vec<String>>,
 }
 
-/// Opens `path` for reading (and with `create`, also for writing, made when missing) with no
-/// symbolic link followed at its name, non-blocking: macOS's `O_NOFOLLOW_ANY` (no link at any
-/// component, which holds because the cache path is canonical, specs/tooling/corpus.md item 7),
-/// Linux's `O_NOFOLLOW` (the last component only), each with `jpdf_fsio::OPEN_FLAGS`.
+/// Opens `path` to read (with `create`, also to write, made when missing) with no link followed
+/// at its name and `jpdf_fsio::OPEN_FLAGS`: macOS `O_NOFOLLOW_ANY` (the cache path is canonical,
+/// specs/tooling/corpus.md item 7), Linux `O_NOFOLLOW`.
 #[cfg(unix)]
 fn open_no_link(path: &Path, create: bool) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -96,9 +92,8 @@ fn open_no_link(_: &Path, _: bool) -> std::io::Result<File> {
 }
 
 impl Store {
-    /// Takes the tier's lock and removes the staged records a killed run left (ADR 0050 point
-    /// 2). Another run holding the lock, or anything but a regular file at the lock's name, is
-    /// a usage error; any other failure of the lock is an error. Both come before any request.
+    /// Takes the tier's lock (another holder, or no regular file at its name: a usage error) and
+    /// removes the staged records a killed run left (ADR 0050 point 2).
     pub fn open(cache: &Path, tier: &str) -> Result<Self, Error> {
         let dir = crate::sub_dir(&crate::sub_dir(cache, "build")?, tier)?;
         let kept = crate::sub_dir(cache, tier)?;
@@ -269,9 +264,8 @@ impl Store {
         std::fs::rename(&staged, &path).map_err(fail)
     }
 
-    /// Keeps a member's decoded bytes as `fetch` keeps a file (specs/tooling/corpus.md item 6):
-    /// a `.part` file created new, checked for size and blob id, then renamed. A verified file
-    /// already there is kept as it is.
+    /// Keeps a member's decoded bytes as `fetch` keeps a file (item 6: a new `.part` file,
+    /// checked for size and blob id, renamed), or the verified file already there.
     pub fn keep(&self, blob: &str, bytes: &[u8]) -> Result<(), String> {
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let e = Entry {

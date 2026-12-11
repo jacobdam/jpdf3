@@ -208,10 +208,8 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
    must not be under the repository root, and no ancestor may contain `.git`. Otherwise it is
    a usage error. The tier directory (`<cache>/<tier>`), `<cache>/git`, and for `build`
    `<cache>/build` and `<cache>/build/<tier>` (item 10, Records) are created and must
-   canonicalize to themselves (a symlink there is a usage error). The cache path is therefore
-   canonical, which macOS's no-link open of a record needs (item 10). `build` keeps every
-   member it reads in `<cache>/<tier>/`, so on the machine that built a tier `fetch <tier>`
-   finds its archive rows there (item 10, Kept files).
+   canonicalize to themselves (a symlink there is a usage error), so the cache path is
+   canonical, which macOS's no-link open of a record needs (item 10).
    A `$HOME` that is itself a git working tree (a dotfiles repository) therefore refuses the
    default cache; pass `--cache` or set `JPDF_CORPUS_CACHE`. Interrupted runs may leave
    `*.part` files; they are never read (the bench reads `*.pdf` only).
@@ -328,45 +326,32 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
      `source <name> <base> files=<rows kept after the dedupe>` + `Counts::header_tail`; the
      merge (item 3's dedupe by blob id, git sources first, then GovDocs1, then SafeDocs) drops a
      repeat, and `sampled=` counts members before it.
-   - **Records** (`tools/corpus/src/resume.rs`, ADR 0050 points 1, 2, 6 and 7): one per
-     sampled archive in `<cache>/build/<tier>/`, named `<git blob id of the archive URL>.rec`,
-     always used: there is no mode without them. Its text is the line
-     `jpdf-corpus archive record 1`, then `url<TAB>length<TAB>end_blob` (the pin as this run
-     planned it), then per planned member in directory order
-     `name<TAB>local header offset<TAB>data offset<TAB>blob id`, every line ending with a
-     newline. It is written staged (`<blob id of the URL>.<pid>.<n>.tmp`, `create_new`, synced) and renamed
-     into place. It is read as hostile input: opened with no link followed at its name
-     (macOS: `O_NOFOLLOW_ANY` from `jpdf_fsio::NO_LINK_FLAGS`, no link at any component, which
-     holds since the cache path is canonical, item 7; Linux: `O_NOFOLLOW`, the last component),
-     with `jpdf_fsio::OPEN_FLAGS` (non-blocking), the handle a regular file, at most 32 MiB
-     (read to the cap + 1), UTF-8, parsed strictly (the first line exact; exactly 3 and 4
-     tab-separated fields; no empty field and no control character; offsets `0` or decimal
-     with no leading zero; blob ids 40 lowercase hex digits). **The skip check:** a record is
-     used to skip its archive when it passes that read and its URL, its pin and its members'
-     names and local header offsets, in order, equal this run's plan; a run that doesn't
-     publish checks no more. **The publish check**, once every archive has a record, on every
-     record, those this run wrote included (`resume::check`, the only maker of the
-     `resume::Checked` the rows come from): each member's kept file passes `fetch`'s
-     verification (a regular file opened non-blocking, of the member's size, with the record's
-     blob id) and its CRC-32 equals the pinned central directory's; then each member's local
-     header is read again from the host (one ranged read each, up to `jobs` archives at once,
-     item 9's `member`) and must give the record's data offset. A record that fails the skip
-     or the publish check is not an error: the run prints
-     `record not used: <archive URL>: <reason>`, deletes it (whatever is at its name: a file, a
-     link, a FIFO, a directory) and reads that archive again, under the same deadline; an
-     archive whose record fails the publish check again after this run read it again fails the
-     build (the host changed it while the run read it). Each round prints
-     `archives: <planned> planned, <n> to read (<m> members)` and `archive read: <URL>` per
-     archive it reads. With `--repin`, the pins a run checks records against are the host's,
-     so an archive the host changed since its record was written is read again and the pins
-     written are the ones every used record matches.
-   - **Lock:** a run holds an exclusive lock (`File::try_lock`, dropped by the OS when the
-     process ends) on `<cache>/build/<tier>/lock`, opened (made when missing) with the
-     records' flags. Another run holding it is a usage error; a link, a FIFO, a directory or
-     anything else not a regular file at its name is a usage error (`<path>: not a regular file;
-     remove it`), without blocking; any other failure is an error; all before any request.
-     Holding it, the run removes every name in `<cache>/build/<tier>/` ending `.tmp` (staged
-     records a killed run left), which no run reads.
+   - **Records** (`tools/corpus/src/resume.rs`, ADR 0050 points 1, 2, 6 and 7), always used:
+     one per sampled archive, `<cache>/build/<tier>/<git blob id of its URL>.rec`, holding the
+     line `jpdf-corpus archive record 1`, `url<TAB>length<TAB>end_blob` (this run's pin), then
+     per planned member `name<TAB>local header offset<TAB>data offset<TAB>blob id`, each line
+     ending with a newline; staged as `<id>.<pid>.<n>.tmp` (`create_new`, synced), then renamed.
+     Read as hostile input: opened with no link at its name (macOS `O_NOFOLLOW_ANY` from
+     `jpdf_fsio::NO_LINK_FLAGS`, no link at any component, which holds since the cache path is
+     canonical, item 7; Linux `O_NOFOLLOW`, the last component) and `jpdf_fsio::OPEN_FLAGS`, a
+     regular-file handle, at most 32 MiB (read to the cap + 1), UTF-8, parsed strictly (exact
+     first line; exactly 3 and 4 tab-separated fields, none empty or holding a control
+     character; offsets `0` or decimal with no leading zero; blob ids 40 lowercase hex digits).
+     **Skip check:** a record whose URL, pin and members' names and header offsets, in order,
+     equal this run's plan skips its archive. **Publish check**, once every archive has a
+     record, on every record, this run's own included (`resume::check`, the only maker of the
+     `resume::Checked` the rows come from): each kept file passes `fetch`'s verification (a
+     regular file, the member's size, the record's blob id) and the pinned CRC-32, and each
+     local header, read again (one ranged read, item 9's `member`), gives the record's data
+     offset. A record that fails either check is no error: the run prints `record not used:
+     <archive URL>: <reason>`, deletes whatever is at its name and reads the archive again
+     under the same deadline; a second failure of a record this run wrote fails the build.
+     Each round prints `archives: <planned> planned, <n> to read (<m> members)` and `archive
+     read: <URL>` per archive. With `--repin` records are checked against the host's pins.
+   - **Lock:** `<cache>/build/<tier>/lock`, opened (made when missing) with the records' flags
+     and held with `File::try_lock` (the OS drops it with the process). Another holder, or
+     anything but a regular file at its name, is a usage error without blocking; any other
+     failure an error; all before any request. The holder removes every `*.tmp` name there.
    - **Kept files** (ADR 0050 point 3): each member's decoded bytes go to
      `<cache>/<tier>/<blob id>.pdf` as `fetch` writes a file (item 6: a `.part` created new,
      checked for size and blob id, renamed); a verified file already there is kept. It also
@@ -501,13 +486,10 @@ Not applicable (development tool).
   `build: <pins file>: not UTF-8`, or the repository-input read's error as for a manifest.
   The URL and the measured length and blob id come from the code and the host; none is a
   byte of the pins file (ADR 0044 clause 4). Records (item 10): `build: <archive URL>: its
-  record failed the publish check after this run read it again`, `build: <archive URL>:
-  <member name>: writing its record: <OS error>` or `keeping <path>: <problem>`, and
-  `build: <record path>: removing it: <OS error>`, exit 1; a record not used is not an error
-  (`record not used: <archive URL>: <reason>` on stderr, the reason from the read, the parse,
-  the plan comparison or the publish check, `resume.rs`). The lock: `<lock path>: another build of <tier> holds the
-  lock` or `<lock path>: not a regular file; remove it (one build per tier at a time)`, exit 2;
-  `<lock path>: <OS error>`, exit 1. Outputs (item 5): `build: <path>: a symbolic link`,
+  record failed the publish check after this run read it again`, or a failed record write,
+  kept-file write or removal (`writing its record`, `keeping <path>`, `removing it`), exit 1.
+  The lock: `<lock path>: another build of <tier> holds the lock` or `<lock path>: not a
+  regular file; remove it (one build per tier at a time)`, exit 2; its OS error, exit 1. Outputs (item 5): `build: <path>: a symbolic link`,
   `not a directory` or `not a regular file`, each followed by `; outputs are written only
   through plain directories (ADR 0044 clause 3)`, or `<path>: <OS error>` for a failed check,
   stage or rename; after a failed pins rename, `; the previous manifest was not written back
@@ -653,9 +635,8 @@ macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 `build regress` from a warm git cache: a few seconds for the git sources (fsck of ~500 MB of
 packs), then the archive sample, bound by the network: on an empty cache every sampled member
 is read (about 15 300 members; the build of 2026-12-08 with `--jobs 16` took 86 minutes, and
-its manifest was byte for byte the one PR #1046's build wrote on 2026-12-07). A run with every
-record in place reads no member but every local header again (one ranged read each) and
-every kept file locally; ADR 0050 task 2 (#1216) measures both on the Mac mini. `fetch regress`:
+its manifest was byte for byte the one PR #1046's build wrote on 2026-12-07). With every record
+in place a run reads each local header and kept file again (#1216 measures it). `fetch regress`:
 bound by the network; 5 250 files, 438 MB at the part-1 pins (about 4 minutes with
 `--jobs 16` on a home connection).
 
@@ -789,34 +770,24 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - cache rules: inside the repository (also via `..`, nothing created), inside another git
   working tree, through a symlinked root, a symlinked tier directory, precedence;
 - CLI parsing: usage errors (exit 2), unknown tier.
-- records and resumed runs (`resume_tests.rs`, ADR 0050 Verification; the archive tests'
-  in-memory host, three archives of two, one and one members, one job, a clock counting member
-  data reads): (a) stopped before archive 0, 1 and 2 (deadline at 0, 2 and 3 reads), the next
-  run publishes one uninterrupted run's manifest and pins and reads exactly the archives the
-  first left, and after a full run `fetch` on the same cache finds all 4 archive rows cached
-  and downloads none (`a_run_stopped_at_each_archive_boundary_resumes_to_one_runs_output`; a
-  `wide` shard's, through its build entry, is #1386's); (b) a deadline after the first member: archive
-  0's second member is still read, only its record is written, exit partial (1 of 3); archive
-  1's first member, claimed after 2 reads, starts with the deadline at 3 and not at 2
-  (`a_deadline_finishes_started_archives_and_starts_none_at_it`); (c) each record not used
-  makes only its archive be read again, prints one `record not used:` line naming it with the
-  case's reason and one `archive read:` line, and leaves the output one run's; the fifteen
-  cases are the parse's, the plan comparison's, a link, a FIFO, a directory, and each kept-file
-  check's (the last only the CRC-32 check catches); a record left as it was makes no archive be
-  read (`a_record_not_used_is_read_again`); a record of exactly 32 MiB
-  is read (refused by its first line) and one byte more is refused for its size
-  (`a_record_over_the_cap_is_refused_and_one_at_it_is_read`); a local header whose extra field
-  the host grew by 4 bytes taken from a gap before the directory (same directory, same pins)
-  sends its archive back and the run publishes the new data offset, as one run on the changed
-  host does (`a_local_header_changed_on_the_host_sends_its_archive_back`); (d) a member read that
-  fails in the third archive fails the run with its error after printing all three as read,
-  the first two records stay, and the next run prints only the third as read, no record not
-  used, and reads only it (`a_failure_keeps_the_finished_archives`); (e) `--repin` with the
-  host changing archive 1 between runs reads only it and writes the new pins
-  (`repin_reads_again_only_the_archive_the_host_changed`); (f) a second store of a tier is
-  refused while the first lives and another tier is free; a link, a dangling link, a FIFO and a
-  directory at the lock's name are usage errors; a staged `.tmp` name is removed and `x.rec` and
-  `x.tmpl` stay (`one_run_per_tier_and_staged_records_are_removed`).
+- records and resumed runs (`resume_tests.rs`, ADR 0050 Verification; three archives of two,
+  one and one members served from memory, one job, a clock counting member data reads; each
+  test's doc comment lists its cases): (a) stopped before each archive, the next run publishes
+  one run's manifest and pins reading only the archives left, and `fetch` on a built cache
+  downloads nothing (`a_run_stopped_at_each_archive_boundary_resumes_to_one_runs_output`; a
+  `wide` shard through its build entry is #1386's); (b) a started archive finishes past the
+  deadline, and an archive's first member starts one read before it and not at it
+  (`a_deadline_finishes_started_archives_and_starts_none_at_it`); (c) each of fifteen spoiled
+  records or kept files makes only its archive be read again, with one `record not used:` line
+  giving its reason and one `archive read:` line (`a_record_not_used_is_read_again`); a record of
+  32 MiB is read and one byte more refused (`a_record_over_the_cap_is_refused_and_one_at_it_is_read`);
+  a local header grown on the host with the same directory sends its archive back, and a host
+  that flips it at each read fails the build after the second read
+  (`a_local_header_changed_on_the_host_sends_its_archive_back`); (d) a failure in the third
+  archive keeps the first two records and the next run reads only the third, as its printed
+  lines say (`a_failure_keeps_the_finished_archives`); (e) `--repin` reads again only the archive
+  the host changed (`repin_reads_again_only_the_archive_the_host_changed`); (f) the lock and the
+  staged names (`one_run_per_tier_and_staged_records_are_removed`).
 - archive sample's member reads (`archive_tests.rs`): two archives read end to end (a stored
   and a deflated member's rows with their exact URLs, every request logged: per member its
   44-byte local header and its data, nothing for the members left out; the header line; a

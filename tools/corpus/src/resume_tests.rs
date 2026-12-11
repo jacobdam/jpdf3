@@ -420,17 +420,51 @@ fn a_local_header_changed_on_the_host_sends_its_archive_back() {
         &gap[add(cd, 4)..],
         "same directory and end"
     );
-    s.files.insert(url("001"), gap);
+    s.files.insert(url("001"), gap.clone());
     let c = Cache::new("extra", "regress");
     let before = published(run(&s, &c, None, None).unwrap());
     assert!(before.0.contains("001/000010.pdf;data=44;"), "{}", before.0);
-    s.files.insert(url("001"), extra);
+    s.files.insert(url("001"), extra.clone());
     let want = one_run(&s);
     assert!(want.0.contains("001/000010.pdf;data=48;"), "{}", want.0);
     assert_eq!(want.1, before.1, "same pins");
     clear(&s);
     assert_eq!(published(run(&s, &c, None, None).unwrap()), want);
     assert_eq!(read_archives_of(&s), [url("001")]);
+    // A host that serves the other version at each read of that local header: the archive is
+    // read twice in the run, and its second record failing the check fails the build.
+    let flip = Flip(&s, AtomicUsize::new(0), [gap, extra]);
+    let c = Cache::new("flip", "regress");
+    let e = sample(&flip, &[source(3)], None, 1, &c.store(), None).unwrap_err();
+    let want = format!(
+        "{}: its record failed the publish check after this run",
+        url("001")
+    );
+    assert!(e.to_string().contains(&want), "{e}");
+}
+
+/// Serves `.0`, except `001.zip`, answered from the two versions in `.2` in turn, switching at
+/// each read of its local header (offset 0).
+struct Flip<'a>(&'a Served, AtomicUsize, [Vec<u8>; 2]);
+
+impl Ranges for Flip<'_> {
+    fn length(&self, url: &str) -> Result<u64, String> {
+        self.0.length(url)
+    }
+
+    fn read(&self, u: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
+        if u != url("001") {
+            return self.0.read(u, start, len);
+        }
+        // A header read takes the next version; the data read after it, the same one.
+        let side = if start == 0 && len == 44 {
+            self.1.fetch_add(1, Ordering::SeqCst)
+        } else {
+            self.1.load(Ordering::SeqCst).saturating_sub(1)
+        };
+        let f = &self.2[side % 2];
+        Ok(f[n(start)..add(n(start), n(len))].to_vec())
+    }
 }
 
 /// (f) The lock: a second store of the same tier is refused while the first lives (and
