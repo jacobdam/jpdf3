@@ -301,13 +301,12 @@ fn data_length_must_cover_the_records() {
     // The judge's smoke run of PR #1371 (pdf.js issue18986.pdf): a `/Length` of the records
     // alone, followed by regular bytes, not `endstream`, so the data runs to `endstream`
     // (`StreamLengthRecovered`). The engine table has no such row, so it stays malformed and the
-    // file is rebuilt, as before #1025; with a `/Length` over the same bytes it is read (above).
-    let recovered = |extra: &[u8]| {
+    // file is rebuilt, as before #1025. Also a `/Length` past the bytes (no `endstream` there)
+    // and none (R4.1). Each near miss, the same bytes with a `/Length` over them, is read.
+    let recovered = |extra: &[u8], length: Option<usize>| {
         let file = with(Some(extra), 0);
-        let (declared, spans) = (
-            format!("/Length {}", 3 * 6 + extra.len()),
-            format!("/Length {}", 3 * 6),
-        );
+        let declared = format!("/Length {}", 3 * 6 + extra.len());
+        let spans = length.map_or_else(String::new, |n| format!("/Length {n}"));
         let at = file
             .windows(declared.len())
             .position(|w| w == declared.as_bytes())
@@ -319,21 +318,29 @@ fn data_length_must_cover_the_records() {
         out
     };
     for extra in ["XXXX", "X", "XXXXXX"] {
-        let file = recovered(extra.as_bytes());
-        assert_bad(&file, "cross-reference stream data too long", extra);
-        let doc = parse(&file).expect("rebuilt");
-        assert!(matches!(value(&doc, 1), Ok(Object::Dict(_))), "{extra}");
-        assert!(doc.recovery().rebuild().is_some(), "{extra}");
-        assert!(
-            !doc.recovery()
-                .tolerances()
-                .contains(Tolerance::XrefStreamDataLong),
+        assert_eq!(
+            read(&with(Some(extra.as_bytes()), 0)),
+            (objects.clone(), long),
             "{extra}"
         );
+        for length in [Some(3 * 6), Some(30), None] {
+            let case = format!("{extra} {length:?}");
+            let file = recovered(extra.as_bytes(), length);
+            assert_bad(&file, "cross-reference stream data too long", &case);
+            let doc = parse(&file).expect("rebuilt");
+            assert!(matches!(value(&doc, 1), Ok(Object::Dict(_))), "{case}");
+            assert!(doc.recovery().rebuild().is_some(), "{case}");
+            assert!(
+                !doc.recovery()
+                    .tolerances()
+                    .contains(Tolerance::XrefStreamDataLong),
+                "{case}"
+            );
+        }
     }
-    // The near miss: the same file with white space as its extra bytes is read by its
-    // `/Length` (white space before `endstream`), so nothing is over.
-    let spaced = recovered(b"    ");
+    // The near miss of the shape: white space as the extra bytes is read by its `/Length`
+    // (white space before `endstream`), so nothing is over.
+    let spaced = recovered(b"    ", Some(3 * 6));
     assert_eq!(read(&spaced), (objects.clone(), Recovery::default()));
     // S1.1 of PR #1371: with a subsection of count 0, or none, the engines split on bytes
     // over (qpdf reconstructs), so they stay malformed; at the exact length the file reads as

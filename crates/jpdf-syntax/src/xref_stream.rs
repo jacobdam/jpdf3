@@ -186,8 +186,9 @@ pub(crate) fn read_entries(
         // reconstructs and mutool reads the records, so it stays malformed (P14; #1025,
         // crates/jpdf-cos/tests/engines/xref_stream_long.tsv). The table measured data that a
         // `/Length` spans (step 2 of `stream::read_body`) alone; data that the `endstream`
-        // search found (`StreamLengthRecovered`: a `/Length` not followed by `endstream`) is
-        // unmeasured, so it stays malformed too, as before #1025.
+        // search found (`StreamLengthRecovered`: a `/Length` missing, not an integer, negative,
+        // past the end of the file or not followed by `endstream`) is unmeasured, so it stays
+        // malformed too, as before #1025.
         let length_spans = matches!(budget.get(dict, b"Length"),
             Some(Object::Integer(n)) if usize::try_from(*n).ok() == Some(body.len()));
         if !every_counted || !length_spans {
