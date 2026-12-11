@@ -228,7 +228,7 @@ fn label(obj: &Object) -> Option<&'static str> {
 /// page count (`x`: the walk fails), and the report.
 fn jpdf(data: &[u8]) -> Result<(String, String, Recovery), SyntaxError> {
     let limits = Limits::default();
-    let doc = XrefDocument::parse(data, &limits)?;
+    let doc = XrefDocument::parse(data, &limits, Box::new(jpdf_syntax::NoDecoder))?;
     let mut entries = Vec::new();
     for num in 1..=8u32 {
         let obj = doc.resolve(ObjRef { num, generation: 0 })?;

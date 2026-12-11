@@ -157,7 +157,8 @@ fn check_file(object: &str, value: &Cos, layout: &Layout) -> Result<(), String> 
         return Err("header".into());
     }
     check_xref(&file, layout.objects.len())?;
-    let doc = XrefDocument::parse(&file, &Limits::default()).map_err(|e| e.to_string())?;
+    let doc = XrefDocument::parse(&file, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     let num = u32::try_from(layout.sample).map_err(|e| e.to_string())?;
     let read = doc
         .resolve(ObjRef { num, generation: 0 })
@@ -268,7 +269,7 @@ fn seeds_are_chunk_inputs_of_minimal_and_full_samples() {
         assert!(bytes.len() <= MAX_SEED_BYTES, "{name}");
         // The template wraps it in a file whose xref table is right and whose root resolves.
         let file = jpdf_testgen::from_fuzz_chunks(bytes);
-        let doc = XrefDocument::parse(&file, &Limits::default())
+        let doc = XrefDocument::parse(&file, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let root = doc.trailer().get(b"Root").and_then(Object::as_ref);
         assert!(root.is_some_and(|r| doc.resolve(r).is_ok()), "{name}");

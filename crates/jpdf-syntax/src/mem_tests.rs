@@ -112,7 +112,7 @@ fn file(bodies: &[&[u8]]) -> Vec<u8> {
 
 /// Opens `data` and resolves objects 1 to `n`.
 fn open_and_resolve(data: &[u8], n: u32) -> Result<Vec<Arc<Object>>, SyntaxError> {
-    let doc = XrefDocument::parse(data, &Limits::default())?;
+    let doc = XrefDocument::parse(data, &Limits::default(), Box::new(crate::NoDecoder))?;
     (1..=n).map(|i| doc.resolve(obj(i))).collect()
 }
 
@@ -128,7 +128,7 @@ fn open_and_resolve_in(
     gauge.set_room(usize::MAX);
     let bytes = FileBytes::whole(data, &Limits::default())?;
     gauge.set_room(room);
-    let doc = XrefDocument::parse_bytes(bytes, &Limits::default())?;
+    let doc = XrefDocument::parse_bytes(bytes, &Limits::default(), Box::new(crate::NoDecoder))?;
     (1..=n).map(|i| doc.resolve(obj(i))).collect()
 }
 
@@ -341,7 +341,7 @@ fn a_refusal_at_any_check_is_the_memory_limit() {
     let (data, n) = every_site();
     let total = reads_for(gauge, &data, n);
     gauge.set_room(usize::MAX);
-    let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap();
     let want: Vec<Object> = (1..=n)
         .map(|i| (*doc.resolve(obj(i)).unwrap()).clone())
         .collect();
@@ -352,7 +352,7 @@ fn a_refusal_at_any_check_is_the_memory_limit() {
     assert!(total > 100, "{total} reads");
     for k in 0..total {
         gauge.refuse_only(k);
-        let doc = match XrefDocument::parse(&data, &Limits::default()) {
+        let doc = match XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)) {
             Ok(doc) => doc,
             Err(e) => {
                 assert_eq!(e, MEMORY, "refused read {k}, open");
@@ -432,7 +432,9 @@ fn charges_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
 #[test]
 fn every_allocation_site_is_a_charge() {
     let data = file(&[b"<< /A (b) >>"]);
-    let (doc, n) = charges_of(|| XrefDocument::parse(&data, &Limits::default()).unwrap());
+    let (doc, n) = charges_of(|| {
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap()
+    });
     // The store's one chunk (`FileBytes::whole`): sized, extended, its `Arc`, inserted; 1 section offset
     // (`visited`); 1 section token start (`starts`, #1141); 2 xref entries; the trailer
     // `<< /Size 2 /Root 1 0 R >>`: 4 + 4 name bytes and 2 entries; 1 section span; 2 kept
@@ -450,7 +452,8 @@ fn every_allocation_site_is_a_charge() {
     assert_eq!(charges_of(|| doc.resolve(obj(0)).unwrap()).1, 1, "free");
     assert_eq!(charges_of(|| doc.resolve(obj(9)).unwrap()).1, 1, "missing");
     let gen_data = file(&[b"null"]);
-    let gen_doc = XrefDocument::parse(&gen_data, &Limits::default()).unwrap();
+    let gen_doc =
+        XrefDocument::parse(&gen_data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap();
     let other_gen = ObjRef {
         num: 1,
         generation: 1,
@@ -512,9 +515,10 @@ fn a_refused_resolve_records_no_span() {
         format!("trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
     );
     gauge.set_room(usize::MAX);
-    let fresh = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    let fresh = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap();
     assert_eq!(fresh.resolve(obj(2)).as_deref(), Ok(&Object::Bool(true)));
-    let control = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    let control =
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap();
     assert!(control.resolve(obj(1)).is_ok());
     assert!(
         matches!(control.resolve(obj(2)), Err(SyntaxError::Malformed { .. })),
@@ -523,7 +527,8 @@ fn a_refused_resolve_records_no_span() {
     let mut refused = 0;
     for k in 0.. {
         gauge.set_room(usize::MAX);
-        let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+        let doc =
+            XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap();
         gauge.refuse_only(k);
         if doc.resolve(obj(1)).is_ok() {
             break;
@@ -565,10 +570,11 @@ fn a_retry_overlaps_a_span_recorded_before_its_refused_attempt() {
         other => panic!("expected the overlap, got {other:?}"),
     };
     gauge.set_room(usize::MAX);
-    let control = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    let control =
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap();
     assert_eq!(control.resolve(obj(2)).as_deref(), Ok(&Object::Bool(true)));
     overlap(control.resolve(obj(1)));
-    let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).unwrap();
     assert_eq!(doc.resolve(obj(2)).as_deref(), Ok(&Object::Bool(true)));
     gauge.refuse_only(0);
     assert_eq!(
@@ -712,12 +718,12 @@ fn a_retry_pays_the_per_document_budgets_again() {
             ..Limits::default()
         };
         gauge.set_room(usize::MAX);
-        let twin = XrefDocument::parse(&data, &limits).unwrap();
+        let twin = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).unwrap();
         gauge.set_room(usize::MAX);
         assert_eq!(twin.resolve(obj(1)).as_deref(), Ok(&Object::Bool(true)));
         // The resolve's last read is its cache entry's admission.
         let last = gauge.reads().saturating_sub(1);
-        let doc = XrefDocument::parse(&data, &limits).unwrap();
+        let doc = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).unwrap();
         gauge.refuse_only(last);
         assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY), "limit {max}");
         assert_eq!(doc.retained_bytes(), 0, "nothing cached, limit {max}");
@@ -761,13 +767,13 @@ fn a_retry_needs_the_refused_bytes_in_the_lexing_budget() {
             ..Limits::default()
         };
         gauge.set_room(usize::MAX);
-        let twin = XrefDocument::parse(&data, &limits).unwrap();
+        let twin = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).unwrap();
         let opened = twin.read_state().0;
         gauge.set_room(usize::MAX);
         assert!(twin.resolve(obj(1)).is_ok());
         let last = gauge.reads().saturating_sub(1);
         assert_eq!((opened, twin.read_state().0), (73, 85), "slack {slack}");
-        let doc = XrefDocument::parse(&data, &limits).unwrap();
+        let doc = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).unwrap();
         gauge.refuse_only(last);
         assert_eq!(
             doc.resolve(obj(1)).map(|_| ()),
@@ -808,7 +814,8 @@ fn the_xref_stream_read_propagates_a_refusal() {
     );
     for data in [&stream, &hybrid] {
         gauge.set_room(usize::MAX);
-        let doc = XrefDocument::parse(data, &Limits::default()).expect("opens");
+        let doc = XrefDocument::parse(data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("opens");
         assert!(doc.recovery().is_intact(), "the stream was read");
         drop(doc);
         let total = gauge.reads();
@@ -816,7 +823,8 @@ fn the_xref_stream_read_propagates_a_refusal() {
         for k in 0..total {
             gauge.refuse_only(k);
             assert_eq!(
-                XrefDocument::parse(data, &Limits::default()).map(|_| ()),
+                XrefDocument::parse(data, &Limits::default(), Box::new(crate::NoDecoder))
+                    .map(|_| ()),
                 Err(MEMORY),
                 "read {k} refused"
             );
@@ -833,7 +841,11 @@ fn the_xref_stream_read_propagates_a_refusal() {
 #[test]
 fn the_encrypted_open_propagates_a_refusal() {
     let gauge = fake();
-    let open = |data: &[u8]| match XrefDocument::open(data, &Limits::default()) {
+    let open = |data: &[u8]| match XrefDocument::open(
+        data,
+        &Limits::default(),
+        Box::new(crate::NoDecoder),
+    ) {
         Ok(Opened::Encrypted(doc)) => Ok(doc.exempt().count()),
         Ok(Opened::Plain(_)) => Ok(0),
         Err(e) => Err(e),
@@ -905,7 +917,8 @@ fn the_compressed_resolve_propagates_a_refusal() {
         generation: 0,
     };
     gauge.set_room(usize::MAX);
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let doc =
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).expect("opens");
     let opened = gauge.reads();
     let spans = doc.read_state().1;
     doc.resolve(four).expect("resolves");
@@ -917,7 +930,8 @@ fn the_compressed_resolve_propagates_a_refusal() {
     );
     for k in opened..total {
         gauge.refuse_only(k);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("opens");
         assert_eq!(
             doc.resolve(four).map(|_| ()),
             Err(MEMORY),

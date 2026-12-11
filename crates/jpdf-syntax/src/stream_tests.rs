@@ -40,7 +40,8 @@ fn stream_body(dict: &str, eol: &str, before: &str) -> Vec<u8> {
 
 /// Resolves object 1 of `data` and returns its stream's dictionary and data bytes.
 fn read(data: &[u8], num: u32) -> Result<(Stream, Vec<u8>), SyntaxError> {
-    let doc = XrefDocument::parse(data, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(data, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     let value = doc.resolve(obj(num))?;
     let Some(stream) = value.as_stream() else {
         panic!("not a stream: {value:?}");
@@ -201,7 +202,8 @@ fn an_indirect_length_is_used_when_it_is_an_integer() {
     body.extend(&data);
     body.extend(b"\nendstream");
     let f = file(&[&body, data.len().to_string().as_bytes()]);
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     let value = doc.resolve(obj(1)).expect("resolves");
     let stream = value.as_stream().expect("stream");
     // The search would have stopped at the `endstream` inside the data.
@@ -215,7 +217,8 @@ fn an_indirect_length_is_used_when_it_is_an_integer() {
     );
 
     // A cached length is used too: resolve the length first, then the stream.
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     doc.resolve(obj(2)).expect("resolves");
     let value = doc.resolve(obj(1)).expect("resolves");
     assert_eq!(
@@ -255,7 +258,8 @@ fn lengths_that_name_streams_do_not_recurse() {
     let b = stream_body("/Length 1 0 R", "\n", "\n");
     let f = file(&[&a, &b]);
     for order in [[1, 2], [2, 1]] {
-        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         for num in order {
             let value = doc.resolve(obj(num)).expect("resolves");
             assert_eq!(
@@ -267,7 +271,8 @@ fn lengths_that_name_streams_do_not_recurse() {
         }
     }
     // A length that names a stream is unusable even when that stream is already cached.
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     doc.resolve(obj(2)).expect("resolves");
     let value = doc.resolve(obj(1)).expect("resolves");
     assert_eq!(
@@ -298,10 +303,11 @@ fn a_stream_without_endstream_is_malformed() {
         );
         // The search reads to the end of the file: a budget of exactly what it charged still
         // answers `Malformed`; one byte less is the budget's error.
-        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         let malformed = doc.resolve(obj(1)).map(|_| ());
         let total = doc.read_state().0;
-        let parsed = XrefDocument::parse(&f, &Limits::default())
+        let parsed = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
             .expect("parses")
             .read_state()
             .0;
@@ -317,9 +323,15 @@ fn a_stream_without_endstream_is_malformed() {
             lex_budget_slack: slack,
             ..Limits::default()
         };
-        let at = XrefDocument::parse(&f, &limits(total)).expect("parses");
+        let at =
+            XrefDocument::parse(&f, &limits(total), Box::new(crate::NoDecoder)).expect("parses");
         assert_eq!(at.resolve(obj(1)).map(|_| ()), malformed, "{dict}");
-        let under = XrefDocument::parse(&f, &limits(total.saturating_sub(1))).expect("parses");
+        let under = XrefDocument::parse(
+            &f,
+            &limits(total.saturating_sub(1)),
+            Box::new(crate::NoDecoder),
+        )
+        .expect("parses");
         assert_eq!(
             under.resolve(obj(1)).map(|_| ()),
             Err(SyntaxError::LimitExceeded("bytes lexed per job")),
@@ -345,7 +357,8 @@ fn only_a_dictionary_followed_by_the_stream_keyword_is_a_stream() {
     ];
     for (body, is_stream) in cases {
         let f = file(&[body]);
-        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         let value = doc.resolve(obj(1)).expect("resolves");
         assert_eq!(
             value.as_stream().is_some(),
@@ -379,7 +392,8 @@ fn an_object_inside_stream_data_overlaps_the_stream() {
             offset: at,
         })
     };
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     let value = doc.resolve(obj(1)).expect("resolves");
     assert_eq!(
         doc.stream_data(value.as_stream().expect("stream"))
@@ -388,7 +402,8 @@ fn an_object_inside_stream_data_overlaps_the_stream() {
         25
     );
     assert_eq!(doc.resolve(obj(2)).map(|_| ()), overlap(two));
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     doc.resolve(obj(2)).expect("resolves");
     assert_eq!(doc.resolve(obj(1)).map(|_| ()), overlap(one));
 }
@@ -413,7 +428,8 @@ fn stream_reads_are_inside_the_lexing_budget() {
     ];
     let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
     for (name, f) in &files {
-        let doc = XrefDocument::parse(f, &Limits::default()).expect("parses");
+        let doc =
+            XrefDocument::parse(f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
         let value = doc.resolve(obj(1)).expect("resolves");
         assert_eq!(
             (&*doc
@@ -423,7 +439,7 @@ fn stream_reads_are_inside_the_lexing_budget() {
             "{name}"
         );
         let total = doc.read_state().0;
-        let parsed = XrefDocument::parse(f, &Limits::default())
+        let parsed = XrefDocument::parse(f, &Limits::default(), Box::new(crate::NoDecoder))
             .expect("parses")
             .read_state()
             .0;
@@ -441,9 +457,15 @@ fn stream_reads_are_inside_the_lexing_budget() {
             lex_budget_slack: slack,
             ..Limits::default()
         };
-        let at = XrefDocument::parse(f, &limits(total)).expect("parses");
+        let at =
+            XrefDocument::parse(f, &limits(total), Box::new(crate::NoDecoder)).expect("parses");
         assert_eq!(at.resolve(obj(1)), Ok(value), "{name}");
-        let under = XrefDocument::parse(f, &limits(total.saturating_sub(1))).expect("parses");
+        let under = XrefDocument::parse(
+            f,
+            &limits(total.saturating_sub(1)),
+            Box::new(crate::NoDecoder),
+        )
+        .expect("parses");
         assert_eq!(under.resolve(obj(1)).map(|_| ()), spent, "{name}");
     }
 }
@@ -452,7 +474,8 @@ fn stream_reads_are_inside_the_lexing_budget() {
 #[test]
 fn stream_data_out_of_range_is_empty() {
     let f = file(&[b"<< /Length 0 >>\nstream\nendstream"]);
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     let foreign = |data| Stream {
         dict: crate::Dict::default(),
         data,
@@ -478,7 +501,8 @@ fn stream_data_out_of_range_is_empty() {
 
 /// Bytes one resolve of object 1 charges to the lexing budget.
 fn resolve_charge(f: &[u8]) -> usize {
-    let doc = XrefDocument::parse(f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     let parsed = doc.read_state().0;
     let _ = doc.resolve(obj(1));
     doc.read_state().0.saturating_sub(parsed)
@@ -526,12 +550,13 @@ fn a_missing_marker_is_found_before_the_length_is_read() {
         max_string_bytes_per_parse: 16,
         ..Limits::default()
     };
-    let doc = XrefDocument::parse(&f, &limits).expect("parses");
+    let doc = XrefDocument::parse(&f, &limits, Box::new(crate::NoDecoder)).expect("parses");
     let at = f.windows(6).position(|w| w == b"stream").expect("keyword");
     // With an integer length object, the error is the same either way; that the length was
     // not read shows in the cache, which holds nothing.
     let g = file(&[b"<< /Length 2 0 R >>\nstream(ab)\nendstream", b"4"]);
-    let lazy = XrefDocument::parse(&g, &Limits::default()).expect("parses");
+    let lazy =
+        XrefDocument::parse(&g, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     assert!(lazy.resolve(obj(1)).is_err());
     assert_eq!(lazy.retained_bytes(), 0);
     assert_eq!(
@@ -546,7 +571,7 @@ fn a_missing_marker_is_found_before_the_length_is_read() {
         b"<< /Length 2 0 R >>\nstream\n(ab)\nendstream",
         b"(0123456789abcdefg)",
     ]);
-    let doc = XrefDocument::parse(&f, &limits).expect("parses");
+    let doc = XrefDocument::parse(&f, &limits, Box::new(crate::NoDecoder)).expect("parses");
     assert_eq!(
         doc.resolve(obj(1)).map(|_| ()),
         Err(SyntaxError::LimitExceeded("string bytes in one object"))
@@ -630,14 +655,16 @@ fn a_failed_stream_leaves_its_length_object_unread() {
         .position(|w| w == entry.as_bytes())
         .expect("entry");
     f.splice(at..at.saturating_add(entry.len()), earlier.bytes());
-    let alone = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let alone =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     assert!(alone.resolve(obj(2)).is_ok());
     let want = alone.recovery();
     assert!(
         want.tolerances()
             .contains(crate::Tolerance::OffsetBeforeToken)
     );
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     assert!(matches!(
         doc.resolve(obj(1)),
         Err(SyntaxError::Malformed {
@@ -691,7 +718,8 @@ fn a_repeated_length_is_reported_by_a_resolve_that_succeeds() {
         ),
     ] {
         let f = file(&[&body]);
-        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
         assert_eq!(doc.resolve(obj(1)).is_ok(), resolves);
         assert_eq!(doc.recovery().tolerances(), want);
@@ -761,7 +789,8 @@ fn each_stream_reading_notes_its_kind() {
     ];
     for (name, body, kinds) in cases {
         let f = file(&[&body]);
-        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         assert_eq!(doc.recovery().tolerances(), Tolerances::NONE, "{name}");
         let got = doc.resolve(obj(1)).expect(name);
         let stream = got.as_stream().expect(name);
@@ -810,8 +839,10 @@ fn a_failed_stream_resolve_notes_no_stream_kind() {
             )
             .as_bytes(),
         );
-        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
-        let whole = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
+        let whole = XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         // The control: resolved alone, the stream notes exactly its kinds.
         whole.resolve(obj(1)).expect("resolves");
         assert_eq!(
@@ -833,7 +864,8 @@ fn a_failed_stream_resolve_notes_no_stream_kind() {
     let mut no_end = stream_body("", " \n", "\n");
     no_end.truncate(no_end.len() - b"endstream".len());
     let f = file(&[&no_end]);
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&f, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     let start = f
         .windows(8)
         .position(|w| w == b"stream \n")

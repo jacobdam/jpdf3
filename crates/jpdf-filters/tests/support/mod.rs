@@ -34,7 +34,8 @@ pub fn file(entries: &str, data: &[u8]) -> Vec<u8> {
 pub fn read(entries: &str, data: &[u8]) -> Result<(Vec<u8>, Tolerances), FilterError> {
     let bytes = file(entries, data);
     let limits = Limits::default();
-    let doc = XrefDocument::parse(&bytes, &limits).expect("the file parses");
+    let doc = XrefDocument::parse(&bytes, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .expect("the file parses");
     let object = doc
         .resolve(ObjRef {
             num: 3,
@@ -45,14 +46,8 @@ pub fn read(entries: &str, data: &[u8]) -> Result<(Vec<u8>, Tolerances), FilterE
         panic!("object 3 is not a stream");
     };
     let raw = doc.stream_data(stream).expect("stream data");
-    let mut budget = DecodeBudget::new(&limits);
-    let out = decode(
-        &chain(&stream.dict)?,
-        &raw,
-        &limits,
-        &mut budget,
-        &MinizFlate,
-    )?;
+    let budget = DecodeBudget::new(&limits);
+    let out = decode(&chain(&stream.dict)?, &raw, &limits, &budget, &MinizFlate)?;
     Ok((out.data.into_owned(), out.tolerances))
 }
 

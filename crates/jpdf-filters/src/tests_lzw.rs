@@ -152,8 +152,8 @@ fn lzw_with(
         entries.push(("DecodeParms", Object::Dict(p)));
     }
     let d = dict(entries);
-    let mut budget = DecodeBudget::new(limits);
-    let out = crate::decode(&chain(&d)?, input, limits, &mut budget, &NoFlate)?;
+    let budget = DecodeBudget::new(limits);
+    let out = crate::decode(&chain(&d)?, input, limits, &budget, &NoFlate)?;
     Ok((out.data.into_owned(), budget.remaining()))
 }
 

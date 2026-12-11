@@ -64,7 +64,7 @@ fn the_process_gauge_bounds_the_page_walk_over_cached_objects() {
     jpdf_mem::install(&GAUGE).expect("the only install in this process");
     let data = file();
     let limits = Limits::default();
-    let doc = XrefDocument::parse(&data, &limits).expect("opens");
+    let doc = XrefDocument::parse(&data, &limits, Box::new(jpdf_syntax::NoDecoder)).expect("opens");
     for num in 1..=6 {
         doc.resolve(ObjRef { num, generation: 0 })
             .expect("resolves");

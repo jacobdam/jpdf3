@@ -23,66 +23,14 @@ mod tests_lzw;
 
 use std::borrow::Cow;
 
-use jpdf_syntax::{Cancel, Tolerances};
+use jpdf_syntax::Tolerances;
 use jpdf_traits::{Inflate, Limits};
 
 pub use chain::{ALL_FILTERS, Chain, Filter, MAX_FILTERS, Stage, chain};
 pub use error::FilterError;
-
-/// What is left of one job's decode budget, `Limits::max_decoded_bytes_per_job` (ADR 0046
-/// point 2): every stage's output is charged here before it is allocated (a time bound across many
-/// small bombs, not a memory bound). One per job, kept across the job's [`decode`] calls.
-///
-/// Neither `Copy` nor `Clone`: a copy charged in place of the original would lose the charge.
-///
-/// It also holds the job's cancel signal (ADR 0046 point 7; specs/core/cancel.md): every
-/// stage's budget checkpoint, where the stage reads its cap from the budget before it does any
-/// work, checks the signal first, and a set signal is `FilterError::Cancelled` with nothing
-/// charged for that stage.
-#[derive(Debug)]
-pub struct DecodeBudget {
-    remaining: u64,
-    cancel: Cancel,
-}
-
-impl DecodeBudget {
-    /// A full budget for a job under `limits`, with no cancel signal.
-    pub fn new(limits: &Limits) -> Self {
-        Self::with_cancel(limits, Cancel::never())
-    }
-
-    /// A full budget for a job under `limits` that checks `cancel` at every stage's checkpoint.
-    pub fn with_cancel(limits: &Limits, cancel: Cancel) -> Self {
-        Self {
-            remaining: limits.max_decoded_bytes_per_job,
-            cancel,
-        }
-    }
-
-    /// A stage's budget checkpoint, before it reads its cap: `Cancelled` once the signal is
-    /// set.
-    fn checkpoint(&self) -> Result<(), FilterError> {
-        if self.cancel.is_set() {
-            return Err(FilterError::Cancelled);
-        }
-        Ok(())
-    }
-
-    /// Bytes the document's stages may still produce.
-    pub fn remaining(&self) -> u64 {
-        self.remaining
-    }
-
-    /// Charges `n` bytes a stage produced, or, for a stage that failed, the bound on what it
-    /// produced before failing (specs/core/filters.md, Limits, Per document). Callers keep `n`
-    /// within the stage's cap, and the cap is at most `remaining`, so the charge never
-    /// underflows.
-    fn charge(&mut self, n: usize) {
-        self.remaining = self
-            .remaining
-            .saturating_sub(u64::try_from(n).unwrap_or(u64::MAX));
-    }
-}
+/// The document's decode budget, which jpdf-syntax holds in the document's state (ADR 0049
+/// point 2): [`decode`] charges the one it is handed.
+pub use jpdf_syntax::DecodeBudget;
 
 /// A stream's data after the pipeline: `data` decoded by every stage before the first image
 /// filter, and `rest`, the stages not run (that image filter and every stage after it, with
@@ -137,7 +85,7 @@ pub fn decode<'s, 'd>(
     chain: &Chain<'d>,
     raw: &'s [u8],
     limits: &Limits,
-    budget: &mut DecodeBudget,
+    budget: &DecodeBudget,
     inflate: &dyn Inflate,
 ) -> Result<Decoded<'s, 'd>, FilterError> {
     let mut data = Cow::Borrowed(raw);
@@ -211,11 +159,11 @@ impl<F: FnMut(&[u8], &mut dyn ascii::Sink) -> Result<Tolerances, FilterError>> P
 fn step(
     input: &[u8],
     limits: &Limits,
-    budget: &mut DecodeBudget,
+    budget: &DecodeBudget,
     decoder: &mut impl Pass,
 ) -> Result<(Vec<u8>, Tolerances), FilterError> {
-    budget.checkpoint()?;
-    let cap = limits.decode_limits(budget.remaining).max_output_bytes;
+    checkpoint(budget)?;
+    let cap = limits.decode_limits(budget.remaining()).max_output_bytes;
     let mut count = ascii::Count { n: 0, cap };
     let noted = match decoder(input, &mut count) {
         Ok(noted) => noted,
@@ -236,10 +184,10 @@ fn predicted(
     predictor: &predict::Predictor,
     input: &[u8],
     limits: &Limits,
-    budget: &mut DecodeBudget,
+    budget: &DecodeBudget,
 ) -> Result<Vec<u8>, FilterError> {
-    budget.checkpoint()?;
-    let cap = limits.decode_limits(budget.remaining).max_output_bytes;
+    checkpoint(budget)?;
+    let cap = limits.decode_limits(budget.remaining()).max_output_bytes;
     let mut count = ascii::Count { n: 0, cap };
     if let Err(e) = predictor.count(input, &mut count) {
         return Err(failed(e, &count, limits, budget));
@@ -249,8 +197,17 @@ fn predicted(
     Ok(out)
 }
 
+/// A stage's budget checkpoint, before it reads its cap: `Cancelled` once the budget's signal
+/// is set (ADR 0046 point 7; specs/core/cancel.md).
+fn checkpoint(budget: &DecodeBudget) -> Result<(), FilterError> {
+    if budget.is_cancelled() {
+        return Err(FilterError::Cancelled);
+    }
+    Ok(())
+}
+
 /// Charges `n` counted bytes to `budget`, then allocates them (zeroed, exact capacity).
-fn charge(n: usize, budget: &mut DecodeBudget) -> Result<Vec<u8>, FilterError> {
+fn charge(n: usize, budget: &DecodeBudget) -> Result<Vec<u8>, FilterError> {
     budget.charge(n);
     mem::zeroed(n)
 }
@@ -277,7 +234,7 @@ fn failed(
     e: FilterError,
     count: &ascii::Count,
     limits: &Limits,
-    budget: &mut DecodeBudget,
+    budget: &DecodeBudget,
 ) -> FilterError {
     let (e, work) = if e == ascii::OVER_CAP {
         (over_cap_error(limits, budget), count.cap)
@@ -292,7 +249,7 @@ fn failed(
 /// left (ties included), else the document budget.
 fn over_cap_error(limits: &Limits, budget: &DecodeBudget) -> FilterError {
     let per_stream = u64::try_from(limits.max_decoded_bytes_per_stream).unwrap_or(u64::MAX);
-    if per_stream <= budget.remaining {
+    if per_stream <= budget.remaining() {
         FilterError::LimitExceeded("decoded bytes per stream")
     } else {
         FilterError::LimitExceeded("decoded bytes per job")

@@ -33,7 +33,7 @@ fn least(set: fn(&mut Limits, usize), fits: impl Fn(&Limits) -> bool) -> usize {
 
 /// The read alone, and the walk alone in a job of its own after the read, both fit `l`.
 fn read_and_walk_each_fit(bytes: &[u8], l: &Limits) -> bool {
-    let Ok(mut doc) = XrefDocument::parse(bytes, l) else {
+    let Ok(mut doc) = XrefDocument::parse(bytes, l, Box::new(jpdf_syntax::NoDecoder)) else {
         return false;
     };
     if doc.begin(Operation::new(7)).is_err() {

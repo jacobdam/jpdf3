@@ -373,7 +373,7 @@ fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
         }
         let data = file.as_ref().map_or(&[][..], |(_, d)| d.as_slice());
         let line = row.join(" ");
-        let doc = match XrefDocument::open(data, &limits) {
+        let doc = match XrefDocument::open(data, &limits, Box::new(jpdf_syntax::NoDecoder)) {
             Ok(Opened::Encrypted(doc)) => doc,
             Ok(Opened::Plain(_)) => panic!("{line}: plain"),
             Err(e) => {

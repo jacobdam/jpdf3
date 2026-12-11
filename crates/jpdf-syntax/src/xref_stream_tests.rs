@@ -131,7 +131,7 @@ fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
 }
 
 fn parse(data: &[u8]) -> Result<XrefDocument, SyntaxError> {
-    XrefDocument::parse(data, &Limits::default())
+    XrefDocument::parse(data, &Limits::default(), Box::new(crate::NoDecoder))
 }
 
 /// The chain read's error: since #1032 a `Malformed` one starts the rebuild, whose answer
@@ -148,7 +148,7 @@ fn with_limits(data: &[u8], entries: usize, sections: usize) -> Result<(), Synta
         max_xref_sections: sections,
         ..Limits::default()
     };
-    XrefDocument::parse(data, &l).map(|_| ())
+    XrefDocument::parse(data, &l, Box::new(crate::NoDecoder)).map(|_| ())
 }
 
 fn value(doc: &XrefDocument, num: u32) -> Result<Object, SyntaxError> {
@@ -867,7 +867,7 @@ fn encryption_and_object_streams() {
                 (2, 3, 0),
             ])
         });
-        match XrefDocument::open(&data, &Limits::default()) {
+        match XrefDocument::open(&data, &Limits::default(), Box::new(crate::NoDecoder)) {
             Ok(Opened::Encrypted(_)) => Ok(()),
             Ok(Opened::Plain(_)) => panic!("plain"),
             Err(SyntaxError::Malformed { what, .. }) => Err(what),
@@ -975,7 +975,7 @@ fn a_newest_stream_without_encrypt_decides_as_a_table_does() {
         NONE.with(Tolerance::EncryptAbsentOverOlder)
     );
     assert!(matches!(
-        XrefDocument::open(&data, &Limits::default()),
+        XrefDocument::open(&data, &Limits::default(), Box::new(crate::NoDecoder)),
         Ok(Opened::Plain(_))
     ));
     assert_eq!(
@@ -1083,7 +1083,9 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
             "{i}"
         );
         // And the document `open` returns (S3.3 of PR #1043).
-        let Ok(Opened::Plain(opened)) = XrefDocument::open(data, &Limits::default()) else {
+        let Ok(Opened::Plain(opened)) =
+            XrefDocument::open(data, &Limits::default(), Box::new(crate::NoDecoder))
+        else {
             panic!("{i}: not plain");
         };
         assert_eq!(value(&opened, 3).ok(), page, "{i}");
@@ -1102,7 +1104,7 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
 #[test]
 fn the_entries_read_notes_the_keys_it_reads_repeated() {
     use crate::lexer::LexBudget;
-    use crate::xref_stream::read_entries;
+    use crate::xref_stream::{Data, read_entries};
     let raw = [1u8, 0, 0, 0, 9, 0, 0];
     let limits = Limits::default();
     for (dict, repeated) in [
@@ -1120,17 +1122,13 @@ fn the_entries_read_notes_the_keys_it_reads_repeated() {
             panic!("{dict}: {parsed:?}");
         };
         let (mut entries, mut total) = (Vec::new(), 0);
-        let data = crate::input::Input::from(&raw);
-        read_entries(
-            (data, 0..raw.len()),
-            &d,
-            0,
-            &limits,
-            &budget,
-            &mut entries,
-            &mut total,
-        )
-        .unwrap_or_else(|e| panic!("{dict}: {e}"));
+        let data = Data {
+            bytes: crate::input::Input::from(&raw),
+            body: 0..raw.len(),
+            length_spans: true,
+        };
+        read_entries(data, &d, 0, &limits, &budget, &mut entries, &mut total)
+            .unwrap_or_else(|e| panic!("{dict}: {e}"));
         assert_eq!(entries.len(), 1, "{dict}");
         let want = if repeated {
             Tolerances::of(&[Tolerance::RepeatedKey])

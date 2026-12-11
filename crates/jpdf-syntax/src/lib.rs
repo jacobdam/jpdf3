@@ -11,6 +11,7 @@ mod boundary_tests;
 mod cancel;
 #[cfg(test)]
 mod cancel_tests;
+mod decode;
 mod doc_state;
 #[cfg(test)]
 mod doc_state_tests;
@@ -47,6 +48,7 @@ mod xref_stream;
 mod xref_stream_tests;
 
 pub use cancel::{Cancel, CancelSignal};
+pub use decode::{DecodeBudget, NoDecoder, StreamDecoder, StreamKind};
 pub use doc_state::Operation;
 pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;

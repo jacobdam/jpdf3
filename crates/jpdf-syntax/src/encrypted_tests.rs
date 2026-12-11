@@ -70,7 +70,7 @@ fn one(trailer: &str) -> (Vec<u8>, Vec<usize>) {
 }
 
 fn open_with(data: &[u8], limits: &Limits) -> Result<EncryptedDocument, String> {
-    match XrefDocument::open(data, limits) {
+    match XrefDocument::open(data, limits, Box::new(crate::NoDecoder)) {
         Ok(Opened::Encrypted(doc)) => Ok(doc),
         other => Err(format!("{other:?}")),
     }
@@ -81,27 +81,29 @@ fn encrypted(data: &[u8]) -> EncryptedDocument {
 }
 
 fn plain(data: &[u8]) -> XrefDocument {
-    match XrefDocument::open(data, &Limits::default()) {
+    match XrefDocument::open(data, &Limits::default(), Box::new(crate::NoDecoder)) {
         Ok(Opened::Plain(doc)) => doc,
         other => panic!("not plain: {other:?}"),
     }
 }
 
 fn opened(data: &[u8]) -> Result<(), SyntaxError> {
-    XrefDocument::open(data, &Limits::default()).map(|_| ())
+    XrefDocument::open(data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ())
 }
 
 /// The value `body` parses to, as object `num` of a one-object file.
 fn parsed(body: &str) -> Object {
     let (data, _) = file(&[body], &["/Size 2"]);
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     Arc::unwrap_or_clone(doc.resolve(obj(1)).expect("resolves"))
 }
 
 /// The cache's cost of `body` as parsed (no clone, which would shrink its buffers).
 fn parsed_cost(body: &str) -> u64 {
     let (data, _) = file(&[body], &["/Size 2"]);
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     retained_cost(&doc.resolve(obj(1)).expect("resolves"))
 }
 
@@ -113,7 +115,7 @@ fn parsed_cost(body: &str) -> u64 {
 fn an_encrypted_open_resolves_only_the_dictionary_and_its_references() {
     let (data, _) = one(&format!("{ID} /Encrypt 4 0 R"));
     assert_eq!(
-        XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
         Err(SyntaxError::Unsupported("encrypted documents"))
     );
     let doc = encrypted(&data);
@@ -159,7 +161,10 @@ fn an_encrypted_open_resolves_only_the_dictionary_and_its_references() {
         "EncryptedDocument { encryption_ref: Some(ObjRef { num: 4, generation: 0 }), exempt: 3, \
          first_id_bytes: 2, .. }"
     );
-    let result = format!("{:?}", XrefDocument::open(&data, &Limits::default()));
+    let result = format!(
+        "{:?}",
+        XrefDocument::open(&data, &Limits::default(), Box::new(crate::NoDecoder))
+    );
     assert!(
         !result.contains("secret") && !result.contains("115, 101, 99"),
         "{result}"
@@ -173,7 +178,8 @@ fn a_file_without_encrypt_opens_as_parse_reads_it() {
     for trailer in ["", "/Encrypt null", ID, "/EncryptX 4 0 R"] {
         let (data, _) = one(trailer);
         let doc = plain(&data);
-        let reference = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let reference = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         for n in 0..9 {
             assert_eq!(doc.resolve(obj(n)), reference.resolve(obj(n)), "{trailer}");
         }
@@ -435,7 +441,7 @@ fn encrypt_comes_from_the_newest_trailer() {
         }
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let (data, _) = file(&OBJECTS, &texts);
-        let parsed = XrefDocument::parse(&data, &Limits::default());
+        let parsed = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder));
         match want {
             Some(tolerances) => {
                 let doc = plain(&data);
@@ -513,7 +519,7 @@ fn encrypt_comes_from_the_newest_trailer() {
     );
     assert_eq!(encrypted(&data).first_id(), [0x00, 0x11]);
     assert_eq!(
-        XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
         Err(SyntaxError::Unsupported("encrypted documents"))
     );
 }
@@ -626,7 +632,7 @@ fn the_locked_documents_data_is_retained_bytes() {
         let declined = dict_measured - 1;
         for max in [cost - 1, declined, id_measured + 64 * exempt, 0] {
             assert_eq!(
-                XrefDocument::open(&data, &with(max)).map(|_| ()),
+                XrefDocument::open(&data, &with(max), Box::new(crate::NoDecoder)).map(|_| ()),
                 Err(SyntaxError::LimitExceeded("retained bytes")),
                 "{trailer}: {max}"
             );
@@ -638,7 +644,8 @@ fn the_locked_documents_data_is_retained_bytes() {
 /// for the capacity the lexer gives it.
 fn string_cost(hex: &str) -> u64 {
     let (data, _) = file(&[&format!("<{hex}>")], &["/Size 2"]);
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let doc =
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).expect("parses");
     match &*doc.resolve(obj(1)).expect("resolves") {
         Object::String(s) => alloc_bytes(u64::try_from(s.capacity()).expect("small")),
         other => panic!("not a string: {other:?}"),
@@ -669,11 +676,16 @@ fn the_stream_check_passes_the_lexing_limit_through() {
         let twin = String::from_utf8(data.clone())
             .expect("ascii")
             .replace("/Encrypt 4 0 R", "/Encrypu 4 0 R");
-        let doc = XrefDocument::parse(twin.as_bytes(), &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(
+            twin.as_bytes(),
+            &Limits::default(),
+            Box::new(crate::NoDecoder),
+        )
+        .expect("parses");
         assert!(doc.resolve(obj(4)).is_ok());
         let n = doc.read_state().0;
         let at = sections.first().copied().unwrap_or_default();
-        let opened = XrefDocument::open(&data, &with(n));
+        let opened = XrefDocument::open(&data, &with(n), Box::new(crate::NoDecoder));
         if stream {
             let want = Err(malformed("/Encrypt is not a dictionary", at));
             assert_eq!(opened.map(|_| ()), want, "{tail:?}");
@@ -681,7 +693,7 @@ fn the_stream_check_passes_the_lexing_limit_through() {
             assert!(matches!(opened, Ok(Opened::Encrypted(_))), "{tail:?}");
         }
         assert_eq!(
-            XrefDocument::open(&data, &with(n - 1)).map(|_| ()),
+            XrefDocument::open(&data, &with(n - 1), Box::new(crate::NoDecoder)).map(|_| ()),
             spent,
             "{tail:?}"
         );
@@ -702,9 +714,9 @@ fn the_dictionarys_resolve_counts_against_the_documents_objects() {
     let least = |data: &[u8], parse: bool| {
         (1..100).find(|n| {
             if parse {
-                XrefDocument::parse(data, &with(*n)).is_ok()
+                XrefDocument::parse(data, &with(*n), Box::new(crate::NoDecoder)).is_ok()
             } else {
-                XrefDocument::open(data, &with(*n)).is_ok()
+                XrefDocument::open(data, &with(*n), Box::new(crate::NoDecoder)).is_ok()
             }
         })
     };
@@ -721,7 +733,7 @@ fn the_dictionarys_resolve_counts_against_the_documents_objects() {
     let base = least(bare.as_bytes(), true).expect("parses");
     assert_eq!(n, base + 2, "{n} {base}");
     assert_eq!(
-        XrefDocument::open(&locked, &with(n - 1)).map(|_| ()),
+        XrefDocument::open(&locked, &with(n - 1), Box::new(crate::NoDecoder)).map(|_| ()),
         Err(SyntaxError::LimitExceeded("objects per job"))
     );
 }
@@ -863,11 +875,12 @@ fn a_selected_encrypt_is_never_rebuilt_away() {
     let refused = Err(SyntaxError::Unsupported("encrypted documents"));
     assert_eq!(opened(&data), refused);
     assert_eq!(
-        XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+        XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
         refused
     );
     let (plain, _) = build("");
-    let doc = XrefDocument::parse(&plain, &Limits::default()).expect("rebuilt");
+    let doc = XrefDocument::parse(&plain, &Limits::default(), Box::new(crate::NoDecoder))
+        .expect("rebuilt");
     assert_eq!(
         doc.recovery().rebuild(),
         Some(crate::RebuildCause::BadSection)

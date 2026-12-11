@@ -20,7 +20,7 @@ static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc:
 fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: &[u8]| {
     let file = jpdf_testgen::from_fuzz_chunks(data);
     for bytes in [data, file.as_slice()] {
-        let Ok(doc) = XrefDocument::parse(bytes, &Limits::default()) else {
+        let Ok(doc) = XrefDocument::parse(bytes, &Limits::default(), Box::new(jpdf_syntax::NoDecoder)) else {
             continue;
         };
         if let Some(root) = doc.trailer().get(b"Root").and_then(|o| o.as_ref()) {

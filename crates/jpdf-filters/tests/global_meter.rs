@@ -48,8 +48,8 @@ fn the_process_gauge_bounds_the_public_api() {
         (1, Err(FilterError::LimitExceeded("memory"))),
     ] {
         GAUGE.0.store(room, SeqCst);
-        let mut budget = DecodeBudget::new(&l);
-        let got = decode(&c, b"4142>", &l, &mut budget, &MinizFlate).map(|o| o.data.into_owned());
+        let budget = DecodeBudget::new(&l);
+        let got = decode(&c, b"4142>", &l, &budget, &MinizFlate).map(|o| o.data.into_owned());
         assert_eq!(got, want, "room {room}");
         assert_eq!(budget.remaining(), 998, "room {room}");
     }
@@ -80,8 +80,8 @@ fn the_process_gauge_bounds_the_public_api() {
         (1, Err(FilterError::LimitExceeded("memory")), 998),
     ] {
         GAUGE.0.store(room, SeqCst);
-        let mut budget = DecodeBudget::new(&l);
-        let got = decode(&c, &zlib, &l, &mut budget, &MinizFlate).map(|o| o.data.into_owned());
+        let budget = DecodeBudget::new(&l);
+        let got = decode(&c, &zlib, &l, &budget, &MinizFlate).map(|o| o.data.into_owned());
         assert_eq!(got, want, "flate, room {room}");
         assert_eq!(budget.remaining(), left, "flate, room {room}");
     }

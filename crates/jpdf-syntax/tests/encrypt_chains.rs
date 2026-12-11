@@ -157,8 +157,10 @@ fn chain_encrypt_reading_matches_the_engine_table() {
         let data = build(&sections);
         assert_eq!(fnv1a64(&data), fnv, "{name}: not the script's file");
         names.push(name);
-        let parsed = XrefDocument::parse(&data, &Limits::default());
-        let opened = XrefDocument::open(&data, &Limits::default());
+        let parsed =
+            XrefDocument::parse(&data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder));
+        let opened =
+            XrefDocument::open(&data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder));
         if [q, m, p] == ["u", "u", "u"] {
             let want: Option<i64> = qw.parse().ok();
             assert!(

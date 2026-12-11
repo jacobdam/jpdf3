@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::Limits;
 use crate::cancel::Cancel;
+use crate::decode::StreamDecoder;
 use crate::doc_state::{DocState, Operation};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
@@ -172,6 +173,9 @@ pub struct XrefDocument {
     /// Whether the chain read selected an `/Encrypt` value: a compressed object is then
     /// `Unsupported` ([`objstm::ENCRYPTED`]), handler or not.
     encrypted: bool,
+    /// The document's one decoder (ADR 0049 points 1 and 3), which the caller chose: the chain
+    /// read decodes filtered cross-reference streams through it, and the rebuilt view keeps it.
+    decoder: Box<dyn StreamDecoder>,
 }
 
 /// A read of the file that ended in an error before it built a document (the chain read, the
@@ -242,8 +246,16 @@ pub(crate) fn chain_only(
     let budget = LexBudget::new(data.len(), limits);
     let mode = if select { Mode::Select } else { Mode::Refuse };
     let mut cause = RebuildCause::NoStartxref;
-    let got = XrefDocument::read_chain(data.into(), limits, mode, &budget, &mut cause, &mut false)
-        .map(|_| ());
+    let got = XrefDocument::read_chain(
+        data.into(),
+        limits,
+        mode,
+        &budget,
+        &mut cause,
+        &mut false,
+        &crate::NoDecoder,
+    )
+    .map(|_| ());
     (got, cause)
 }
 
@@ -261,6 +273,7 @@ pub(crate) fn chain_with_cancel(data: &[u8], limits: &Limits, cancel: Cancel) {
         &budget,
         &mut cause,
         &mut false,
+        &crate::NoDecoder,
     );
 }
 
@@ -277,6 +290,7 @@ pub(crate) fn chain_charges(data: &[u8], limits: &Limits) -> (usize, usize) {
         &budget,
         &mut cause,
         &mut false,
+        &crate::NoDecoder,
     );
     (budget.used(), budget.objects())
 }
@@ -299,13 +313,25 @@ impl XrefDocument {
     ///
     /// The bytes are copied into a [`FileBytes`] store with every chunk supplied
     /// ([`FileBytes::whole`]); [`XrefDocument::parse_bytes`] takes a store.
-    pub fn parse(data: &[u8], limits: &Limits) -> Result<Self, SyntaxError> {
-        Self::parse_bytes(FileBytes::whole(data, limits)?, limits)
+    ///
+    /// `decoder` is the document's one [`StreamDecoder`] (ADR 0049 point 3): every filtered
+    /// stream the read meets is decoded through it, under `limits` and the document's decode
+    /// budget. [`crate::NoDecoder`] reads unfiltered streams only.
+    pub fn parse(
+        data: &[u8],
+        limits: &Limits,
+        decoder: Box<dyn StreamDecoder>,
+    ) -> Result<Self, SyntaxError> {
+        Self::parse_bytes(FileBytes::whole(data, limits)?, limits, decoder)
     }
 
     /// [`XrefDocument::parse`] of the file `bytes` holds.
-    pub fn parse_bytes(bytes: FileBytes, limits: &Limits) -> Result<Self, SyntaxError> {
-        Self::parse_bytes_with_cancel(bytes, limits, Cancel::never())
+    pub fn parse_bytes(
+        bytes: FileBytes,
+        limits: &Limits,
+        decoder: Box<dyn StreamDecoder>,
+    ) -> Result<Self, SyntaxError> {
+        Self::parse_bytes_with_cancel(bytes, limits, Cancel::never(), decoder)
     }
 
     /// [`XrefDocument::parse_bytes`] as a job that checks `cancel` at every budget checkpoint
@@ -315,32 +341,43 @@ impl XrefDocument {
         bytes: FileBytes,
         limits: &Limits,
         cancel: Cancel,
+        decoder: Box<dyn StreamDecoder>,
     ) -> Result<Self, SyntaxError> {
-        Self::parse_keeping(bytes, limits, cancel).map_err(ReadFailure::into_error)
+        Self::parse_keeping(bytes, limits, cancel, decoder).map_err(ReadFailure::into_error)
     }
 
     /// [`XrefDocument::parse_bytes_with_cancel`] that gives the store back with its error, so
     /// the engine's supply loop can supply the chunks a `NeedData` names and run the open again
     /// (ADR 0045 points 3 and 11; specs/core/supply-loop.md item 2). Every error comes with the
-    /// store, unchanged but for the chunks it held.
+    /// store, unchanged but for the chunks it held; the decoder is dropped, and a rerun passes
+    /// one again.
     pub fn parse_keeping(
         bytes: FileBytes,
         limits: &Limits,
         cancel: Cancel,
+        decoder: Box<dyn StreamDecoder>,
     ) -> Result<Self, ReadFailure> {
-        Self::read(bytes, limits, Mode::Refuse, cancel).map(|(doc, _)| doc)
+        Self::read(bytes, limits, Mode::Refuse, cancel, decoder).map(|(doc, _)| doc)
     }
 
     /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
     /// [`Opened::Encrypted`]: its `/Encrypt` and first `/ID` element selected by ADR 0022 point
     /// 5 (specs/core/security-handler.md, Encrypted open).
-    pub fn open(data: &[u8], limits: &Limits) -> Result<Opened, SyntaxError> {
-        Self::open_bytes(FileBytes::whole(data, limits)?, limits)
+    pub fn open(
+        data: &[u8],
+        limits: &Limits,
+        decoder: Box<dyn StreamDecoder>,
+    ) -> Result<Opened, SyntaxError> {
+        Self::open_bytes(FileBytes::whole(data, limits)?, limits, decoder)
     }
 
     /// [`XrefDocument::open`] of the file `bytes` holds.
-    pub fn open_bytes(bytes: FileBytes, limits: &Limits) -> Result<Opened, SyntaxError> {
-        match Self::read(bytes, limits, Mode::Select, Cancel::never())
+    pub fn open_bytes(
+        bytes: FileBytes,
+        limits: &Limits,
+        decoder: Box<dyn StreamDecoder>,
+    ) -> Result<Opened, SyntaxError> {
+        match Self::read(bytes, limits, Mode::Select, Cancel::never(), decoder)
             .map_err(ReadFailure::into_error)?
         {
             (doc, None) => Ok(Opened::Plain(doc)),
@@ -357,6 +394,7 @@ impl XrefDocument {
         limits: &Limits,
         mode: Mode,
         cancel: Cancel,
+        decoder: Box<dyn StreamDecoder>,
     ) -> Result<(Self, Option<EncryptEntry>), ReadFailure> {
         if bytes.len() > limits.max_file_size {
             return Err(ReadFailure::new(
@@ -370,7 +408,16 @@ impl XrefDocument {
         // The step of the chain read under way: the cause of a `Malformed` error from it.
         let mut cause = RebuildCause::NoStartxref;
         let mut selected = false;
-        let chain = match Self::read_chain(data, limits, mode, &budget, &mut cause, &mut selected) {
+        let read = Self::read_chain(
+            data,
+            limits,
+            mode,
+            &budget,
+            &mut cause,
+            &mut selected,
+            &*decoder,
+        );
+        let chain = match read {
             Ok(chain) => chain,
             // `open` read on past a selected `/Encrypt` value, which `parse` refuses as soon as it
             // is read: a `Malformed` older section after it is refused the same way, not
@@ -383,7 +430,8 @@ impl XrefDocument {
             }
             // A limit or unsupported error is final (ADR 0021 point 3).
             Err(e @ SyntaxError::Malformed { .. }) => {
-                return Self::rebuild(bytes, limits, budget, cause, e).map(|doc| (doc, None));
+                return Self::rebuild(bytes, limits, budget, cause, e, decoder)
+                    .map(|doc| (doc, None));
             }
             Err(e) => return Err(ReadFailure::new(e, bytes)),
         };
@@ -399,6 +447,7 @@ impl XrefDocument {
             state: DocState::new(budget, chain.spans, None),
             decryptor: None,
             encrypted: chain.selected.is_some(),
+            decoder,
         };
         Ok((doc, chain.selected))
     }
@@ -416,8 +465,9 @@ impl XrefDocument {
         budget: LexBudget,
         cause: RebuildCause,
         error: SyntaxError,
+        decoder: Box<dyn StreamDecoder>,
     ) -> Result<Self, ReadFailure> {
-        match Self::rebuilt_by_scan(bytes, limits, budget, cause, None)? {
+        match Self::rebuilt_by_scan(bytes, limits, budget, cause, None, decoder)? {
             Ok(doc) => Ok(doc),
             Err(bytes) => Err(ReadFailure::new(error, bytes)),
         }
@@ -425,13 +475,15 @@ impl XrefDocument {
 
     /// The scan's view with `cause` set ([`Self::rebuild`]), or the store back when the scan
     /// finds no root. `op` is the operation in progress, which goes on in the new view with its state
-    /// as a commit point (ADR 0045 point 6: the decision to rebuild is one).
+    /// as a commit point (ADR 0045 point 6: the decision to rebuild is one). The new view keeps
+    /// `decoder`, the document's.
     fn rebuilt_by_scan(
         bytes: FileBytes,
         limits: &Limits,
         budget: LexBudget,
         cause: RebuildCause,
         op: Option<Operation>,
+        decoder: Box<dyn StreamDecoder>,
     ) -> Result<Result<Self, FileBytes>, ReadFailure> {
         let view = match scan::scan(Input::from(&bytes), limits, &budget) {
             Ok(Some(view)) => view,
@@ -449,13 +501,15 @@ impl XrefDocument {
             state: DocState::new(budget, BTreeMap::new(), op),
             decryptor: None,
             encrypted: false,
+            decoder,
         }))
     }
 
     /// The chain read: `startxref`, then every cross-reference section reachable through
     /// `/Prev`. Before each step it sets `cause` to the [`RebuildCause`] a `Malformed` error
     /// from that step is (specs/core/rebuild.md item 1). It sets `selected_value` once it has
-    /// selected an `/Encrypt` value (`Mode::Select`).
+    /// selected an `/Encrypt` value (`Mode::Select`). Filtered cross-reference streams are
+    /// decoded by `decoder`.
     fn read_chain(
         data: Input<'_>,
         limits: &Limits,
@@ -463,6 +517,7 @@ impl XrefDocument {
         budget: &LexBudget,
         cause: &mut RebuildCause,
         selected_value: &mut bool,
+        decoder: &dyn StreamDecoder,
     ) -> Result<Chain, SyntaxError> {
         let (mut offset, startxref_intact) = find_startxref(data, limits, budget, cause)?;
         let mut seen = Tolerances::NONE;
@@ -495,6 +550,7 @@ impl XrefDocument {
             data,
             limits,
             budget,
+            decoder,
         };
         // Whether `offset` is a `/Prev 0` (ADR 0021 point 2, row 6).
         let mut prev_zero = false;
@@ -883,17 +939,18 @@ impl XrefDocument {
         }
         // `this` goes out of scope at the end of the block: every field not moved out (the
         // table, the trailer, the cache, the spans, the object streams) is dropped there.
-        let (bytes, limits, (budget, op)) = {
+        let (bytes, limits, (budget, op), decoder) = {
             let this = self;
             let Self {
                 bytes,
                 limits,
                 state,
+                decoder,
                 ..
             } = this;
-            (bytes, limits, state.rebuilt())
+            (bytes, limits, state.rebuilt(), decoder)
         };
-        Self::rebuilt_by_scan(bytes, &limits, budget, RebuildCause::UsedEntry, op)
+        Self::rebuilt_by_scan(bytes, &limits, budget, RebuildCause::UsedEntry, op, decoder)
     }
 
     /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
@@ -1618,16 +1675,19 @@ struct Source<'d, 'b> {
     data: Input<'d>,
     limits: &'b Limits,
     budget: &'b LexBudget,
+    /// The document's decoder, for filtered cross-reference streams.
+    decoder: &'b dyn StreamDecoder,
 }
 
 /// Reads the cross-reference stream at a hybrid file's `/XRefStm` offset `at` (§7.5.8.4) and
 /// appends its entries, after the table's; its dictionary is not a trailer and is dropped.
 /// Returns whether it was read. A stream that can't be read (an offset that holds none, a
-/// section it overlaps, a malformed stream, a filtered one until #1024) leaves `entries`,
-/// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
-/// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
-/// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
-/// A limit, `NeedData` and `Cancelled` are returned as they are. A stream whose chunks aren't
+/// section it overlaps, a malformed stream, one whose decode is `Malformed` or `Unsupported`:
+/// ADR 0049 point 6) leaves `entries`, `spans` and the lexer's noted tolerances as they were
+/// and is `false`: the table is read alone ([`Tolerance::XRefStmIgnored`]). The records it
+/// counted stay in `total_entries`, so `max_xref_entries` bounds every record read, a failed
+/// stream's included (R2.1 of PR #1026), and so do its decode's charges in the decode budget.
+/// A limit (a decode's included), `NeedData` and `Cancelled` are returned as they are. A stream whose chunks aren't
 /// held yet (`NeedData`, ADR 0045 point 2) is not a stream that can't be read, so it is never
 /// `XRefStmIgnored`.
 fn read_xref_stm(
@@ -1721,6 +1781,7 @@ fn parse_section(
         data,
         limits,
         budget,
+        decoder,
     } = src;
     *cause = RebuildCause::NoSectionAtOffset;
     let mut start = offset;
@@ -1771,6 +1832,7 @@ fn parse_section(
                 offset,
                 &dict,
                 limits,
+                decoder,
                 entries,
                 total_entries,
             )?;
@@ -1983,7 +2045,7 @@ mod tests {
             let data = format!("xref\n0 {count}\ntrailer\n<<>>\nstartxref\n0\n%%EOF");
             let bad = malformed("invalid xref entry", count.len().saturating_add(7));
             assert_eq!(
-                XrefDocument::parse(data.as_bytes(), &l).map(|_| ()),
+                XrefDocument::parse(data.as_bytes(), &l, Box::new(crate::NoDecoder)).map(|_| ()),
                 Err(bad.clone()),
                 "{count}"
             );
@@ -2014,6 +2076,7 @@ mod tests {
                 data: data.as_bytes().into(),
                 limits: &l,
                 budget: &budget,
+                decoder: &crate::NoDecoder,
             };
             let (mut entries, mut total) = (Vec::new(), seed);
             let (mut seen, mut cause) = (Tolerances::NONE, RebuildCause::NoStartxref);
@@ -2065,7 +2128,8 @@ mod tests {
             body
         };
         let body = build(b"");
-        let doc = XrefDocument::parse(&body, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&body, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         let t = &doc.trailer().0;
         assert_eq!(
             t,
@@ -2081,7 +2145,8 @@ mod tests {
             Tolerances::of(&[Tolerance::RepeatedKey])
         );
         let body = build(b" /Root 7 /Size (x)");
-        let doc = XrefDocument::parse(&body, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&body, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         assert_eq!(doc.trailer().0, Vec::new());
         assert_eq!(
             doc.recovery().tolerances(),
@@ -2097,7 +2162,7 @@ mod tests {
         assert_eq!(l.max_objects_per_parse, 1 << 20);
         let array = |n: usize| [b"[".to_vec(), b"1 ".repeat(n), b"]".to_vec()].concat();
         let data = file(&[array((1 << 20) - 1), array(1 << 20)]);
-        let doc = XrefDocument::parse(&data, &l).expect("parses");
+        let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
         let at = doc.resolve(obj(1)).expect("2^20 objects parse");
         assert_eq!(at.as_array().map(<[Object]>::len), Some((1 << 20) - 1));
         drop(at);
@@ -2121,7 +2186,7 @@ mod tests {
         ]
         .concat();
         let data = file(&[body]);
-        let doc = XrefDocument::parse(&data, &l).expect("parses");
+        let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
         let pages = doc
             .resolve(obj(1))
             .expect("a flat page tree at max_pages parses");
@@ -2152,7 +2217,7 @@ mod tests {
             .concat()
         };
         let data = file(&[pair(half), pair(half + 1)]);
-        let doc = XrefDocument::parse(&data, &l).expect("parses");
+        let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
         let at = doc.resolve(obj(1)).expect("32 MiB of string bytes parse");
         let lens: Option<Vec<usize>> = at.as_array().map(|a| {
             a.iter()
@@ -2231,7 +2296,8 @@ mod tests {
         big.extend(vec![b'x'; 2 * 1024 * 1024]);
         big.extend(b") >>");
         let data = file(&[big]);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         let first = doc.resolve(obj(1)).expect("first resolve");
         let used = doc.state.budget().used();
         for _ in 0..10 {
@@ -2247,7 +2313,8 @@ mod tests {
 
         // Control: with no room to cache, the same resolves re-parse the object and run out
         // of lexing budget, so the test above really exercises the re-parse path.
-        let doc = XrefDocument::parse(&data, &with_retained(0)).expect("parses");
+        let doc = XrefDocument::parse(&data, &with_retained(0), Box::new(crate::NoDecoder))
+            .expect("parses");
         let results: Vec<_> = (0..10).map(|_| doc.resolve(obj(1)).map(|_| ())).collect();
         // The budget (about 9 MiB) covers four 2 MiB parses; the fifth runs out.
         assert!(results[..4].iter().all(Result::is_ok), "{results:?}");
@@ -2264,11 +2331,13 @@ mod tests {
     fn retained_budget_boundary_for_one_object() {
         let data = file(&[b"<< /Type /Catalog /Pages 2 0 R /Name (abc) >>".to_vec()]);
         let cost = {
-            let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+            let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                .expect("parses");
             let value = doc.resolve(obj(1)).expect("resolves");
             retained_cost(&value)
         };
-        let at = XrefDocument::parse(&data, &with_retained(cost)).expect("parses");
+        let at = XrefDocument::parse(&data, &with_retained(cost), Box::new(crate::NoDecoder))
+            .expect("parses");
         let a = at.resolve(obj(1)).expect("resolves");
         let used = at.state.budget().used();
         let b = at.resolve(obj(1)).expect("resolves");
@@ -2276,7 +2345,8 @@ mod tests {
         assert_eq!(at.state.budget().used(), used);
         assert_eq!(at.retained_bytes(), cost);
 
-        let past = XrefDocument::parse(&data, &with_retained(cost - 1)).expect("parses");
+        let past = XrefDocument::parse(&data, &with_retained(cost - 1), Box::new(crate::NoDecoder))
+            .expect("parses");
         let a = past.resolve(obj(1)).expect("resolves");
         let used = past.state.budget().used();
         let b = past.resolve(obj(1)).expect("resolves");
@@ -2299,16 +2369,17 @@ mod tests {
         assert_eq!(cap, 128 << 20);
         let data = file(&[b"<< /Type /Catalog /Pages 2 0 R /Name (abc) >>".to_vec()]);
         let cost = {
-            let doc = XrefDocument::parse(&data, &limits).expect("parses");
+            let doc =
+                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).expect("parses");
             retained_cost(&doc.resolve(obj(1)).expect("resolves"))
         };
-        let at = XrefDocument::parse(&data, &limits).expect("parses");
+        let at = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).expect("parses");
         at.state.set_retained(cap - cost);
         let a = at.resolve(obj(1)).expect("resolves");
         assert!(Arc::ptr_eq(&a, &at.resolve(obj(1)).expect("resolves")));
         assert_eq!(at.retained_bytes(), cap);
 
-        let past = XrefDocument::parse(&data, &limits).expect("parses");
+        let past = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).expect("parses");
         past.state.set_retained(cap - cost + 1);
         let a = past.resolve(obj(1)).expect("resolves");
         assert!(!Arc::ptr_eq(&a, &past.resolve(obj(1)).expect("resolves")));
@@ -2325,19 +2396,22 @@ mod tests {
             b"null".to_vec(),
         ]);
         let costs: Vec<u64> = {
-            let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+            let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                .expect("parses");
             (1..=3)
                 .map(|n| retained_cost(&doc.resolve(obj(n)).expect("resolves")))
                 .collect()
         };
         let both = costs[0] + costs[1];
-        let doc = XrefDocument::parse(&data, &with_retained(both)).expect("parses");
+        let doc = XrefDocument::parse(&data, &with_retained(both), Box::new(crate::NoDecoder))
+            .expect("parses");
         doc.resolve(obj(1)).expect("resolves");
         doc.resolve(obj(2)).expect("resolves");
         assert_eq!(doc.retained_bytes(), both);
         assert_eq!(doc.state.cache_len(), 2);
 
-        let doc = XrefDocument::parse(&data, &with_retained(both - 1)).expect("parses");
+        let doc = XrefDocument::parse(&data, &with_retained(both - 1), Box::new(crate::NoDecoder))
+            .expect("parses");
         doc.resolve(obj(1)).expect("resolves");
         doc.resolve(obj(2)).expect("resolves");
         assert_eq!(doc.retained_bytes(), costs[0]);
@@ -2355,7 +2429,8 @@ mod tests {
     #[test]
     fn null_references_and_errors_are_not_cached() {
         let data = file(&[b"<< /A 1 >>".to_vec(), b"<< /B 2 >>".to_vec()]);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         let one = doc.resolve(obj(1)).expect("resolves");
         let cached = doc.retained_bytes();
         assert!(cached > 0);
@@ -2381,7 +2456,8 @@ mod tests {
             .position(|w| w == b"2 0 obj")
             .expect("object 2");
         bad[at] = b'3';
-        let doc = XrefDocument::parse(&bad, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&bad, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         for _ in 0..2 {
             assert!(matches!(
                 doc.resolve(obj(2)),
@@ -2406,7 +2482,8 @@ mod tests {
         out.extend(b"2 0 obj\n<< /A 1 >>\nendobj\n");
         out.extend(b")\nendobj\n");
         let data = with_xref(out, &[one, two]);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         assert_eq!(
             doc.resolve(obj(2)).as_deref(),
             Ok(&Object::Dict(Dict(vec![(
@@ -2523,7 +2600,8 @@ mod tests {
             out.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
         }
         let data = with_xref(out, &offsets);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("parses");
         let none = Recovery::with_tolerances(Tolerances::NONE);
         assert_eq!(doc.recovery(), none);
         for r in [obj(1), obj(3)] {
@@ -2544,7 +2622,7 @@ mod tests {
         let l = Limits::default();
         let data = b"1 0 obj\n<</Type/XRef>>\nendobj\nstartxref\n0\n%%EOF";
         assert_eq!(
-            XrefDocument::parse(data, &l).map(|_| ()),
+            XrefDocument::parse(data, &l, Box::new(crate::NoDecoder)).map(|_| ()),
             Err(malformed("cross-reference stream without data", 0))
         );
     }
@@ -2605,7 +2683,7 @@ mod tests {
         let mut deep = b"12 0 obj << /Type /XRef /A [[[1]]] >>".to_vec();
         deep.extend(b"\nstartxref\n0\n%%EOF");
         assert_eq!(
-            XrefDocument::parse(&deep, &tight).map(|_| ()),
+            XrefDocument::parse(&deep, &tight, Box::new(crate::NoDecoder)).map(|_| ()),
             Err(SyntaxError::LimitExceeded("nesting depth"))
         );
         // ... and so does one hit while reading the tokens after the integer (S2.4), and one hit
@@ -2618,7 +2696,7 @@ mod tests {
             let mut data = body.to_vec();
             data.extend(b"\nstartxref\n0\n%%EOF");
             assert_eq!(
-                XrefDocument::parse(&data, &tight).map(|_| ()),
+                XrefDocument::parse(&data, &tight, Box::new(crate::NoDecoder)).map(|_| ()),
                 Err(SyntaxError::LimitExceeded("string bytes in one object"))
             );
         }
@@ -2681,7 +2759,7 @@ mod tests {
                 max_nesting_depth: depth,
                 ..Limits::default()
             };
-            let got = XrefDocument::parse(&data, &l).map(|_| ());
+            let got = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).map(|_| ());
             assert_eq!(got, Err(SyntaxError::LimitExceeded(limit)), "depth {depth}");
         }
         // Two limits spent at once (S1.4): `/AB` with 1 byte of room and a 13-byte budget charges
@@ -2712,7 +2790,7 @@ mod tests {
                 max_string_bytes_per_parse: room,
                 ..Limits::default()
             };
-            let got = XrefDocument::parse(&data_ab, &l).map(|_| ());
+            let got = XrefDocument::parse(&data_ab, &l, Box::new(crate::NoDecoder)).map(|_| ());
             assert_eq!(
                 got,
                 Err(SyntaxError::LimitExceeded(limit)),
@@ -2727,7 +2805,7 @@ mod tests {
             ..Limits::default()
         };
         assert_eq!(
-            XrefDocument::parse(&data, &l).map(|_| ()),
+            XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).map(|_| ()),
             Err(SyntaxError::LimitExceeded("bytes lexed per job"))
         );
     }
@@ -2802,7 +2880,7 @@ mod tests {
                 format!("trailer\n<< /Size 1 /Prev 9 >>\nstartxref\n{xref_at}\n%%EOF").as_bytes(),
             );
             assert_eq!(
-                XrefDocument::parse(&data, &l).map(|_| ()),
+                XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).map(|_| ()),
                 Err(malformed("stream without endstream", data_at)),
                 "{first}"
             );
@@ -2864,7 +2942,8 @@ mod tests {
         ];
         for (old, new, expected) in cases {
             let data = updated(old, new);
-            let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+            let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                .expect("parses");
             let t = &doc.trailer().0;
             assert_eq!(t, &expected, "{old} | {new}");
             assert_eq!(t.capacity(), expected.len(), "{old} | {new}");
@@ -2900,7 +2979,7 @@ mod tests {
                 max_xref_entries,
                 ..Limits::default()
             };
-            XrefDocument::parse(&data, &limits).map(|_| ())
+            XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
         };
         assert_eq!(at(3), Ok(()));
         assert_eq!(
@@ -2915,7 +2994,7 @@ mod tests {
                     max_xref_entries,
                     ..Limits::default()
                 };
-                XrefDocument::parse(&data, &limits).map(|_| ())
+                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
             };
             assert_eq!(at(n), Ok(()), "{n} sections");
             assert_eq!(
@@ -2944,7 +3023,7 @@ mod tests {
                     max_xref_entries,
                     ..Limits::default()
                 };
-                XrefDocument::parse(&data, &limits).map(|_| ())
+                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
             };
             assert_eq!(at(3), Ok(()), "{old_empty:?} {new_empty:?}");
             assert_eq!(
@@ -2973,21 +3052,22 @@ mod tests {
         for prev in ["(9)", "9.0", "/N", "[9]", "<<>>", "true", "false", "1 0 R"] {
             let (data, at) = with_prev(prev);
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                    .map(|_| ()),
                 Err(malformed("/Prev is not an integer", at)),
                 "{prev}"
             );
         }
         let (data, at) = with_prev("-1");
         assert_eq!(
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
             Err(malformed("negative /Prev offset", at))
         );
         // In an older trailer too, at that older section's offset, 9, after the header (#750,
         // S3.10 of PR #749).
         let data = chain(&["/Size 1 /Prev false", "/Size 1"]);
         assert_eq!(
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
             Err(malformed("/Prev is not an integer", 9))
         );
     }
@@ -3008,7 +3088,8 @@ mod tests {
             ..Limits::default()
         };
         let opened = |data: &[u8], limits: &Limits| {
-            XrefDocument::parse(data, limits).map(|d| (d.recovery(), d.entries.len()))
+            XrefDocument::parse(data, limits, Box::new(crate::NoDecoder))
+                .map(|d| (d.recovery(), d.entries.len()))
         };
         let prev_zero = Recovery::with_tolerances(Tolerances::of(&[Tolerance::PrevZero]));
         let one = chain(&["/Size 1 /Prev 0"]);
@@ -3086,7 +3167,7 @@ mod tests {
             )
             .as_bytes(),
         );
-        let doc = XrefDocument::parse(&bare, &l).expect("parses");
+        let doc = XrefDocument::parse(&bare, &l, Box::new(crate::NoDecoder)).expect("parses");
         assert_eq!(doc.recovery(), Recovery::default());
         assert_eq!(
             doc.resolve(obj(1)).map(|o| (*o).clone()),
@@ -3096,9 +3177,9 @@ mod tests {
             max_xref_sections,
             ..Limits::default()
         };
-        assert!(XrefDocument::parse(&bare, &sections(2)).is_ok());
+        assert!(XrefDocument::parse(&bare, &sections(2), Box::new(crate::NoDecoder)).is_ok());
         assert_eq!(
-            XrefDocument::parse(&bare, &sections(1)).map(|_| ()),
+            XrefDocument::parse(&bare, &sections(1), Box::new(crate::NoDecoder)).map(|_| ()),
             Err(SyntaxError::LimitExceeded("cross-reference sections"))
         );
         let broken = String::from_utf8_lossy(&bare).replacen("65535 f", "65535 x", 1);
@@ -3131,7 +3212,8 @@ mod tests {
             )
             .as_bytes(),
         );
-        let doc = XrefDocument::parse(&after_header, &l).expect("parses");
+        let doc =
+            XrefDocument::parse(&after_header, &l, Box::new(crate::NoDecoder)).expect("parses");
         assert_eq!(
             doc.recovery(),
             Recovery::with_tolerances(Tolerances::of(&[Tolerance::OffsetBeforeToken]))
@@ -3174,22 +3256,23 @@ mod tests {
         ] {
             let data = updated(old, new);
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                    .map(|_| ()),
                 encrypted,
                 "{old} | {new}"
             );
         }
         let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
-        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
         // #869: no key in an update trailer with one /Root reference decides (the nearest
         // miss, that trailer without /Root, is the first row above).
         let data = updated("/Size 2 /Root 1 0 R /Encrypt 9 0 R", "/Size 2 /Root 1 0 R");
-        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
         let data = updated(
             "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
             "/Size 2 /Root 1 0 R /Encrypt null",
         );
-        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
         // A null or no key in a trailer whose own /Root is absent, null, not a reference, a
         // reference to object 0 (#871), or a duplicate key whose last entry is null decides
         // nothing, so the older /Encrypt is refused. A duplicate /Root whose last entry is a
@@ -3219,7 +3302,8 @@ mod tests {
                 );
                 let want = if decides { Ok(()) } else { encrypted.clone() };
                 assert_eq!(
-                    XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                    XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                        .map(|_| ()),
                     want,
                     "{root} {encrypt}"
                 );
@@ -3250,7 +3334,8 @@ mod tests {
         while let (Some(trailers), Some(answer)) = (rows.next(), rows.next()) {
             let trailers: Vec<&str> = trailers.split(',').map(shape).collect();
             let data = chain(&trailers);
-            let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+            let got = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                .map(|_| ());
             let want = if answer == "ok" {
                 Ok(())
             } else {
@@ -3279,7 +3364,8 @@ mod tests {
                 "{enc}"
             );
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                    .map(|_| ()),
                 Err(rebuilt),
                 "{enc}"
             );
@@ -3292,7 +3378,7 @@ mod tests {
                     max_xref_entries: entries,
                     ..Limits::default()
                 };
-                XrefDocument::parse(&data, &limits).map(|_| ())
+                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
             };
             assert_eq!(with(2, 2), Ok(()), "{enc}");
             assert_eq!(
@@ -3307,7 +3393,7 @@ mod tests {
             );
         }
         let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
-        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
         // The overlap check comes first: an older trailer with `/Encrypt` whose string encloses
         // the newer section is the chain read's overlap error at the older section, not
         // unsupported. Since #1032 that starts the rebuild, whose scan finds only the older
@@ -3326,7 +3412,7 @@ mod tests {
         );
         assert_eq!(chain_only(&data, &Limits::default(), false), overlap);
         assert_eq!(
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
             Err(SyntaxError::Unsupported("encrypted documents"))
         );
         // And after a deciding newer trailer (S2.6; no key: S1.3 of PR #1043).
@@ -3345,7 +3431,8 @@ mod tests {
                 "{enc}"
             );
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                    .map(|_| ()),
                 Err(SyntaxError::Unsupported("encrypted documents")),
                 "{enc}"
             );
@@ -3381,7 +3468,7 @@ mod tests {
             (len - 1, len - 1),
         ] {
             let data = with_entry(offset);
-            let doc = XrefDocument::parse(&data, &l).expect("parses");
+            let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
             assert!(!doc.missed_entry(), "{offset}");
             let miss = malformed("object header does not match xref", at);
             assert_eq!(doc.resolve(obj(1)), Err(miss), "{offset}");
@@ -3397,7 +3484,8 @@ mod tests {
     fn a_rebuilt_view_is_never_rebuilt() {
         let mut data = b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n".to_vec();
         data.extend(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("rebuilds");
+        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+            .expect("rebuilds");
         assert_eq!(doc.recovery().rebuild(), Some(RebuildCause::NoStartxref));
         doc.state.set_missed(true);
         assert!(!doc.missed_entry());

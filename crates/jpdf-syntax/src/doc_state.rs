@@ -2,8 +2,10 @@
 //! points (ADR 0045 points 3 to 5; docs/PRINCIPLES.md P30; specs/core/doc-state.md). This module
 //! holds every `Cell` and `RefCell` of the reader: the lexing budget's counters, the spans, the
 //! object cache, the object-stream tables, `retained`, the missed-entry flag and the
-//! object-stream load flag. Their fields are private here, and every write that a restore must
-//! undo goes through a method of this module that logs it first.
+//! object-stream load flag, with one exception: the decode budget's counter (ADR 0049 point 2),
+//! a public type of `decode.rs` that jpdf-filters charges, which this module holds in the
+//! lexing budget and restores with the other counters. Their fields are private here, and every
+//! write that a restore must undo goes through a method of this module that logs it first.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
@@ -11,6 +13,7 @@ use std::sync::Arc;
 
 use crate::Limits;
 use crate::cancel::Cancel;
+use crate::decode::DecodeBudget;
 use crate::error::SyntaxError;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
@@ -44,6 +47,10 @@ pub(crate) struct LexBudget {
     max: usize,
     max_objects: usize,
     cancel: Cancel,
+    /// The document's one decode budget (ADR 0049 point 2), beside the tally's counters: a
+    /// restore puts it back with them, and it checks the same cancel signal. Not part of the
+    /// tally until #1242: `begin` leaves it as it is.
+    decode: DecodeBudget,
 }
 
 /// The per-job counters and tolerance kinds of the job in progress (ADR 0046 points 3 and 9
@@ -80,12 +87,19 @@ impl LexBudget {
             max: limits.lex_budget(data_len),
             max_objects: limits.max_objects_per_job,
             cancel: Cancel::never(),
+            decode: DecodeBudget::new(limits),
         }
     }
 
-    /// The signal every later check reads.
+    /// The signal every later check reads, the decode budget's included.
     pub(crate) fn set_cancel(&mut self, cancel: Cancel) {
+        self.decode.set_cancel(cancel.clone());
         self.cancel = cancel;
+    }
+
+    /// The document's decode budget, which every decode through the seam charges.
+    pub(crate) fn decode(&self) -> &DecodeBudget {
+        &self.decode
     }
 
     pub(crate) fn note(&self, kind: Tolerance) {
@@ -182,6 +196,8 @@ struct Counters {
     retained: u64,
     missed: bool,
     loading_objstm: bool,
+    /// What the decode budget has left (ADR 0049 point 2).
+    decode: u64,
 }
 
 /// What a map key of `DocState` held at the commit point, recorded at the key's first write
@@ -313,6 +329,7 @@ impl DocState {
                 retained: 0,
                 missed: false,
                 loading_objstm: false,
+                decode: 0,
             }),
             log: RefCell::new(UndoLog::EMPTY),
         };
@@ -334,6 +351,7 @@ impl DocState {
             retained: self.retained.get(),
             missed: self.missed.get(),
             loading_objstm: self.loading_objstm.get(),
+            decode: self.budget.decode.remaining(),
         }
     }
 
@@ -344,6 +362,7 @@ impl DocState {
         self.retained.set(c.retained);
         self.missed.set(c.missed);
         self.loading_objstm.set(c.loading_objstm);
+        self.budget.decode.set_remaining(c.decode);
     }
 
     /// Begins operation `op` (ADR 0045 point 3), a job (ADR 0046 point 1). The same operation

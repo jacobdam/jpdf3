@@ -122,11 +122,11 @@ fn read_as(recovery: Recovery) -> Recovery {
 /// `open`'s answer (an error without its offset).
 fn whole_reading(data: &[u8]) -> String {
     let limits = Limits::default();
-    let parsed = match XrefDocument::parse(data, &limits) {
+    let parsed = match XrefDocument::parse(data, &limits, Box::new(jpdf_syntax::NoDecoder)) {
         Ok(doc) => format!("parsed {:?}", read_as(doc.recovery())),
         Err(e) => error(&e),
     };
-    let opened = match XrefDocument::open(data, &limits) {
+    let opened = match XrefDocument::open(data, &limits, Box::new(jpdf_syntax::NoDecoder)) {
         Ok(Opened::Plain(doc)) => format!("plain {:?}", read_as(doc.recovery())),
         Ok(Opened::Encrypted(doc)) => format!(
             "encrypted {:?} {:?} {:?}",
@@ -249,7 +249,7 @@ fn open_agrees_with_parse(
     new: &str,
     at: &str,
 ) -> Result<&'static str, String> {
-    let opened = XrefDocument::open(data, &Limits::default());
+    let opened = XrefDocument::open(data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder));
     let got = match (&opened, parsed) {
         (Ok(Opened::Plain(_)), Ok(())) => return Ok("plain"),
         (_, Ok(())) => return Err(format!("{at}: open {opened:?}, parse opens it")),
@@ -365,7 +365,8 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         let engines = [qpdf, mutool, pdfinfo];
         engines_of.insert(row, engines);
         wholes.insert(row, whole_reading(&data));
-        let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+        let got = XrefDocument::parse(&data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
+            .map(|_| ());
         answers.insert(row, got.is_ok());
         // The model reads each duplicate as its last entry; `duplicates_read_as_their_last_entry`
         // below checks that against the engines and jpdf row by row.
@@ -373,11 +374,15 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         *open_kinds
             .entry(open_agrees_with_parse(&data, &got, new, &at).unwrap_or_else(|e| panic!("{e}")))
             .or_insert(0) += 1;
-        if let Ok(doc) = XrefDocument::parse(&data, &Limits::default()) {
+        if let Ok(doc) =
+            XrefDocument::parse(&data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
+        {
             opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
         }
         // And the document `open` returns (S2.2 of PR #1043).
-        if let Ok(Opened::Plain(doc)) = XrefDocument::open(&data, &Limits::default()) {
+        if let Ok(Opened::Plain(doc)) =
+            XrefDocument::open(&data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
+        {
             opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
         }
         if got.is_ok() {

@@ -211,7 +211,7 @@ fn fnv1a64(data: &[u8]) -> String {
 /// it), `plain` (not encrypted), or the error.
 fn jpdf(data: &[u8], password: &str) -> String {
     let limits = Limits::default();
-    let doc = match XrefDocument::open(data, &limits) {
+    let doc = match XrefDocument::open(data, &limits, Box::new(jpdf_syntax::NoDecoder)) {
         Ok(Opened::Encrypted(doc)) => doc,
         Ok(Opened::Plain(_)) => return "plain".to_owned(),
         Err(e) => return format!("x {e}"),
