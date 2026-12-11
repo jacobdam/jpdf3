@@ -167,9 +167,9 @@ resume point one byte later must fail at least one of these tests. Rule 5's poin
 of the file, so a point one byte later is equivalent there (task 2's scan clamps a point to
 the end of the file and never slices past it). A point one byte earlier is an equivalent
 mutant: the byte before each point is white space, a token's last byte, a hex digit, `<`, `>`
-or the end-of-line marker, none of which can start `obj`, `trailer` or `%`, and `floor` and the look-back don't
-depend on `search`. Replacing `Resume` with the lexer's `pos()` must fail rules 1 and 3's
-tests, and a 7-byte step-back must fail rule 2's R5.1 test.
+or the end-of-line marker, none of which can start `obj`, `trailer` or `%`, and `floor` and
+the look-back don't depend on `search`. Replacing `Resume` with the lexer's `pos()` must fail
+rules 1 and 3's tests, and a 7-byte step-back must fail rule 2's R5.1 test.
 
 **What a broken implementation still passes:**
 - A `Resume` built from `Malformed`'s offset for rule 1 instead of the keyword's first byte.
