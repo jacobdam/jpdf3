@@ -7,8 +7,8 @@ Status: proposed for #1341 (`flaky`), 2026-12-10. The diff
 ## Problem
 Main's `ci` failed twice in a row in job `project-macos`, protected test `guard-reactions`:
 `guard --selftest` printed `FAIL: push check 15 -> False, expected True` (574/575), on run
-48665463959 (commit 60fe2745, an ADR wording change; its rerun was cancelled when a newer main
-run started) and on run 48673508973 (commit 5598e4d3,
+48665463959 (commit 60fe2745, an ADR wording change; its rerun was cancelled because no hosted
+macOS runner picked it up) and on run 48673508973 (commit 5598e4d3,
 #1338). No earlier main run since #1312 (which added the check, merged 2026-12-10 15:02 UTC)
 failed it, so the check passes or fails with the speed of the hosted runner.
 
