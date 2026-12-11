@@ -248,13 +248,13 @@ impl Store {
         let staged = path.with_extension(format!("{}.{seq}{STAGED}", std::process::id()));
         let fail = |e: std::io::Error| {
             let _ = std::fs::remove_file(&staged);
-            format!("{}: writing its record: {e}", p.url)
+            format!("writing its record: {e}")
         };
         let mut f = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&staged)
-            .map_err(|e| format!("{}: writing its record: {e}", p.url))?;
+            .map_err(|e| format!("writing its record: {e}"))?;
         f.write_all(text.as_bytes())
             .and_then(|()| f.sync_all())
             .map_err(fail)?;

@@ -427,7 +427,7 @@ fn read_archives(
     for &a in which {
         let p = planned.get(a).ok_or("no archive")?;
         if p.members.is_empty() {
-            store.write(p, &[])?;
+            store.write(p, &[]).map_err(|m| format!("{}: {m}", p.url))?;
         }
         let s = state.get_mut(a).ok_or("no archive")?;
         s.left = p.members.len();

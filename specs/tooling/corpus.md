@@ -104,9 +104,10 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
    `downloads.digitalcorpora.org` only redirects there, so it is not listed). A manifest row
    with any other host, or `http:`, is a parse error. A host joins either list only through an
    ADR.
-5. **`jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin]`** (and `build wide-NNNN`
-   with the same flags, item 11) first checks its outputs
-   and reads the archive pins (item 10; before any request), then fetches each source's pinned
+5. **`jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin] [--deadline MIN]`** (and
+   `build wide-NNNN` with the same flags, item 11) first checks its outputs, reads the archive
+   pins (item 10) and takes the tier's lock (item 10, Records; all before any request), then
+   fetches each source's pinned
    commit with
    `git fetch --no-write-fetch-head --depth 1 --no-tags <url> <commit>` into the bare repository
    `<cache>/git/<name>.git` (once; later runs are offline) and keeps it with the ref
@@ -116,7 +117,11 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
    `git ls-tree -r -l -z <commit>`, applies item 3, adds the archive sample's rows (item 10,
    after the git sources in the dedupe order), and writes the manifest to
    `<repo>/tools/corpus/manifests/regress.tsv`. `--jobs J` (1–32, default 8) bounds the archive
-   requests at once.
+   requests at once. `--deadline MIN` (1–1440 minutes, none by default) gives the run a
+   deadline (item 10, Deadline): a run it stops with an archive still lacking a record prints
+   `<tier>: <done> of <planned> archives done; run it again to go on`, exits with status **3**,
+   and writes nothing in the checkout. A run that fails (exit 1) writes nothing in the checkout
+   either; both keep every record already written (ADR 0050 points 4 and 5).
    - **Outputs** (ADR 0044 clause 3; `Outputs::check` in `main.rs`, the only way to the
      paths it writes): before any request, each of the tier's manifest (for `regress`,
      `tools/corpus/manifests/regress.tsv`) and its pins file (`Tier::pins_rel`) is walked from
@@ -203,8 +208,12 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
    never committed; a worktree's parent checkout counts). Before anything is created, the
    nearest existing ancestor is canonicalized and the rest of the path appended; that path
    must not be under the repository root, and no ancestor may contain `.git`. Otherwise it is
-   a usage error. The tier directory (`<cache>/<tier>`) and `<cache>/git` are created and
-   must canonicalize to themselves (a symlink there is a usage error).
+   a usage error. The tier directory (`<cache>/<tier>`), `<cache>/git`, and for `build`
+   `<cache>/build` and `<cache>/build/<tier>` (item 10, Records) are created and must
+   canonicalize to themselves (a symlink there is a usage error). The cache path is therefore
+   canonical, which macOS's no-link open of a record needs (item 10). `build` keeps every
+   member it reads in `<cache>/<tier>/`, so on the machine that built a tier `fetch <tier>`
+   finds its archive rows there (item 10, Kept files).
    A `$HOME` that is itself a git working tree (a dotfiles repository) therefore refuses the
    default cache; pass `--cache` or set `JPDF_CORPUS_CACHE`. Interrupted runs may leave
    `*.part` files; they are never read (the bench reads `*.pdf` only).
@@ -302,20 +311,76 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
      sampled=<members planned> too_large=<n> other=<n> skipped: directory=<n> encrypted=<n>
      data_descriptor=<n> flags=<n> method=<n> name=<n> empty=<n> license: <terms>`, the skips
      item 9's, summed).
-   - **Member reads** (after the whole plan, up to `jobs` at once, stopping after the first
-     error as the plan does; a progress line every 1 000 members): per planned member, its
+   - **Member reads** (after the whole plan and the records' skip check, below; only the
+     archives without a usable record; up to `jobs` at once, members claimed in plan order,
+     stopping after the first error as the plan does; a progress line every 1 000 members):
+     per planned member, its
      local header (`local_header_len` bytes at its offset) through item 9's `member`, then its
      `csize` compressed bytes at `data`, decoded exactly as `fetch` decodes an archive row
      (item 6, `fetch::decode_member`: stored bytes equal to `size`, a deflate stream that ends
      with exactly `size` bytes); its CRC-32 (APPNOTE 4.4.7: reflected polynomial `0xEDB88320`,
      initial value and final XOR `0xFFFFFFFF`) must equal the pinned central directory's, since
      the row's blob id is computed from the same bytes and can't catch a changed member (ADR
-     0023's amendment of 2026-12-08); then the row: the decoded bytes' git blob id, `size`, and
-     `<archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>` (item 2). Each set's rows
+     0023's amendment of 2026-12-08); the decoded bytes are kept (Kept files, below), and once
+     every planned member of an archive is kept its record is written (Records). The rows come
+     from the publish check: the record's git blob id, `size`, and
+     `<archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>` (item 2), `data` from
+     the local header that check reads. Each set's rows
      form its group, in archive then directory order, with the header line
      `source <name> <base> files=<rows kept after the dedupe>` + `Counts::header_tail`; the
      merge (item 3's dedupe by blob id, git sources first, then GovDocs1, then SafeDocs) drops a
      repeat, and `sampled=` counts members before it.
+   - **Records** (`tools/corpus/src/resume.rs`, ADR 0050 points 1, 2, 6 and 7): one per
+     sampled archive in `<cache>/build/<tier>/`, named `<git blob id of the archive URL>.rec`,
+     always used: there is no mode without them. Its text is the line
+     `jpdf-corpus archive record 1`, then `url<TAB>length<TAB>end_blob` (the pin as this run
+     planned it), then per planned member in directory order
+     `name<TAB>local header offset<TAB>data offset<TAB>blob id`, every line ending with a
+     newline. It is written staged (`<blob id of the URL>.<pid>.<n>.tmp`, `create_new`, synced) and renamed
+     into place. It is read as hostile input: opened with no link followed at its name
+     (macOS: `O_NOFOLLOW_ANY` from `jpdf_fsio::NO_LINK_FLAGS`, no link at any component, which
+     holds since the cache path is canonical, item 7; Linux: `O_NOFOLLOW`, the last component),
+     with `jpdf_fsio::OPEN_FLAGS` (non-blocking), the handle a regular file, at most 32 MiB
+     (read to the cap + 1), UTF-8, parsed strictly (the first line exact; exactly 3 and 4
+     tab-separated fields; no empty field and no control character; offsets `0` or decimal
+     with no leading zero; blob ids 40 lowercase hex digits). **The skip check:** a record is
+     used to skip its archive when it passes that read and its URL, its pin and its members'
+     names and local header offsets, in order, equal this run's plan; a run that doesn't
+     publish checks no more. **The publish check**, once every archive has a record, on every
+     record, those this run wrote included (`resume::check`, the only maker of the
+     `resume::Checked` the rows come from): each member's kept file passes `fetch`'s
+     verification (a regular file opened non-blocking, of the member's size, with the record's
+     blob id) and its CRC-32 equals the pinned central directory's; then each member's local
+     header is read again from the host (one ranged read each, up to `jobs` archives at once,
+     item 9's `member`) and must give the record's data offset. A record that fails the skip
+     or the publish check is not an error: the run prints
+     `record not used: <archive URL>: <reason>`, deletes it (whatever is at its name: a file, a
+     link, a FIFO, a directory) and reads that archive again, under the same deadline; an
+     archive whose record fails the publish check again after this run read it again fails the
+     build (the host changed it while the run read it). Each round prints
+     `archives: <planned> planned, <n> to read (<m> members)` and `archive read: <URL>` per
+     archive it reads. With `--repin`, the pins a run checks records against are the host's,
+     so an archive the host changed since its record was written is read again and the pins
+     written are the ones every used record matches.
+   - **Lock:** a run holds an exclusive lock (`File::try_lock`, dropped by the OS when the
+     process ends) on `<cache>/build/<tier>/lock`, opened (made when missing) with the
+     records' flags. Another run holding it is a usage error; a link, a FIFO, a directory or
+     anything else not a regular file at its name is a usage error (`<path>: not a regular file;
+     remove it`), without blocking; any other failure is an error; all before any request.
+     Holding it, the run removes every name in `<cache>/build/<tier>/` ending `.tmp` (staged
+     records a killed run left), which no run reads.
+   - **Kept files** (ADR 0050 point 3): each member's decoded bytes are written to
+     `<cache>/<tier>/<blob id>.pdf` exactly as `fetch` writes a file (item 6: a
+     `<blob>.<pid>.<n>.part` created new, checked for size and blob id, renamed); a verified
+     file already there is kept. The directory is a superset of the manifest's archive rows
+     (it also holds members the merge drops); `regress`'s git rows are not kept there.
+   - **Deadline** (ADR 0050 point 4): with `--deadline MIN`, once `MIN × 60` seconds have
+     passed since the run started (checked as each member is claimed), no member of an archive
+     none of whose members has started is started; members of started archives are read and
+     their records written. With members claimed in plan order, at most `jobs` archives are
+     started at the deadline, so a run overruns it by at most the time to finish them. A run
+     that ends with an archive lacking a record returns its count of archives with one, and
+     `build` exits 3 (item 5).
    - The sample reads the host through the `archive::Ranges` trait (a length, and exactly
      `len` bytes at an offset). `build` uses `archive::Curl`: the length is the
      `Content-Length` of a `HEAD` request (item 6's hardened curl with `--head`, no
@@ -344,13 +409,16 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
      manifest (item 5's outputs). The committed file was written by PR #1046's `--repin` build of
      2026-12-07 (`write_pins`' exact text, which a test checks).
    - Any failure (a request after its attempts, an archive the reader refuses, a pin mismatch, a
-     member that doesn't decode or fails its CRC-32) fails the build, naming the archive (and
-     the member). Once a failure is recorded, each worker stops at its
-     next check (one per archive it takes); work already past its check (at most one archive
-     per worker) still runs and finishes, and the first error in archive order is returned.
+     member that doesn't decode or fails its CRC-32, a record or kept file that can't be
+     written, a header read of the publish check after its attempts) fails the build, naming the
+     archive (and the member). Once a failure is recorded, each worker stops at its
+     next check (one per archive or member it takes); work already past its check (at most one
+     per worker) still runs and finishes, and the first error in archive order is returned. The
+     records written before it stay, so the next run reads only the archives without one.
 
 11. **The `wide` shards** (`build wide-NNNN`, `sources::wide_source`; ADR 0023 item 7).
-   `jpdf-corpus build wide-NNNN [--cache DIR] [--jobs J] [--repin]` builds shard NNNN from
+   `jpdf-corpus build wide-NNNN [--cache DIR] [--jobs J] [--repin] [--deadline MIN]` builds
+   shard NNNN from
    SafeDocs alone, with no git source:
    - **Archives:** SafeDocs archives `64 × (NNNN − 1)` to `64 × NNNN − 1` (the last shard,
      `0124`, ends at archive 7932), leaving out each one divisible by 80 (the regress archives,
@@ -375,13 +443,17 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
      pins (`write_pins_for`, whose first line names the tier), through item 5's checked
      outputs and staged publish. The directory `tools/corpus/manifests/wide` is checked before
      any work (`walk_dir`: each component with `symlink_metadata`; a link or a file at a
-     component fails the build), and, when missing, made after every input has been read and
-     before the first request (`Outputs::make_dirs`, `create_dir`, which never follows a link),
-     so a build refused for an input leaves nothing in the checkout.
+     component fails the build), and, when missing, made only when the build publishes
+     (`Outputs::publish` calls `Outputs::make_dirs`, `create_dir`, which never follows a link;
+     ADR 0050 point 4), so a build refused, failed or stopped by its deadline leaves nothing in
+     the checkout.
    - **Cost:** a shard is about 62 000 members (62 162 planned for `0001` on 2026-12-08) and
      about 60 GB to read once (ADR 0023 item 8). The
      archive host gave about 2.1 MB/s in total on the Mac mini on 2026-12-08 (16 parallel
-     ranged reads), so a build takes about 8 hours; #1182 decides how the first shard is built.
+     ranged reads), so a build takes about 8 hours, done as several runs of `--deadline`
+     (item 10's records; ADR 0050 Requirements on future callers, #1182). The cache keeps
+     about 60 GB per built shard in `<cache>/wide-NNNN/` and its records in
+     `<cache>/build/wide-NNNN/`; `fetch wide-NNNN` on that machine then downloads nothing.
    - `fetch wide-NNNN` fetches a committed shard like any tier (item 6), into
      `<cache>/wide-NNNN/`.
 
@@ -431,7 +503,18 @@ Not applicable (development tool).
   `build: <pins file>:<line>: <problem>` (a bad row, `pinned but not sampled`) or
   `build: <pins file>: not UTF-8`, or the repository-input read's error as for a manifest.
   The URL and the measured length and blob id come from the code and the host; none is a
-  byte of the pins file (ADR 0044 clause 4). Outputs (item 5): `build: <path>: a symbolic link`,
+  byte of the pins file (ADR 0044 clause 4). Records (item 10): `build: <archive URL>: its
+  record failed the publish check after this run read it again`, `build: <archive URL>:
+  <member name>: writing its record: <OS error>` or `keeping <path>: <problem>`, and
+  `build: <record path>: removing it: <OS error>`, exit 1; a record not used is not an error
+  (`record not used: <archive URL>: <reason>` on stderr: `opening it: <OS error>`, `not a
+  regular file`, `more than 33554432 bytes`, `not UTF-8`, `does not end with a newline`, `bad
+  first line`, `line <n>: expected <k> fields`, `line <n>: bad blob id`, `bad length`, `bad
+  header offset`, `bad data offset`, `its URL differs`, `its pin differs`, `its members differ
+  from the plan`, `kept file <path>: <problem>`, `<member name>: local header gives data offset
+  <n>, the record <n>`, `no record`). The lock: `<lock path>: another build of <tier> holds the
+  lock` or `<lock path>: not a regular file; remove it (one build per tier at a time)`, exit 2;
+  `<lock path>: <OS error>`, exit 1. A run its deadline stopped: exit 3 (item 5). Outputs (item 5): `build: <path>: a symbolic link`,
   `not a directory` or `not a regular file`, each followed by `; outputs are written only
   through plain directories (ADR 0044 clause 3)`, or `<path>: <OS error>` for a failed check,
   stage or rename; after a failed pins rename, `; the previous manifest was not written back
@@ -439,8 +522,8 @@ Not applicable (development tool).
   previous manifest back failed too (<error>): the new manifest stays with the old pins`. The
   rendered manifest over a cap: `build: <n> rows, more than a manifest
   holds (200000)` or `build: the manifest is <n> bytes, more than 33554432`.
-- Usage (unknown command, tier or flag, missing value, a flag twice, `--jobs` out of range,
-  a cache inside the repository): the problem and the usage line, exit 2.
+- Usage (unknown command, tier or flag, missing value, a flag twice, `--jobs` or `--deadline`
+  out of range, a cache inside the repository): the problem and the usage line, exit 2.
 
 ## Limits
 Manifests are committed but still parsed as outside input: ≤ 32 MiB per manifest file
@@ -469,7 +552,14 @@ read is a `get` (none can panic). No
 panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints). A `wide`
 shard (item 11): about 62 000 rows (under the 200 000-row cap) and about 14 MB of manifest
 (under 32 MiB); its build also holds `regress.tsv` and every earlier shard's manifest parsed
-(each within the same caps).
+(each within the same caps). Records (item 10): at most 32 MiB each, read to the cap + 1 byte
+(65 535 members of at most 339 bytes: a 255-byte name, two 20-digit offsets, a 40-digit blob id
+and four separators, plus the two header lines), one held per job while it is checked. The
+publish check holds per job one kept file of at most 16 MiB + 1 byte and one local header, so
+32 jobs stay under the member reads' 1.1 GiB. Disk: the kept files, about 60 GB per `wide`
+shard and about 11 GB for `regress`'s archive rows, and the records, about 4 MB per shard;
+nothing removes them (a machine that builds another shard removes the last one's, ADR 0050
+Requirements on future callers). An archive is read at most twice in one run.
 
 ## Security
 - **Sealed tier:** fetch takes a tier name, never a path, and the table holds no sealed entry,
@@ -553,6 +643,17 @@ shard (item 11): about 62 000 rows (under the 200 000-row cap) and about 14 MB o
   Arithmetic: `size + 1` is `saturating_add` on a manifest size ≤ 64 MiB; an archive row's
   range end `data + csize - 1` cannot overflow (the parser checked `data + csize` and
   `csize ≥ 1`), and `csize + 1` is `saturating_add`.
+- **Records (ADR 0050, P35):** a record is hostile input (item 10: no-link non-blocking open,
+  a regular-file handle, the 32 MiB cap, a strict parse; a blob id is checked as 40 lowercase
+  hex digits before it names a kept file's path). A record is trusted only for its blob ids,
+  and only after the publish check ties each one to a kept file with the pinned CRC-32 and to
+  a data offset this run read; every other row field is this run's own. Hand mutations, each
+  failing a test: the deadline compared with `>` (the at-the-deadline cases of (a), (b) and
+  the wide-like set), the publish check's data offset comparison dropped (the changed local
+  header case). Still passes: a record and a kept file both replaced consistently (right size,
+  blob id and CRC-32 for other bytes) by a writer of the user's cache (ADR 0050 Verification),
+  and a link swapped in at a kept file's name after its check (the bytes are verified again by
+  each later `fetch`).
 
 ## Accessibility
 Not applicable (command-line development tool).
@@ -562,9 +663,11 @@ macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 
 ## Performance
 `build regress` from a warm git cache: a few seconds for the git sources (fsck of ~500 MB of
-packs), then the archive sample, bound by the network: every sampled member is read on every
-build (about 15 300 members; the build of 2026-12-08 with `--jobs 16` took 86 minutes, and
-its manifest was byte for byte the one PR #1046's build wrote on 2026-12-07). `fetch regress`:
+packs), then the archive sample, bound by the network: on an empty cache every sampled member
+is read (about 15 300 members; the build of 2026-12-08 with `--jobs 16` took 86 minutes, and
+its manifest was byte for byte the one PR #1046's build wrote on 2026-12-07). A run with every
+record in place reads no member but every local header again (one ranged read each) and
+every kept file locally; ADR 0050 task 2 (#1216) measures both on the Mac mini. `fetch regress`:
 bound by the network; 5 250 files, 438 MB at the part-1 pins (about 4 minutes with
 `--jobs 16` on a home connection).
 
@@ -671,8 +774,14 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   `regress.tsv`, shard 0001 and shard 0002 in that order, each with its own rows, and for
   shard 1 `regress.tsv` alone; a link at the `wide` directory fails `Outputs::check` itself;
   `build wide-0001` needs no earlier shard, and with no `wide`
-  directory a build refused for missing `regress.tsv` or pins leaves none, while one that reads
-  every input makes it (`build_wide_reads_every_input_before_any_request`); `make_dir` refuses
+  directory a build refused for missing `regress.tsv` or pins leaves none, and so does one that
+  reads every input and fails on its first request (`build_wide_reads_every_input_before_any_request`);
+  `build wide-0001` through `build_tier` on its 63 archives served from memory, one member
+  each: a one-job `--deadline 1` run whose clock passes 60 s after 5 member reads exits 3 with
+  5 members read and no `wide` directory, the next run reads the other 58 and writes the manifest
+  and pins byte for byte as one uninterrupted run on another cache, and while a store holds the
+  tier's lock the build is a usage error with no request
+  (`a_wide_build_stopped_by_its_deadline_writes_nothing_and_resumes`); `make_dir` refuses
   a link, a file and `..` (`make_dir_refuses_links_and_files`); `build` and
   `fetch` of `wide-NNNN` on the command line and their usage errors;
 - the curl-backed reader (`build_reads_lengths_and_ranges_through_curl`, the curl stand-in with
@@ -694,7 +803,39 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - `select` (sort, then `--limit`) and `Report::exit_code` (0, 1 before 75, 75);
 - cache rules: inside the repository (also via `..`, nothing created), inside another git
   working tree, through a symlinked root, a symlinked tier directory, precedence;
-- CLI parsing: usage errors (exit 2), unknown tier.
+- CLI parsing: usage errors (exit 2), unknown tier; `--deadline` 1, 50 and 1440 accepted,
+  none by default, and 0, 1441, -1, a missing value, the flag twice and `fetch --deadline`
+  refused.
+- records and resumed runs (`resume_tests.rs`, ADR 0050 Verification; the archive tests'
+  in-memory host, three archives of two, one and one members, one job, a clock counting member
+  data reads): (a) stopped before archive 0, 1 and 2 (deadline at 0, 2 and 3 reads), the next
+  run publishes one uninterrupted run's manifest and pins and reads exactly the archives the
+  first left, and after a full run `fetch` on the same cache finds all 4 archive rows cached
+  and downloads none (`a_run_stopped_at_each_archive_boundary_resumes_to_one_runs_output`); a
+  SafeDocs set that skips archives, merged after a prior manifest, stopped after its first
+  archive, resumes to one run's files reading only the second
+  (`a_wide_like_set_resumes_to_one_runs_output`); (b) a deadline after the first member: archive
+  0's second member is still read, only its record is written, exit partial (1 of 3); archive
+  1's first member, claimed after 2 reads, starts with the deadline at 3 and not at 2
+  (`a_deadline_finishes_started_archives_and_starts_none_at_it`); (c) each record not used
+  makes only its archive be read again and leaves the output one run's: a bad first line, no
+  final newline, an uppercase blob id, another pin, another URL (another archive's record), one
+  member more, one less, another header offset, a symbolic link to a good copy, a FIFO, a
+  directory, a kept file missing, of another size, of another blob id, and other bytes of the
+  same size under the blob id the record carries (the CRC-32 check alone); a record left as it
+  was makes no archive be read (`a_record_not_used_is_read_again`); a record of exactly 32 MiB
+  is read (refused by its first line) and one byte more is refused for its size
+  (`a_record_over_the_cap_is_refused_and_one_at_it_is_read`); a local header whose extra field
+  the host grew by 4 bytes taken from a gap before the directory (same directory, same pins)
+  sends its archive back and the run publishes the new data offset, as one run on the changed
+  host does (`a_local_header_changed_on_the_host_sends_its_archive_back`); (d) a member read that
+  fails in the third archive fails the run with its error, the first two records stay, and the
+  next run reads only the third (`a_failure_keeps_the_finished_archives`); (e) `--repin` with the
+  host changing archive 1 between runs reads only it and writes the new pins
+  (`repin_reads_again_only_the_archive_the_host_changed`); (f) a second store of a tier is
+  refused while the first lives and another tier is free; a link, a dangling link, a FIFO and a
+  directory at the lock's name are usage errors; a staged `.tmp` name is removed and `x.rec` and
+  `x.tmpl` stay (`one_run_per_tier_and_staged_records_are_removed`).
 - archive sample's member reads (`archive_tests.rs`): two archives read end to end (a stored
   and a deflated member's rows with their exact URLs, every request logged: per member its
   44-byte local header and its data, nothing for the members left out; the header line; a
