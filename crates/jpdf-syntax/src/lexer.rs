@@ -874,6 +874,10 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 ));
             };
             self.check_string(&out)?;
+            if !matches!(b, b'(' | b')' | b'\\' | b'\r') {
+                self.plain_span(&mut out, b)?;
+                continue;
+            }
             self.bump();
             match b {
                 b'(' => {
@@ -888,17 +892,62 @@ impl<'a, 'b> Lexer<'a, 'b> {
                     mem::push(&mut out, b)?;
                 }
                 b'\\' => self.escape(&mut out)?,
-                b'\r' => {
-                    // An end-of-line marker inside a string reads as a single LF.
+                // CR, the one byte left (plain bytes took the span above): an end-of-line marker
+                // inside a string reads as a single LF.
+                _ => {
                     if self.peek()? == Some(b'\n') {
                         self.bump();
                     }
                     mem::push(&mut out, b'\n')?;
                 }
-                _ => mem::push(&mut out, b)?,
             }
         }
         Ok(out)
+    }
+
+    /// Takes the plain bytes of a literal string from the position (none of `(`, `)`, `\` and
+    /// CR, each of which stands for itself) a span at a time (#1456: byte by byte, the budget's
+    /// bookkeeping took nearly all of the time of a 16 MiB string). The caller has peeked a
+    /// plain byte and run `check_string` on `out`.
+    ///
+    /// A span only fills the room `out` already has, so it allocates nothing: it is copied,
+    /// stepped over and charged, with no failure point between. A plain byte that finds `out`
+    /// full is taken as the byte loop takes it, charged and then pushed, so `out` grows only
+    /// there, by the push's doubling, with that byte already charged when a growth is refused:
+    /// every growth and its refusal are the byte loop's (S1.1 of PR #1458).
+    ///
+    /// The span ends where the byte loop's next check would first fail: with `out` holding `L`
+    /// bytes and `U` bytes lexed, the check before span byte `j` sees `L + j` and `U + j`, so
+    /// the span is at most `string_room + 1 - L` and `remaining + 1` bytes long, and the check
+    /// after it fails at the same count as the byte loop's would, with the same error. It also
+    /// ends at the run held and at [`PLAIN_SPAN`], so the cancel signal and the memory checkpoint
+    /// still run at least once per `PLAIN_SPAN` bytes.
+    fn plain_span(&mut self, out: &mut Vec<u8>, peeked: u8) -> Result<(), SyntaxError> {
+        let max = self
+            .string_room
+            .saturating_add(1)
+            .saturating_sub(out.len())
+            .min(self.budget.remaining().saturating_add(1))
+            .min(out.capacity().saturating_sub(out.len()))
+            .min(PLAIN_SPAN);
+        let from = self.pos.saturating_sub(self.run_start);
+        let held = self.run.get(from..).unwrap_or_default();
+        let held = held.get(..max).unwrap_or(held);
+        let n = held
+            .iter()
+            .position(|b| matches!(b, b'(' | b')' | b'\\' | b'\r'))
+            .unwrap_or(held.len());
+        let span = held.get(..n).unwrap_or(held);
+        if span.is_empty() {
+            // `out` is full (or, not reached, since `peek` leaves the run holding the
+            // position, the run is empty): the peeked byte as the byte loop takes it.
+            self.bump();
+            return mem::push(out, peeked);
+        }
+        mem::extend_from_slice(out, span)?;
+        self.pos = self.pos.saturating_add(span.len());
+        self.budget.charge(span.len());
+        Ok(())
     }
 
     /// ISO 32000-2 §7.3.4.2, Table 3: escape sequences in literal strings.
@@ -941,6 +990,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
         }
     }
 }
+
+/// Longest span of plain literal-string bytes copied at once ([`Lexer::plain_span`], #1456):
+/// the bytes lexed between two runs of the cancel signal and the memory checkpoint inside one
+/// string.
+const PLAIN_SPAN: usize = 64 * 1024;
 
 /// Longest token read as a generation number in `num gen R` (#113). A generation is a
 /// non-negative integer that fits `u16` (ISO 32000-2 §7.3.10, §7.5.4: at most 65 535), so 5 digits;
