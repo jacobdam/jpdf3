@@ -32,6 +32,7 @@ dependencies = [
 name = "jpdf-backends"
 version = "0.0.0"
 dependencies = [
+ "jpdf-alloc",
  "jpdf-mem",
  "jpdf-testgen",
  "jpdf-traits",

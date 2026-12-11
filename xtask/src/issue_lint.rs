@@ -477,7 +477,7 @@ fn ops_problems(issue: &Issue, process: &BTreeSet<String>, current: Option<&str>
 }
 
 /// `N` of an exact `Follow-up of: #N` line (trailing whitespace allowed), else `None`.
-fn follow_up_parent(line: &str) -> Option<u64> {
+pub(crate) fn follow_up_parent(line: &str) -> Option<u64> {
     let digits = line.strip_prefix(FOLLOW_UP)?.trim_end();
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || digits.starts_with('0') {
         return None;

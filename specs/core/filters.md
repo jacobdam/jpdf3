@@ -105,9 +105,10 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
    - **FlateDecode** (§7.4.4): the input is a zlib stream (RFC 1950 framing, §7.4.4.1), decoded
      by the caller's `jpdf_traits::Inflate` with `FlateFormat::Zlib` and the stage's cap as
      `DecodeLimits::max_output_bytes` (P2, P3: this crate never names a backend; the engine and
-     jpdf-cli will pass `jpdf_backends::MinizFlate`). It runs once, with no counting pass: the
-     backend allocates its output as it decodes, through `jpdf-mem`, never past the cap
-     (`Inflate`'s contract). Then the output's length is charged to the budget (item 5): the
+     jpdf-cli will pass `jpdf_backends::MinizFlate`). The stage calls it once, with no counting
+     pass of its own: the backend allocates its output through `jpdf-mem`, never past the cap
+     (`Inflate`'s contract; the miniz adapter counts the output itself when it passes its first
+     buffer, specs/core/backend-flate.md). Then the output's length is charged to the budget (item 5): the
      budget counts bytes produced, and the miniz adapter's first buffer is 4 KiB whatever the
      output, so charging the capacity would charge 4 KiB for a 5-byte stream. A buffer whose
      capacity passes the cap is refused with the cap's limit (Limits), charged its length within
@@ -462,16 +463,14 @@ pipeline (not yet).
   same way. At most two such buffers are alive at once (a stage's input and its output; for
   LZWDecode or FlateDecode with a predictor, the decoder's input is dropped before the predictor's
   output is allocated, so its input and output, then its output and the predictor's), each within
-  the per-stream cap (128 MiB at the defaults), so 256 MiB together. **FlateDecode is the
-  exception:** its buffer is the backend's. The miniz adapter allocates it through `jpdf-mem` and
-  grows it by doubling up to the cap (specs/core/backend-flate.md), so its capacity is at most the
-  cap (checked here too) but not its length, and its `LimitExceeded("memory")` passes through. Its
-  last growth, from a length below the cap to the cap, holds the old and the new buffer at once if
-  the reallocation is not in place: with the stage's input (an earlier stage's output; the file's
-  bytes are borrowed), less than three per-stream caps (384 MiB at the defaults) during that step,
-  against memory-budget.md's requirement that a jpdf-filters buffer never holds 1.5 × the cap during
-  a reallocation. #1008 reconciles them; nothing on the open path decodes streams yet. Its window
-  and tables are on the stack. On top of the process cap (P8), the image path will keep every allocated
+  the per-stream cap (128 MiB at the defaults), so 256 MiB together. **FlateDecode's** buffer is
+  the backend's. The miniz adapter allocates it through `jpdf-mem` and never grows it (#1008,
+  specs/core/backend-flate.md): a first buffer of `min(cap, max(4 KiB, 2 × input))`, and for a
+  longer output, after dropping it, a counting pass that allocates nothing and one buffer of the
+  counted length. So it holds one buffer at a time, within the cap (checked here too), and the
+  stage's two-buffer bound above holds for it; its capacity is its length or the first buffer,
+  and its `LimitExceeded("memory")` passes through. Its state, tables and 32 KiB counting
+  window are on the stack. On top of the process cap (P8), the image path will keep every allocated
   input and intermediate buffer within the shared 128 MiB allowance, while an input borrowed
   from the file is not charged, as `ImageInputBudget` says (Requirements on future callers). The
   decoder loops allocate nothing (the filling pass writes into the buffer), so they need no
@@ -482,11 +481,12 @@ pipeline (not yet).
   byte, in the counting pass; an LZW code's string is rebuilt by walking its entries, one step per
   output byte, and the counting pass stops at the first string that passes its cap, at most 3839
   bytes of work past it; a predictor step reads each input byte once, a TIFF sample twice;
-  FlateDecode runs once, and the miniz adapter's buffer grows by doubling, so its copies are
-  linear in the output). The
+  FlateDecode is one backend call, in which the miniz adapter decodes a stream past its first
+  buffer up to three times, each linear: specs/core/backend-flate.md, Performance). The
   first stage reads the raw bytes (at most the file); each later stage reads the output of the stage
   before it, which can be many times the file but is at most the per-stream cap. So one call reads
-  at most the file plus `MAX_FILTERS` − 1 per-stream caps, twice; the document budget bounds the
+  at most the file plus `MAX_FILTERS` − 1 per-stream caps, twice (a FlateDecode input up to
+  three times); the document budget bounds the
   output across calls, not the input read (Per document).
 - **Arithmetic:** the crate denies `clippy::arithmetic_side_effects`; counts use
   `checked_add`, offsets `saturating_add` within the input's length, an ASCII85 group is
@@ -501,8 +501,10 @@ pipeline (not yet).
   exact-capacity output here already meets "grow in chunks, never reserve speculatively".
 - **The `Inflate` a caller passes** (the engine and jpdf-cli, when they decode streams) is
   `jpdf_backends::MinizFlate`, or another adapter that passes `jpdf_traits::conformance::flate`
-  and allocates through `jpdf-mem` (or inside an `admit` reservation of its cap, P8): this crate
-  checks the returned buffer's capacity against the cap, not how the backend got there.
+  and allocates through `jpdf-mem` (or inside an `admit` reservation of its cap, P8), never
+  reallocating its output past the cap (specs/core/memory-budget.md's requirement on
+  jpdf-filters, which the miniz adapter meets since #1008): this crate checks the returned
+  buffer's capacity against the cap, not how the backend got there.
 - **Crypt and decryption** (#581): decrypted output is charged as a stage's output (P12).
 - **A caller with a resolver** (jpdf-cos) that wants indirect `/Filter` or `/DecodeParms` values
   resolves them into a direct dictionary first; this crate never resolves.

@@ -80,6 +80,8 @@ fn report_from_saved_inputs() {
         "Re-runs (attempt > 1): 2, of which ended in success: 1.",
         "Failing jobs over 2 failed runs read (1 more without job data):\n\n",
         "| policy | 2 |\n| judge-verdict | 1 |\n",
+        // #20 opened in the period, #21 the day after; #22 → #21 → #20 is a chain of 3.
+        "| engine | 0 | 1 | 0 | n/a | 3 (#22) |\n| (no single area) | 1 | 0 | 2 | 0.0 | - |\n",
     ] {
         assert!(md.contains(want), "missing {want:?} in\n{md}");
     }
@@ -95,6 +97,7 @@ fn report_from_saved_inputs() {
         "{\"pr\":9,\"lane\":\"light\",\"rounds\":3,\"final_check\":true,\"design_final_check\":false,",
         "{\"pr\":10,\"lane\":\"strict\",\"rounds\":2,",
         "\"blocked\":[{\"number\":3,\"title\":\"stuck | here\",\"age_days\":12}]",
+        "\"areas\":[{\"area\":\"engine\",\"open\":0,\"opened\":1,\"closed\":0,\"deepest_chain\":3,\"chain_end\":22},",
     ] {
         assert!(json.contains(want), "missing {want:?} in\n{json}");
     }
@@ -146,6 +149,8 @@ fn bad_input_exits_1_and_bad_usage_exits_2() {
         "retros.txt",
         "issues-closed.json",
         "issues-open.json",
+        "issues-opened.json",
+        "follow-ups.json",
         "runs.json",
     ] {
         fs::copy(fixture().join(f), bad.join(f)).unwrap();
@@ -190,8 +195,25 @@ fn bad_input_exits_1_and_bad_usage_exits_2() {
     .unwrap();
     assert_eq!(o.status.code(), Some(1), "a missing runs.json is an error");
     assert!(String::from_utf8_lossy(&o.stderr).contains("runs.json"));
-    // A malformed jobs file for a failed run that is read: exit 1, naming it.
     fs::copy(fixture().join("runs.json"), bad.join("runs.json")).unwrap();
+    // Each of the two #809 lists is required too.
+    for f in ["issues-opened.json", "follow-ups.json"] {
+        fs::remove_file(bad.join(f)).unwrap();
+        let o = run(&[
+            "metrics",
+            "--from",
+            &s(&bad),
+            "--until",
+            "2026-11-22",
+            "--out",
+            &out,
+        ])
+        .unwrap();
+        assert_eq!(o.status.code(), Some(1), "a missing {f} is an error");
+        assert!(String::from_utf8_lossy(&o.stderr).contains(f));
+        fs::copy(fixture().join(f), bad.join(f)).unwrap();
+    }
+    // A malformed jobs file for a failed run that is read: exit 1, naming it.
     fs::write(bad.join("jobs-104.json"), "{\"nojobs\":[]}").unwrap();
     let o = run(&[
         "metrics",
@@ -236,6 +258,8 @@ fn with_retros(name: &str, git_log: &str, retros: &str) -> std::io::Result<PathB
     for f in [
         "issues-closed.json",
         "issues-open.json",
+        "issues-opened.json",
+        "follow-ups.json",
         "prs.json",
         "runs.json",
     ] {
