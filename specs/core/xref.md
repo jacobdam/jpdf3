@@ -49,7 +49,10 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    subsection's records, when `/Index` has a subsection and each lists an entry (a count of
    at least 1), are not read, and the read notes `XrefStreamDataLong` (#1025,
    specs/core/recovery.md). With a subsection of count 0, or `/Index []`, they are
-   `Malformed("cross-reference stream data too long")`, as all were before #1025. The engine
+   `Malformed("cross-reference stream data too long")`, as all were before #1025; so are they
+   when the data is not what the `/Length` spans (the `endstream` search found it,
+   `StreamLengthRecovered`, specs/core/streams.md item 7), a shape the table has no row of
+   (the judge's smoke run of PR #1371 found one, `data_length_must_cover_the_records`). The engine
    table `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` (P14; 877 inputs: from one byte
    short to 100 bytes over; the bytes over zero, 0xFF, records of an object no section lists,
    and each value of one byte; `/Index` absent, one subsection, two, one under a larger

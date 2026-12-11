@@ -292,12 +292,49 @@ fn data_length_must_cover_the_records() {
         (objects.clone(), Recovery::default())
     );
     assert_eq!(read(&with(Some(b"\x00"), 0)), (objects.clone(), long));
-    assert_eq!(read(&with(None, 0)), (objects, long));
+    assert_eq!(read(&with(None, 0)), (objects.clone(), long));
     assert_bad(
         &with(Some(b""), 1),
         "cross-reference stream data too short",
         "short",
     );
+    // The judge's smoke run of PR #1371 (pdf.js issue18986.pdf): a `/Length` of the records
+    // alone, followed by regular bytes, not `endstream`, so the data runs to `endstream`
+    // (`StreamLengthRecovered`). The engine table has no such row, so it stays malformed and the
+    // file is rebuilt, as before #1025; with a `/Length` over the same bytes it is read (above).
+    let recovered = |extra: &[u8]| {
+        let file = with(Some(extra), 0);
+        let (declared, spans) = (
+            format!("/Length {}", 3 * 6 + extra.len()),
+            format!("/Length {}", 3 * 6),
+        );
+        let at = file
+            .windows(declared.len())
+            .position(|w| w == declared.as_bytes())
+            .expect("the stream's /Length");
+        let mut out = file[..at].to_vec();
+        out.extend(spans.as_bytes());
+        out.extend(" ".repeat(declared.len() - spans.len()).as_bytes());
+        out.extend(&file[at + declared.len()..]);
+        out
+    };
+    for extra in ["XXXX", "X", "XXXXXX"] {
+        let file = recovered(extra.as_bytes());
+        assert_bad(&file, "cross-reference stream data too long", extra);
+        let doc = parse(&file).expect("rebuilt");
+        assert!(matches!(value(&doc, 1), Ok(Object::Dict(_))), "{extra}");
+        assert!(doc.recovery().rebuild().is_some(), "{extra}");
+        assert!(
+            !doc.recovery()
+                .tolerances()
+                .contains(Tolerance::XrefStreamDataLong),
+            "{extra}"
+        );
+    }
+    // The near miss: the same file with white space as its extra bytes is read by its
+    // `/Length` (white space before `endstream`), so nothing is over.
+    let spaced = recovered(b"    ");
+    assert_eq!(read(&spaced), (objects.clone(), Recovery::default()));
     // S1.1 of PR #1371: with a subsection of count 0, or none, the engines split on bytes
     // over (qpdf reconstructs), so they stay malformed; at the exact length the file reads as
     // before (#1372). A count of 0 first, last, and `/Index []` with the records as extra bytes.
