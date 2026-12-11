@@ -20,7 +20,11 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
    charging wrappers. Every charging wrapper is the same in both builds.
    **jpdf-engine** has no runtime-sized allocation (`Document::open` copies `Limits`, whose
    fields are all numbers), so it gets no module; it passes a `LimitExceeded` from jpdf-syntax
-   or jpdf-cos through unchanged (`EngineError::LimitExceeded("memory")`).
+   or jpdf-cos through unchanged (`EngineError::LimitExceeded("memory")`). Its one charge of
+   its own is the open's stream decoder box (`open_store`), made through `jpdf_mem::try_box`:
+   0 bytes for `NoDecoder`, so it is refused only when the meter is already over the soft cap,
+   and the refusal is the same `EngineError::LimitExceeded("memory")`
+   (crates/jpdf-engine/tests/global_meter.rs).
 2. **jpdf-cos** (`flat_page_count`). Each refused charge is `CosError::LimitExceeded("memory")`.
 
    | Site | Charge |

@@ -16,7 +16,8 @@ struct Fake {
     reads: AtomicUsize,
 }
 
-const SOFT: usize = 1 << 40;
+/// Far above what the test allocates, and with the margin within `usize` on 32-bit targets.
+const SOFT: usize = usize::MAX / 4;
 
 impl Gauge for Fake {
     fn counted(&self) -> usize {
@@ -39,8 +40,9 @@ static GAUGE: Fake = Fake {
 /// is already over the soft cap, and that refusal is `LimitExceeded("memory")` (a mapping to
 /// any other error fails here). With the store built first, a run one byte over the cap stops at
 /// its first admission, the box's. Every later charge maps a refusal to the same error, so this
-/// test can't tell a run that skipped the box's charge: `cargo xtask mem-lint` refuses that
-/// (specs/tooling/mem-lint.md).
+/// test can't tell a run that skipped the box's charge: `cargo xtask mem-lint` refuses a bare
+/// `Box::new` there (specs/tooling/mem-lint.md), but not every allocating spelling (a
+/// `Box::from` passes both).
 #[test]
 fn the_decoder_box_refusal_is_a_memory_limit() {
     jpdf_mem::install(&GAUGE).expect("the only install in this process");
