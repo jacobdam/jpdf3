@@ -113,8 +113,8 @@ backend to the screen, and how three languages agree on one byte format.
    `BackendError::Unsupported` before drawing anything. Since one `render` call takes the whole
    list, the `Rasterizer` trait gains one required method (no default, so every backend must
    answer it), `supports(&self, command: &DrawCommand) -> bool`, and its conformance suite checks
-   that a command is supported exactly when the smallest valid list holding it (a pop with its
-   matching opening command) doesn't fail with `Unsupported`; `jpdf-render` asks it for each command
+   that a command is supported exactly when the smallest valid list holding it (a pop after an
+   opening command the backend supports) doesn't fail with `Unsupported`; `jpdf-render` asks it for each command
    before building the list and draws a placeholder for each unsupported one, so one round cap
    never fails the page (task 11). A backend that reports `Unsupported` for a list whose every
    command it said it supports fails the render with `Internal`, a bug. M1's TrueType `FontEngine` (a part of
@@ -209,8 +209,8 @@ backend to the screen, and how three languages agree on one byte format.
     chose: a `Render` scale outside the range is an `Error`); `Open` (declared length, and a list
     of `Limits` overrides as (limit id, value) pairs, each clamped by P1 so a host can only
     tighten; M1's apps send none) answered by `Opened` (document handle, page count, recovery
-    kind, overlay version 0); `PageInfo` (page, overlay version) answered by the view-space size
-    in points; `Render` (page, pixels per point, overlay version) answered by `Rendered` (width,
+    kind, overlay version 0); `PageInfo` (page, overlay version) answered by `PageSize` (the
+    view-space size in points); `Render` (page, pixels per point, overlay version) answered by `Rendered` (width,
     height, premultiplied RGBA, the report); `AddSquare` (page, overlay version, two corner points
     in view-space points, colour, border width; the engine orders, clamps to the page and checks
     the rectangle and decides the annotation) and `Undo`, `Redo` (each with the overlay version),
@@ -225,8 +225,10 @@ backend to the screen, and how three languages agree on one byte format.
     reads pages carries the version); `Open` has none, its document starting at version 0. **Any request that reads file bytes may be answered `NeedData`**
     (chunk ranges, ADR 0045 Requirements point 3) instead of its result, since the engine holds
     only the chunks it asked for and may have evicted (#1160): the host then sends one
-    `SupplyData` per chunk, each answered `Supplied` (or an `Error` for a chunk that fails ADR
-    0045 point 8's checks, with nothing stored), then `Continue` (the job id), answered by the
+    `SupplyData` per chunk, each answered `Supplied` or, for a chunk the engine refuses, an
+    `Error` as ADR 0045 points 8 to 10 give it (nothing stored; `SourceChanged` also poisons the
+    document, point 10), after which the request is still open and the host sends `Continue` or
+    `Cancel`; then `Continue` (the job id), answered by the
     request's own answer or another `NeedData`, or `Cancel` (the job id), answered `Cancelled`
     with the job's state restored (ADR 0045 point 5). A host has one request open per engine
     instance at a time: while it is open the host sends only that job's `SupplyData`,
@@ -282,7 +284,8 @@ backend to the screen, and how three languages agree on one byte format.
     `'wasm-unsafe-eval'` in `script-src`, `worker-src blob:`, and `trusted-types jpdf-worker` in
     place of `trusted-types 'none'` (`require-trusted-types-for 'script'` stays); this ADR is
     the ADR csp.ts's comment asks for. Task 25 tests that the Worker starts with no Trusted Types
-    violation, that the policy refuses any other URL, and that a `fetch` to another origin from
+    violation (and updates specs/ui-web/app-skeleton.md's Trusted Types behavior to the named
+    policy), that the policy refuses any other URL, and that a `fetch` to another origin from
     inside the Worker is refused. Files open from the local disk through a file input, and the Worker answers `NeedData`
     from `File.slice`, so the file never leaves the device (PLAN R11) and a file over the
     resident cap opens. Save downloads the file's bytes followed by every tail saved so far; a
@@ -292,10 +295,10 @@ backend to the screen, and how three languages agree on one byte format.
     `Data`; the helper, which has no file entitlement (PLAN §2.1), links `jpdf-ffi` and calls the
     C ABI through a bridging header. Save first checks that the file's size and modification
     date are still what the app recorded at open (or at its last save), and refuses with a typed
-    error if not. That is a heuristic (a same-size rewrite that keeps the date passes it): the
-    engine's own check, #1163's per-chunk digests, refuses a changed chunk on supply, but the
-    bytes the app writes at save don't pass through the engine in M1, so this residual stays
-    until a save path reads them through it. It then writes the
+    error if not. That is a heuristic (a same-size rewrite that keeps the date passes it). The
+    engine's own check, #1163's per-chunk digests, refuses only a chunk supplied again with other
+    bytes (ADR 0045 point 10 records a digest at the first supply), so a chunk first read after
+    such a rewrite, and the bytes the app writes at save, are this residual. It then writes the
     original bytes and the tails to a file in the replacement directory that
     `FileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor:
     create:)` gives for the document, and swaps it in with `replaceItemAt`, so a failed save
@@ -376,8 +379,8 @@ backend to the screen, and how three languages agree on one byte format.
   (a glyph one point over `max_outline_points`) gives a placeholder and `item over a limit`.
   Still passes: a work sum that undercounts one command kind against the time it really takes
   (task 14's measured default is the check on that).
-- **Rasterizer support:** the conformance case that `supports` agrees with `render` on each
-  single command. Still passes: a backend whose `supports` is right for single commands and
+- **Rasterizer support:** the conformance case that `supports` agrees with `render` on the
+  smallest valid list holding each command (point 5). Still passes: a backend whose `supports` is right for single commands and
   wrong for a combination (render then fails with `Internal`, visible, not a silent misdraw).
 - **J-FA-01:** green on both platforms. Still passes: a TrueType glyph drawn from the fallback
   instead of the embedded program, if the fallback's glyph had the same shape (the synthesized
@@ -398,7 +401,7 @@ backend to the screen, and how three languages agree on one byte format.
 | #73 | kept, M2 | One `Rasterizer::render` call within the job budget: M1 bounds it by point 6a's work budget and cancels no render (point 10). |
 | #1050 | closed already | The document-lifetime gaps, decided by ADR 0046; the owner's option 1 on #1051 waited for it. |
 | #1162 | kept, M1 | The resumable page tree walk: task 2 builds on the `jpdf-cos` code it rewrites. |
-| #1163 | kept, M1 | Per-chunk digests: task 20 depends on it, so a chunk that changed between supplies is refused (point 18's residual is the save path). |
+| #1163 | kept, M1 | Per-chunk digests: task 20 depends on it, so a chunk supplied again with other bytes is refused (point 18 states the residual: chunks first read after a rewrite, and the save's bytes). |
 | #1161 | kept, M1, not a dependency | The resumable rebuild scan: J-FA-01's files need no rebuild, and a broken file whose rebuild would read past the resident cap is `LimitExceeded` until it lands (ADR 0045 Requirements point 7). |
 | #1160 | kept, M1 | The resident cap: J-FA-01's over-cap branch needs it (tasks 32, 33). |
 | #1203 | kept, M1 | The engine's decoder: content and font streams decode through it (tasks 4, 15). |
