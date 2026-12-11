@@ -1,8 +1,12 @@
 //! `MinizFlate` charges every allocation it makes through `jpdf-mem` (specs/core/backend-flate.md,
 //! Limits): the compressor's admitted working bytes and its boxed value, each output buffer as
-//! it is created and grown, and a checkpoint on each pass of the inflate loop. It installs the
-//! process's global gauge, so it is its own test binary, with one test, so the order holds
-//! under any runner.
+//! it is created (deflate's also as it grows; inflate's never grow). It installs the process's
+//! global gauge, so it is its own test binary, with one test, so the order holds under any
+//! runner.
+//!
+//! Its global allocator is `jpdf_alloc::CappedAlloc`, whose peak shows the bytes inflate holds
+//! at once (#1008: its first buffer is dropped before the exact one exists). The test reads it
+//! first, before any other large allocation in the process.
 //!
 //! The fake gauge reports 0 counted bytes except at one read, chosen per call, where it reports
 //! a set value: each charge is refused or granted alone (a refusal from read k on would also
@@ -13,6 +17,7 @@
 //! x86_64 and Apple aarch64 (an atomic compare-and-swap) don't do.
 #![cfg(feature = "miniz-oxide")]
 
+use jpdf_alloc::{CappedAlloc, HARD_CAP, MIB};
 use jpdf_backends::MinizFlate;
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 use jpdf_traits::{BackendError, CompressionLevel, DecodeLimits, Deflate, FlateFormat, Inflate};
@@ -109,9 +114,62 @@ fn inflate(input: &[u8], cap: usize) -> Result<Vec<u8>, BackendError> {
 const MEMORY: BackendError = BackendError::LimitExceeded("memory");
 const OUTPUT: BackendError = BackendError::LimitExceeded("output");
 
+#[global_allocator]
+static ALLOC: CappedAlloc = CappedAlloc::new(HARD_CAP);
+
+/// #1008: an inflate whose output passes its first buffer drops that buffer before the exact
+/// one exists, so the call holds the input and one output buffer, never both buffers. The
+/// stream is 3 MiB of noise in non-final stored blocks (written here, so no plaintext of the
+/// whole output exists) and then 16 MiB of zeros deflated as raw data: an input of about 3 MiB,
+/// so a first buffer of about 6 MiB, and an output of 19 MiB. Keeping the first buffer through
+/// the second decode would hold about 6 MiB more than the bound read here. Runs first, so the
+/// allocator's earlier peak (the 16 MiB of zeros, the noise and the deflate buffer) is below
+/// that bound, and allows 1 MiB for anything another thread allocates meanwhile.
+fn inflate_holds_one_output_buffer_at_a_time() {
+    let noise_len = 3 * MIB;
+    let zeros_len = 16 * MIB;
+    let mut input = Vec::new();
+    for chunk in noise(noise_len, 17).chunks(65_535) {
+        // BFINAL 0, BTYPE 00 (stored), then LEN and NLEN (RFC 1951 §3.2.4).
+        let len = u16::try_from(chunk.len()).unwrap_or(0);
+        input.extend([0]);
+        input.extend(len.to_le_bytes());
+        input.extend((!len).to_le_bytes());
+        input.extend_from_slice(chunk);
+    }
+    let zeros = vec![0; zeros_len];
+    let small = DecodeLimits {
+        max_output_bytes: MIB,
+        ..DecodeLimits::default()
+    };
+    let tail = MinizFlate.deflate(&zeros, FlateFormat::Raw, CompressionLevel::Default, &small);
+    drop(zeros);
+    input.extend(tail.unwrap_or_default());
+    let input = input.as_slice().to_vec();
+    let n = noise_len + zeros_len;
+    let first = input.len().saturating_mul(2);
+    assert!(first > 5 * MIB && first < n, "{first}");
+
+    let before = ALLOC.used();
+    let held = before.saturating_add(n);
+    let bound = held.saturating_add(MIB);
+    assert!(ALLOC.peak() < bound, "{} {bound}", ALLOC.peak());
+    let out = MinizFlate.inflate(&input, FlateFormat::Raw, &DecodeLimits::default());
+    let peak = ALLOC.peak();
+    let out = out.map(|d| d.value).unwrap_or_default();
+    assert_eq!((out.len(), out.capacity()), (n, n));
+    assert!(out.iter().skip(noise_len).all(|&b| b == 0));
+    assert!(
+        peak >= held && peak < bound,
+        "peak {peak}, input and output {}",
+        held
+    );
+}
+
 #[test]
 fn each_flate_charge_is_refused_one_byte_past_its_size() {
     assert_eq!(jpdf_mem::install(&GAUGE), Ok(()));
+    inflate_holds_one_output_buffer_at_a_time();
     // The value `try_box` admits on its own, after the 320 KiB (miniz_oxide 0.8.9, 64-bit).
     let boxed = size_of::<CompressorOxide>();
     assert_eq!(boxed, 65_712);
@@ -214,7 +272,7 @@ fn each_flate_charge_is_refused_one_byte_past_its_size() {
     // decode, one gauge read.
     let plain = noise(3000, 5);
     let input = deflate(&plain).unwrap_or_default();
-    let first = input.len() * 2;
+    let first = input.len().saturating_mul(2);
     assert!(first > 4096, "{first}");
     let (result, reads) = run(1, S - first, || inflate(&input, usize::MAX));
     assert_eq!((result.as_ref(), reads), (Ok(&plain), 1));

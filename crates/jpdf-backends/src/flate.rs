@@ -51,8 +51,9 @@ fn grown_len(len: usize, needed: usize, cap: usize) -> usize {
 }
 
 /// The counting pass's window: deflate's largest distance (RFC 1951 §3.2.5: 32 768 bytes), a
-/// power of two as miniz_oxide's wrapping mode needs, and no smaller than any window a zlib
-/// header names (CINFO ≤ 7, RFC 1950 §2.2), which miniz_oxide checks against it.
+/// power of two as miniz_oxide's wrapping mode needs. (The zlib header is parsed in the pass's
+/// first, non-wrapping call, so miniz_oxide's check of its window against a wrapping buffer
+/// doesn't run.)
 pub(crate) const WINDOW: usize = 32 * 1024;
 
 impl Inflate for MinizFlate {
