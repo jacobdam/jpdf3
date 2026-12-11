@@ -794,6 +794,45 @@ mod tests {
     }
 
     #[test]
+    fn every_crate_belongs_to_an_area() {
+        // #810: `crates/jpdf-alloc/` sat in no area, so a PR changing only it had no area. Each
+        // directory with a `Cargo.toml` under these parents is a crate or tool; `bindings/` is
+        // walked once it exists (CONSTITUTION 3).
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = fs::read_to_string(root.join(AREAS_FILE)).expect("read ops/areas.toml");
+        let areas = parse_areas(&text).expect("ops/areas.toml parses");
+        let covered = |file: &str| {
+            areas
+                .iter()
+                .flat_map(|a| &a.paths)
+                .any(|p| file.starts_with(p.as_str()))
+        };
+        let mut n = 0_u32;
+        for parent in ["crates", "tools", "bindings"] {
+            let Ok(dirs) = fs::read_dir(root.join(parent)) else {
+                assert_eq!(parent, "bindings", "read {parent}/");
+                continue;
+            };
+            for d in dirs {
+                let d = d.expect("directory entry");
+                if !d.path().join("Cargo.toml").is_file() {
+                    continue;
+                }
+                let name = d.file_name().into_string().expect("UTF-8 directory name");
+                let file = format!("{parent}/{name}/Cargo.toml");
+                assert!(
+                    covered(&file),
+                    "{file} belongs to no area of ops/areas.toml"
+                );
+                n = n.saturating_add(1);
+            }
+        }
+        assert!(n > 0, "no crate found");
+        // The nearest miss: a crate directory no path names.
+        assert!(!covered("crates/jpdf-none/Cargo.toml"));
+    }
+
+    #[test]
     fn arguments() {
         let s = |v: &[&str]| v.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
         assert!(parse(&[]).is_ok_and(|o| o.from.is_none()));
