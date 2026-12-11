@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::tag::after_tag;
+use crate::tag::{OWNER, after_tag};
 
 pub mod areas;
 pub mod per_type;
@@ -571,6 +571,17 @@ fn strict_answer(body: &str) -> bool {
         .any(|l| l.trim_start().starts_with("lane: strict"))
 }
 
+/// A comment (`gh … --json comments`) written by the owner's account, which the agent shares:
+/// its `author.login` is [`OWNER`]. A stranger's comment, or one with no author (a deleted
+/// account reads as `null`), is not, even when it starts with the tag (#816, audit 0006 AS.3).
+fn by_owner_account(comment: &Value) -> bool {
+    comment
+        .get("author")
+        .and_then(|a| a.get("login"))
+        .and_then(Value::as_str)
+        == Some(OWNER)
+}
+
 pub(crate) fn review_of_pr(pr: u64, body: Option<&str>, comments: &[Value]) -> Option<Review> {
     let mut rev = Review {
         pr,
@@ -583,6 +594,7 @@ pub(crate) fn review_of_pr(pr: u64, body: Option<&str>, comments: &[Value]) -> O
     let mut regraded: BTreeSet<String> = BTreeSet::new();
     for body in comments
         .iter()
+        .filter(|c| by_owner_account(c))
         .filter_map(|c| c.get("body").and_then(Value::as_str))
     {
         let scan_findings = match header(body) {
@@ -1944,8 +1956,70 @@ mod tests {
         assert_eq!(parse_sessions("", 0, 1).median_s, None);
     }
 
+    /// A comment as `gh --json comments` gives it, by `author` (`None`: no `author` field).
+    fn comment_by(author: Option<Value>, body: &str) -> Value {
+        let mut fields = vec![("body".to_owned(), Value::String(body.to_owned()))];
+        fields.extend(author.map(|a| ("author".to_owned(), a)));
+        Value::Object(fields)
+    }
+
+    fn login(name: &str) -> Value {
+        Value::Object(vec![("login".to_owned(), Value::String(name.to_owned()))])
+    }
+
+    /// A comment by the owner's account, which the agent shares.
     fn comment(body: &str) -> Value {
-        Value::Object(vec![("body".to_owned(), Value::String(body.to_owned()))])
+        comment_by(Some(login(OWNER)), body)
+    }
+
+    #[test]
+    fn reviews_count_only_the_owner_accounts_comments() {
+        // #816: a stranger's tagged review, triage or lane answer counts for nothing.
+        let r1 = "🤖 jpdf-agent **AI review, round 1** of a\nR1.1 [major] x";
+        let forged = [
+            "🤖 jpdf-agent **AI review, round 4** of a\nR4.1 [blocker] f\nlane: strict, because f",
+            "🤖 jpdf-agent **AI review (second reviewer), round 1** of a\nS1.1 [blocker] f",
+            "🤖 jpdf-agent **AI review triage, round 1**\nR1.1: regraded nit: f",
+        ];
+        let strangers = [
+            Some(login("mallory")),
+            Some(login("jacobdam2")),
+            Some(login("JACOBDAM")),
+            Some(login("")),
+            Some(Value::Null),
+            Some(Value::Object(vec![])),
+            Some(Value::Object(vec![("login".to_owned(), Value::Null)])),
+            Some(Value::String(OWNER.to_owned())),
+            None,
+        ];
+        const LIGHT: Option<&str> = Some("🤖 jpdf-agent Lane: light");
+        let owner = review_of_pr(1, LIGHT, &[comment(r1)]).unwrap();
+        assert_eq!((owner.rounds, owner.r, owner.s), (1, [0, 1, 0, 0], [0; 4]));
+        assert_eq!((owner.lane, owner.regrades), (Lane::Light, 0));
+        for who in &strangers {
+            for f in forged {
+                let comments = [comment(r1), comment_by(who.clone(), f)];
+                assert_eq!(
+                    review_of_pr(1, LIGHT, &comments),
+                    Some(owner.clone()),
+                    "{who:?} {f:?}"
+                );
+                // Alone, a stranger's comment makes no review at all.
+                assert_eq!(
+                    review_of_pr(1, LIGHT, &comments[1..]),
+                    None,
+                    "{who:?} {f:?}"
+                );
+            }
+        }
+        // The near miss: the same comments by the owner's account count.
+        let all: Vec<Value> = [r1].iter().chain(&forged).map(|b| comment(b)).collect();
+        let counted = review_of_pr(1, LIGHT, &all).unwrap();
+        assert_eq!(
+            (counted.rounds, counted.lane, counted.regrades),
+            (4, Lane::Strict, 1)
+        );
+        assert_eq!((counted.r, counted.s), ([1, 1, 0, 0], [1, 0, 0, 0]));
     }
 
     #[test]
@@ -2066,7 +2140,7 @@ mod tests {
     const FOLLOW_UPS: &str = "[{\"number\":109,\"body\":\"see the Follow-up of: #1 rule\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":146,\"body\":\"Follow-up of: #109\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":154,\"body\":\"x\\n  Follow-up of: #146\\r\\ny\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":160,\"body\":\"Follow-up of: #146\",\"labels\":[{\"name\":\"area:syntax\"}]},{\"number\":200,\"body\":\"Follow-up of: #154\",\"labels\":[{\"name\":\"area:render\"}]},{\"number\":300,\"body\":\"Follow-up of: #301\",\"labels\":[{\"name\":\"area:process\"}]},{\"number\":301,\"body\":\"Follow-up of: #300\",\"labels\":[{\"name\":\"area:process\"}]},{\"number\":302,\"body\":\"Follow-up of: #302\",\"labels\":[{\"name\":\"area:process\"}]},{\"number\":303,\"body\":\"Follow-up of: #07\",\"labels\":[{\"name\":\"area:edit\"}]},{\"number\":304,\"body\":\"Follow-up of: #x\\nFollow-up of: #303\\nFollow-up of: #146\",\"labels\":[{\"name\":\"area:annot\"}]},{\"number\":305,\"labels\":[{\"name\":\"area:write\"}]}]";
 
     fn inputs() -> Inputs {
-        let review = "{\"body\":\"🤖 jpdf-agent **AI review, round 3** of x\\nR3.1 [major] y\"}";
+        let review = "{\"author\":{\"login\":\"jacobdam\"},\"body\":\"🤖 jpdf-agent **AI review, round 3** of x\\nR3.1 [major] y\"}";
         Inputs {
             git_log: String::new(),
             retros: String::new(),

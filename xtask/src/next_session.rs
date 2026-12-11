@@ -20,7 +20,7 @@ mod repeat;
 mod routes;
 mod status;
 
-const OWNER: &str = "jacobdam";
+use crate::tag::OWNER;
 const ISSUE_URL: &str = "https://github.com/jacobdam/jpdf3/issues/";
 /// The repository's URL, before `issues/<n>` or `pull/<n>` (ADR 0027 clause 2).
 const REPO_URL: &str = "https://github.com/jacobdam/jpdf3/";

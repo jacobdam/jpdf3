@@ -217,8 +217,8 @@ Not applicable (a generated report; `git checkout` the previous snapshot).
   `json_str`, so a title can't end its string early or add a field. The page treats the whole
   snapshot as untrusted input: it validates it and renders titles as React text (no
   `dangerouslySetInnerHTML`, which Biome forbids).
-  Review headers are counted as metrics counts them; a forged tagged comment can only change a
-  number on the page (accepted, as in metrics).
+  Review headers are counted as metrics counts them: only the owner's account's tagged
+  comments, so a stranger's tagged comment changes no number on the page (#816).
 - **CSP**: the page is built by Vite with the web app's meta CSP (`script-src 'self'`,
   `connect-src 'self'`, no inline script, Trusted Types `'none'`). Its only requests are
   `./data.json` and `../judge/report/report.json`, both same origin.
