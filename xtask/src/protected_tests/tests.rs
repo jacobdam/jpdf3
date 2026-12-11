@@ -703,7 +703,7 @@ fn the_real_host_resolves_on_path_and_reports_exit_codes() {
     assert!(err.starts_with("cannot run"), "{err}");
 }
 
-/// The committed manifest has its eighteen entries, and their checks pass on this tree on both
+/// The committed manifest has its nineteen entries, and their checks pass on this tree on both
 /// platforms: with no tools, an entry listed for the platform fails with "missing tool" only
 /// after every check passed, and the others are checked and not run.
 #[test]
@@ -716,6 +716,6 @@ fn the_committed_manifest_passes_its_checks() {
                 || matches!(o, Outcome::Failed(r) if r.contains(": missing tool: "));
             assert!(ok, "{platform:?} {name}: {o:?}");
         }
-        assert_eq!(log.names().len(), 3 + 18, "{:?}", log.names());
+        assert_eq!(log.names().len(), 3 + 19, "{:?}", log.names());
     }
 }

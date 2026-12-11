@@ -1,6 +1,7 @@
 # Proposal: the workspace tests run in two shards beside the CLI build
 
-Status: proposed by an owner interactive session, 2026-12-11. Against main 8559b3f5. Two diffs,
+Status: **applied** by the owner, 2026-12-11, in one signed commit: both diffs as is, on main
+after #1390. Proposed by an owner interactive session, 2026-12-11. Against main 8559b3f5. Two diffs,
 applied together in one signed commit (`git apply` from the repository root):
 - [`ci-test-shards/ci.diff`](ci-test-shards/ci.diff): `.github/workflows/ci.yml` (protected,
   CONSTITUTION 12).

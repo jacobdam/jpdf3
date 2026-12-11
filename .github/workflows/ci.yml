@@ -237,7 +237,8 @@ jobs:
 
   # ---------------------------------------------------------------- UNTRUSTED: builds and runs agent code
   # The build half: no reference job output reaches this runner, so it starts with the reference
-  # renders instead of after them. The run half (untrusted-run) takes its CLI and JUnit by id.
+  # renders instead of after them. The run half (untrusted-run) takes its CLI by id. The tests run
+  # beside it in untrusted-test, which hands untrusted-run one JUnit report per shard.
   untrusted:
     needs: classify
     if: needs.classify.outputs.records_only != 'true'
@@ -249,19 +250,12 @@ jobs:
       - *judge-checkout
       - *pr-checkout
       - *pin-config
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
-        with:
-          tool: cargo-nextest
       - name: fmt
         working-directory: pr
         run: cargo fmt --all --check
       - name: clippy
         working-directory: pr
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: tests (graded by the judge from JUnit)
-        working-directory: pr
-        continue-on-error: true
-        run: cargo nextest run --workspace --locked --profile ci --no-tests=warn
       - name: build jpdf-cli (if it exists)
         working-directory: pr
         run: |
@@ -284,13 +278,12 @@ jobs:
             done
             echo "{\"result\": \"$result\"}" > ../fuzz.json
           fi
-      # The CLI (when the workspace has one), the JUnit report and, on nightlies, fuzz.json, for
-      # untrusted-run. An artifact drops the mode bits; untrusted-run sets the CLI's again.
+      # The CLI (when the workspace has one) and, on nightlies, fuzz.json, for untrusted-run. An
+      # artifact drops the mode bits; untrusted-run sets the CLI's again.
       - name: Hand the build to the run job
         run: |
           mkdir -p build-out
           [ -f pr/target/release/jpdf-cli ] && cp pr/target/release/jpdf-cli build-out/
-          [ -f pr/target/nextest/ci/junit.xml ] && cp pr/target/nextest/ci/junit.xml build-out/
           [ -f fuzz.json ] && cp fuzz.json build-out/
           ls -l build-out > build-out/contents.txt
           cat build-out/contents.txt
@@ -302,12 +295,58 @@ jobs:
           path: build-out
           retention-days: 1
 
-  # The run half: the PR's CLI over the smoke corpus and the probe plan. It waits for both the
-  # reference job (the plan) and the build. #1133: the probe inputs land on a runner where no
-  # build script or test of the PR ever ran, only the CLI under test. PR code holding the run's
-  # token (#252) can still read the plan and its inputs, as before.
+  # The tests, split in two by nextest's hash partition. The suite is CPU-bound on the 4-vCPU
+  # runner, so two runners halve its run phase; each shard compiles the test build itself, beside
+  # the untrusted job's CLI build, instead of waiting for a shared archive. Every test lands in
+  # exactly one shard. ADR 0036 clause 2: a shard report that is missing or unreadable fails a job
+  # by name (this shard's hand-off, untrusted-run's download or merge), never a smaller count.
+  # The shard count lives in three places that change together: the matrix list, SHARDS, and
+  # untrusted-run's one download step per shard.
+  untrusted-test:
+    needs: classify
+    if: needs.classify.outputs.records_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      SHARDS: 2
+    steps:
+      - *judge-checkout
+      - *pr-checkout
+      - *pin-config
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: cargo-nextest
+      - name: tests (graded by the judge from JUnit)
+        working-directory: pr
+        continue-on-error: true
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: cargo nextest run --workspace --locked --profile ci --no-tests=warn --partition "hash:$SHARD/$SHARDS"
+      # No report means the shard's tests never ran (the test build failed): this job fails.
+      - name: Hand the shard's report to the run job
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p test-out
+          [ -f pr/target/nextest/ci/junit.xml ] || { echo "test shard $SHARD wrote no JUnit report"; exit 1; }
+          cp pr/target/nextest/ci/junit.xml test-out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-junit-${{ matrix.shard }}
+          path: test-out
+          retention-days: 1
+          if-no-files-found: error
+
+  # The run half: the PR's CLI over the smoke corpus and the probe plan. It waits for the
+  # reference job (the plan), the build and the test shards (their reports). #1133: the probe
+  # inputs land on a runner where no build script or test of the PR ever ran, only the CLI under
+  # test. PR code holding the run's token (#252) can still read the plan and its inputs, as before.
   untrusted-run:
-    needs: [classify, reference, untrusted]
+    needs: [classify, reference, untrusted, untrusted-test]
     if: needs.classify.outputs.records_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -339,12 +378,50 @@ jobs:
         with:
           artifact-ids: ${{ needs.reference.outputs.probe_plan_id }}
           path: probes
+      # Each shard's JUnit, by name, no pattern; a missing one fails its step. By name, not by id
+      # as the build is (#252): a matrix job has one set of outputs, so its legs can't each hand
+      # over an id. The report was PR output before the split too (the PR's own test run wrote
+      # it), so a PR job that replaces an untrusted-junit-* upload forges nothing it couldn't
+      # forge then; the trusted inputs (references, plan) still go by id.
+      - name: JUnit of test shard 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: untrusted-junit-1
+          path: junit/1
+      - name: JUnit of test shard 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: untrusted-junit-2
+          path: junit/2
       - name: Run jpdf-cli on smoke corpus + probes
         run: |
           [ -f build/jpdf-cli ] && chmod +x build/jpdf-cli
           python3 judge/ops/judge/run_untrusted.py --bin build/jpdf-cli \
             --manifest judge/ops/judge/corpus/smoke.tsv --corpus corpus/smoke --probes probes --out results/smoke
-          cp build/junit.xml results/smoke/junit.xml 2>/dev/null || true
+      # One report from every shard's testcases. A report that is missing, doesn't parse or has no
+      # JUnit root fails this step by name (ADR 0036 clause 2). What a well-formed report holds is
+      # the PR's output under test, as before the split (ADR 0036, Not covered).
+      - name: Merge the shards' JUnit reports
+        run: |
+          python3 -I -c '
+          import sys, xml.etree.ElementTree as ET
+          out, root, bad = sys.argv[1], ET.Element("testsuites"), []
+          for f in sys.argv[2:]:
+              try:
+                  got = ET.parse(f).getroot()
+              except (OSError, ET.ParseError) as e:
+                  bad.append(f"{f}: {e}")
+                  continue
+              if got.tag == "testsuites":
+                  root.extend(got)
+              elif got.tag == "testsuite":
+                  root.append(got)
+              else:
+                  bad.append(f"{f}: root <{got.tag}> is not a JUnit report")
+          if bad:
+              sys.exit("shard JUnit report missing or unreadable: " + "; ".join(bad))
+          ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
+          ' results/smoke/junit.xml junit/1/junit.xml junit/2/junit.xml
       - name: Exam corpus (nightly)
         if: env.NIGHTLY == 'true'
         run: |
@@ -488,7 +565,7 @@ jobs:
   # passes only if this job succeeded or the PR is records only and this job was skipped.
   verdict:
     name: judge-verdict (full)
-    needs: [classify, reference, selftest, policy, untrusted, untrusted-run, project-linux, project-macos]
+    needs: [classify, reference, selftest, policy, untrusted, untrusted-test, untrusted-run, project-linux, project-macos]
     if: always() && needs.classify.outputs.records_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
