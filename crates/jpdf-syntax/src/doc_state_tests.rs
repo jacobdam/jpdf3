@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
-use crate::doc_state::{Cached, DocState, LexBudget, Operation, Record};
+use crate::doc_state::{Cached, DocState, Key, LexBudget, Operation, Record, Value};
 use crate::object::{ObjRef, Object};
 use crate::objstm_tests::{USUAL, objstm};
 use crate::recovery::{Recovery, Tolerance};
@@ -95,10 +95,10 @@ pub(crate) fn seen(doc: &XrefDocument) -> Seen {
     }
 }
 
-/// The offset table of object stream 1 of `doc`, read by resolving its object 4.
-fn table_of(doc: &XrefDocument) -> Arc<crate::objstm::Table> {
+/// The cache entry of object stream 1's offset table in `doc`, read by resolving its object 4.
+fn table_of(doc: &XrefDocument) -> Arc<Cached> {
     doc.resolve(obj(4)).expect("resolves");
-    doc.state().table(1).expect("cached")
+    doc.state().cached(Key::Table(1)).expect("cached")
 }
 
 fn parse(data: &[u8]) -> XrefDocument {
@@ -157,8 +157,8 @@ fn a_restore_undoes_a_retained_charge() {
     assert_eq!(doc.retained_bytes(), 0);
 }
 
-/// The object-stream table a compressed resolve caches, with the object and the object
-/// stream's span, is taken out by a restore.
+/// The object-stream table a compressed resolve caches and admits, with the object and the
+/// object stream's span, is taken out by a restore.
 #[test]
 fn a_restore_undoes_an_object_stream_table() {
     let (dict, body) = objstm(&USUAL);
@@ -171,8 +171,8 @@ fn a_restore_undoes_an_object_stream_table() {
     assert!(doc.objstm_cost(1).is_some());
     assert_eq!(
         doc.state().log_len(),
-        4,
-        "the object, its admission, its table, the stream's span"
+        5,
+        "the object and its admission, the table and its admission, the stream's span"
     );
     doc.restore().unwrap();
     assert_eq!(doc.objstm_cost(1), None);
@@ -194,8 +194,10 @@ fn a_restore_puts_back_a_value_held_at_the_commit_point() {
     assert_eq!(state.spans().len(), 1);
 }
 
-/// A key inserted and taken back, however often, stays one log entry that keeps no value
-/// (`compressed` with `cache` unset takes its table back out); a restore leaves it absent.
+/// A key inserted and taken back, however often, stays one log entry that keeps no value (a
+/// failed read takes its span back out); a restore leaves it absent. A compressed `/Length`
+/// reads its object stream's table through `read(key)`, which caches and admits it as the value
+/// it is, while the length's own read records no span.
 #[test]
 fn a_key_written_many_times_is_one_entry() {
     let (dict, body) = objstm(&[(4, "3"), (5, "(x)")]);
@@ -203,22 +205,20 @@ fn a_key_written_many_times_is_one_entry() {
     let data = crate::objstm_tests::file(&dict, &body, stream, &[(4, 1, 0), (5, 1, 1)]);
     let mut doc = parse(&data);
     doc.begin(OPEN).unwrap();
-    let table = |doc: &XrefDocument| doc.state().table(1);
-    // Object 2's `/Length` is compressed: its table is read, cached, then taken back.
     doc.resolve(obj(2)).unwrap();
-    assert!(table(&doc).is_none());
-    // Object 2's span, cache entry and admission, and the table's key, which keeps no value.
+    assert!(doc.state().is_admitted(Key::Table(1)));
+    // Object 2's span, cache entry and admission, and the table's cache entry and admission.
     let entries = doc.state().log_len();
-    assert_eq!(entries, 4);
-    let t = table_of(&parse(&data));
+    assert_eq!(entries, 5);
+    assert!(!doc.state().spans().contains_key(&7));
     for _ in 0..3 {
-        doc.state().cache_table(1, &t).unwrap();
-        doc.state().take_back_table(1);
+        assert_eq!(doc.state().insert_span(7, 8).unwrap(), None);
+        doc.state().take_back_span(7);
     }
-    assert_eq!(doc.state().log_len(), entries);
-    doc.state().cache_table(1, &t).unwrap();
+    assert_eq!(doc.state().log_len(), entries + 1);
+    doc.state().insert_span(7, 8).unwrap();
     doc.restore().unwrap();
-    assert!(table(&doc).is_none());
+    assert!(!doc.state().spans().contains_key(&7) && !doc.state().is_cached(Key::Table(1)));
 }
 
 /// The object-stream load flag is a counter: restored to its commit-point value.
@@ -400,14 +400,17 @@ fn a_refused_log_charge_refuses_the_write() {
         refuse(gauge, k);
         assert_eq!(s.insert_span(1, 2), Err(MEMORY), "{k}");
         refuse(gauge, k);
-        assert_eq!(s.cache_object(obj(1), &value), Err(MEMORY), "{k}");
+        assert_eq!(s.cache_value(obj(1), &value), Err(MEMORY), "{k}");
         refuse(gauge, k);
-        assert_eq!(s.cache_table(1, &t), Err(MEMORY), "{k}");
+        assert_eq!(s.cache_value(Key::Table(1), &t), Err(MEMORY), "{k}");
         refuse(gauge, usize::MAX);
-        assert!(s.spans().is_empty() && !s.is_cached(obj(1)) && s.table(1).is_none());
+        let none = |s: &DocState| {
+            s.spans().is_empty() && !s.is_cached(obj(1)) && !s.is_cached(Key::Table(1))
+        };
+        assert!(none(&s));
         assert_eq!(s.log_len(), k * 3);
         s.restore().unwrap();
-        assert!(s.spans().is_empty() && !s.is_cached(obj(1)) && s.table(1).is_none());
+        assert!(none(&s));
         // No operation: the map's charge is the first read.
         s.end();
         refuse(gauge, 0);
@@ -423,14 +426,14 @@ fn a_refused_log_charge_refuses_the_write() {
 fn clearing_the_caches_ends_the_operation() {
     let mut state = state();
     state.begin(OPEN).unwrap();
-    state.cache_object(obj(1), &null_entry()).unwrap();
+    state.cache_value(obj(1), &null_entry()).unwrap();
     state.set_retained(7);
     state.clear_caches();
     assert_eq!(
         (state.cache_len(), state.retained(), state.log_len()),
         (0, 0, 0)
     );
-    state.cache_object(obj(2), &null_entry()).unwrap();
+    state.cache_value(obj(2), &null_entry()).unwrap();
     state.restore().unwrap();
     assert!(state.is_cached(obj(2)));
 }
@@ -526,5 +529,9 @@ fn begin_is_the_commit_point_after_earlier_writes() {
 
 /// A cache entry holding the null object with an empty record.
 fn null_entry() -> Arc<Cached> {
-    Arc::new(Cached::new(Arc::new(Object::Null), Record::default(), 0))
+    Arc::new(Cached::new(
+        Value::Object(Arc::new(Object::Null)),
+        Record::default(),
+        0,
+    ))
 }
