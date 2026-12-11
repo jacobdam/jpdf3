@@ -88,7 +88,7 @@ Run K, `rename.zsh` inside the worktree EnterWorktree made (a sandboxed Bash cal
 |---|---|
 | the new worktree's branch and base | `worktree-w`, at `origin/main` (not the local `main`, which run.sh put one commit ahead) |
 | `git fetch -q origin` (a local-path remote) | works |
-| `git branch -m t/1-rename` | exit 128: `could not lock config file …/.git/config`, then `fatal: branch is renamed, but update of config-file failed`: the ref moved (`worktree-w` gone, `t/1-rename` checked out), the command failed |
+| `git branch -m t/1-rename` | exit 128 on `could not lock config file …/.git/config`, after moving the ref (`worktree-w:no t/1-rename:yes`, HEAD `t/1-rename`) |
 | `git switch -c t/2-switch` (from HEAD) | works |
 | `git switch -c t/3-track origin/main` (tracking, git's default from a remote branch) | exit 1 on the same config lock: the ref `t/3-track` is created, HEAD stays `t/2-switch`, so the command failed and left a branch behind |
 | `git switch -c t/4-no-track --no-track origin/main` | works |
@@ -217,29 +217,44 @@ any worktree directory older than 2 days whose branch has no open PR. Under the 
 session's part fails (run K), so the driver takes all of it. To `ops/driver/driver.sh`
 (protected), in `prune_worktrees`: also remove, whatever its age, a worktree whose branch is the
 head of a merged or closed PR of this repository and of no open one, but only when it holds no
-work found nowhere else: a clean tree and no commit outside the remote-tracking refs. Then
-delete each local branch that no worktree uses, that is either `worktree-*` (EnterWorktree's own
-name, left behind by the session's `git switch`) or the head of a merged or closed PR and of no
-open one, and that has no commit outside the remote-tracking refs. A branch name reused by a
+work found nowhere else: a clean tree, and a tip that is in a remote-tracking ref or in the head
+commit of that PR (a squash merge deletes the PR's branch, so its commits often survive only as
+the PR's `headRefOid`). Then delete each local branch that no worktree uses, that is either
+`worktree-*` (EnterWorktree's own name, left behind by the session's `git switch`) or the head
+of a merged or closed PR and of no open one, and whose tip is found elsewhere the same way. A branch name reused by a
 later session (an issue resumed after its PR closed unmerged) with unpushed commits or edits is
 kept, and so is any branch, the owner's included, whose commits exist only locally. A sketch,
 not run; the owner tests it with ops/protected-tests/driver-keep-open-worktrees/test.sh plus a
-case per new removal and per kept case (a dirty tree, an unpushed commit):
+case per new removal and per kept case (a dirty tree, an unpushed commit). A branch whose PR is
+not among the 400 newest is kept. A read-only dry run of the branch test on the main checkout
+(2026-12-12, deleting nothing) counted 149 branches it would delete, 79 kept as local-only and
+17 kept for an open PR, a worktree or no closed PR:
 
 ```sh
-done_heads=$(gh pr list -R "$GH_REPO" --state all --limit 400 \
-  --json headRefName,isCrossRepository,state \
-  -q '.[] | select((.isCrossRepository | not) and .state != "OPEN") | .headRefName') || return 0
-local_only() { [[ -n "$(git -C "$1" rev-list -n 1 "$2" --not --remotes 2>/dev/null)" ]]; }
-# in the loop, before the age test: a branch in $done_heads and not in $open, whose worktree
-# has an empty `git -C "$d" status --porcelain` and is not local_only "$d" HEAD, is removed now
+done_prs=$(gh pr list -R "$GH_REPO" --state all --limit 400 \
+  --json headRefName,headRefOid,isCrossRepository,state \
+  -q '.[] | select((.isCrossRepository | not) and .state != "OPEN") | "\(.headRefName) \(.headRefOid)"') \
+  || return 0
+done_heads=$(cut -d' ' -f1 <<<"$done_prs")
+# local_only <dir> <rev> <branch>: the tip has a commit in no remote-tracking ref and is not an
+# ancestor of (or equal to) the head commit of any closed or merged PR on that branch name
+local_only() {
+  local oid
+  [[ -z "$(git -C "$1" rev-list -n 1 "$2" --not --remotes 2>/dev/null)" ]] && return 1
+  for oid in $(awk -v b="$3" '$1 == b {print $2}' <<<"$done_prs"); do
+    git -C "$1" merge-base --is-ancestor "$2" "$oid" 2>/dev/null && return 1
+  done
+  return 0
+}
+# in the loop, before the age test: a branch $b in $done_heads and not in $open, whose worktree
+# has an empty `git -C "$d" status --porcelain` and is not local_only "$d" HEAD "$b", is removed now
 # after `git worktree prune`:
 used=$(git worktree list --porcelain | sed -n 's#^branch refs/heads/##p')
 git for-each-ref --format='%(refname:short)' refs/heads/ |
   while read -r b; do
     grep -qxF -- "$b" <<<"$used" && continue
     grep -qxF -- "$b" <<<"$open" && continue
-    local_only . "$b" && continue
+    local_only . "$b" "$b" && continue
     case $b in
       worktree-*) git branch -q -D -- "$b" ;;
       *) grep -qxF -- "$b" <<<"$done_heads" && git branch -q -D -- "$b" ;;
