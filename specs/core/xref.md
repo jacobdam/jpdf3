@@ -65,8 +65,9 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    - the exact length: the engines agree where each subsection lists an entry (15 inputs;
      qpdf warns only of the larger `/Size`, twice), and split on a count of 0 and on `/Index []` (9 inputs), which jpdf
      reads as before (#1372);
-   - one byte short (21 inputs): split (qpdf reconstructs, mutool reads on), so it stays
-     malformed.
+   - one byte short (21 inputs): qpdf reconstructs the file; mutool reads on, and the two
+     split on 18 inputs and agree on the 3 of the `gap` shape. It stays malformed, as before
+     (#1373: as a hybrid `/XRefStm` that leaves the page unlisted where the engines show it).
 
    Filtered streams are measured once #1024 decodes them.
 7. **Entries** (§7.5.8.3, Table 18), each field big-endian:

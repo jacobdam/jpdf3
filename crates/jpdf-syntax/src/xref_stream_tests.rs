@@ -265,7 +265,8 @@ fn index_pairs_are_checked() {
 
 /// The data holds at least the records `/Index` asks for: one byte short is malformed. Bytes
 /// after them are not read, with `XrefStreamDataLong` (#1025: qpdf and mutool read the same
-/// entries on every input of crates/jpdf-cos/tests/engines/xref_stream_long.tsv): one byte, and
+/// entries on every input with bytes over and each subsection counted, in
+/// crates/jpdf-cos/tests/engines/xref_stream_long.tsv): one byte, and
 /// a whole extra record that would list object 3 at object 1's offset, which stays missing.
 #[test]
 fn data_length_must_cover_the_records() {
@@ -545,7 +546,7 @@ fn prev_chains_mix_tables_and_streams() {
 /// copy); the stream (object 5, `/Index [4 2]`) lists the first copy of 4, then itself, with
 /// `data` `"ok"`, `"late"` (`/W [1 4 0]`: its second record is type 2, which needs a third
 /// field, so it fails after the first is read), `"long"` (one byte over, read with
-/// `XrefStreamDataLong`), `"short"` (one byte in all), `"escape"` (`late`
+/// `XrefStreamDataLong`), `"longrec"` (a whole record over, likewise), `"short"` (one byte in all), `"escape"` (`late`
 /// with a name the lexer reads by a tolerance) or `"huge"` (`/Index [4 2097000]`). `xrefstm` goes in
 /// the trailer, `{at}` replaced by the stream's offset. Its offsets don't depend on the
 /// trailer.
@@ -568,6 +569,7 @@ pub(crate) fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
     match data {
         "late" => (d, dict) = late(),
         "long" => d.push(0),
+        "longrec" => d.extend(recs(&[(1, four, 0)])),
         "short" => d.truncate(1),
         "escape" => {
             (d, dict) = late();
@@ -614,10 +616,13 @@ fn a_hybrid_files_stream_comes_after_its_table() {
     // S1.3 of PR #1371: its records count as a read stream's, the byte over not: the table's 3
     // entries and the stream's 2 open at `max_xref_entries` 5 and 2 sections, and fail one
     // under either.
-    let data = hybrid("", stm, "long");
-    assert_eq!(with_limits(&data, 5, 2), Ok(()));
-    assert_eq!(with_limits(&data, 4, 2), Err(ENTRIES));
-    assert_eq!(with_limits(&data, 5, 1), Err(SECTIONS));
+    // R2.2: a whole record over is not counted either.
+    assert_eq!(read("", stm, "longrec"), (string("stream"), long));
+    for data in ["long", "longrec"].map(|d| hybrid("", stm, d)) {
+        assert_eq!(with_limits(&data, 5, 2), Ok(()));
+        assert_eq!(with_limits(&data, 4, 2), Err(ENTRIES));
+        assert_eq!(with_limits(&data, 5, 1), Err(SECTIONS));
+    }
     // Each `/XRefStm` that isn't a readable stream: the table alone, the kind set. A stream that
     // fails after its first record is read (`late`) contributes nothing, that record included. An
     // offset at the white space before the stream's header is refused until #1027

@@ -350,9 +350,11 @@ fn a_long_stream_is_read_as_both_engines_read_it() {
                     assert!(!COUNTED.contains(&input.index), "{line}");
                 }
             }
-            // One byte short: refused, as before.
+            // One byte short: refused, as before. The engines split on every shape but `gap`,
+            // where qpdf's reconstruction and mutool agree (R2.1 of PR #1371, #1373).
             _ => {
                 short += 1;
+                assert_eq!(both, input.index == "gap", "short: {line}");
                 refused(input.section, &read, line);
             }
         }
