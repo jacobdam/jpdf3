@@ -228,9 +228,8 @@ Reading FILE (#77), in order:
    main 2f1719bd on the same machine, whose 15 cases all pass at 64 and 500 MiB): a rerun
    after the open has parsed large objects costs that parse's time again, and libmalloc keeps
    the memory each earlier run freed, which the macOS footprint counts. Counted peaks against
-   main's, in every run below: at most 0.4 MB above (the per-chunk copies: 28 to 49 KB for the
-   64 MiB files, 246 KB for `re-resolve`, which the harness pads to 320 MiB whatever `--mib`
-   is, 374 to 385 KB for the 500 MiB files), except `memory-cap`'s (about 0.99 MB above, last
+   main's, in every run below: at most 0.44 MB above (the per-chunk copies; the last item gives
+   the whole-file floor's per size), except `memory-cap`'s (about 0.99 MB above, last
    item) and those of cases whose unread chunks were never held, which fell: `re-resolve` by
    67 MB under doubling at 64 MiB, and under the 64 MiB floor at 500 MiB `xref-entries`,
    `many-small` and `re-resolve` by 457, 390 and 256 MB.
