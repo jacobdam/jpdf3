@@ -49,8 +49,8 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    subsection's records are not read, and the read notes `XrefStreamDataLong` (#1025,
    specs/core/recovery.md): on every input of the engine table
    `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` (P14; 1 to 100 bytes over, each
-   value of one byte, zero, 0xFF and record-shaped fills, `/Index` absent, one subsection and
-   two, in the `startxref` section, a `/Prev` section and a hybrid `/XRefStm`), qpdf (with the
+   value of one byte, zero, 0xFF and record-shaped fills (records of an object below `/Size`
+   in one shape), `/Index` absent, one subsection and two, in the `startxref` section, a `/Prev` section and a hybrid `/XRefStm`), qpdf (with the
    warning "Cross-reference stream data has the wrong size") and mutool list exactly the
    entries of the records and no more, and every engine shows the page. One byte short is
    split (qpdf reconstructs the file, mutool reads on), so it stays malformed. Filtered

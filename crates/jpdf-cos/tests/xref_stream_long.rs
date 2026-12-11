@@ -25,10 +25,13 @@ use jpdf_syntax::{
 const TABLE: &str = include_str!("engines/xref_stream_long.tsv");
 
 const SECTIONS: [&str; 3] = ["start", "prev", "hybrid"];
-const INDEXES: [(&str, &str); 3] = [
-    ("size", ""),
-    ("one", " /Index [0 5]"),
-    ("two", " /Index [0 2 2 3]"),
+/// The stream's `/Size` and `/Index`: `/Index` absent, one subsection, two, and one under a
+/// `/Size` of 7, so that object 5, which the `rec` fill's records name, is below `/Size`.
+const INDEXES: [(&str, &str); 4] = [
+    ("size", " /Size 5"),
+    ("one", " /Size 5 /Index [0 5]"),
+    ("two", " /Size 5 /Index [0 2 2 3]"),
+    ("big", " /Size 7 /Index [0 5]"),
 ];
 const OVERS: [i32; 10] = [-1, 0, 1, 2, 3, 4, 5, 8, 9, 100];
 const FILLS: [&str; 3] = ["zero", "ff", "rec"];
@@ -141,7 +144,7 @@ fn build(input: Input) -> Option<Vec<u8>> {
         (Ok(over), Fill::Byte(b)) => body.extend(std::iter::repeat_n(b, over)),
     }
     let index = INDEXES.iter().find(|(name, _)| *name == input.index)?.1;
-    stream_obj(&mut out, 4, &format!(" /Size 5 /Root 1 0 R{index}"), &body);
+    stream_obj(&mut out, 4, &format!("{index} /Root 1 0 R"), &body);
     match input.section {
         "start" => out.extend(format!("startxref\n{four}\n%%EOF\n").as_bytes()),
         "prev" => {
@@ -303,7 +306,7 @@ fn a_long_stream_is_read_as_both_engines_read_it() {
             }
         }
     }
-    // 3 sections × 3 `/Index` shapes × (2 lengths with one fill + 8 with three), and the
+    // 3 sections × 4 `/Index` shapes × (2 lengths with one fill + 8 with three), and the
     // sweep; every refused row is one byte short.
-    assert_eq!((rows.len(), agreed, refused), (490, 481, 9));
+    assert_eq!((rows.len(), agreed, refused), (568, 556, 12));
 }

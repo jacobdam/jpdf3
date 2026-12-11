@@ -4,7 +4,7 @@ P14, ADR 0025 point 2; specs/core/xref.md item 6).
 Builds a one-page file whose cross-reference stream holds the records its `/Index` names
 followed by `over` more bytes (a negative `over` cuts that many bytes off the records), for
 each section the stream can be (the `startxref` one, an older one a `/Prev` names, a hybrid
-file's `/XRefStm`), each `/Index` shape (absent, one subsection, two), each length from one
+file's `/XRefStm`), each `/Index` shape (absent, one subsection, two, and one under a larger `/Size`), each length from one
 byte short to two records and one byte over and 100 bytes over, each fill of the extra part (zero bytes, 0xFF
 bytes, and records that would list object 5 if an engine read them); and the 256 values of a
 single extra byte. Each file is read by qpdf (`--show-xref`, `--show-npages`), mutool (`show
@@ -29,8 +29,11 @@ import subprocess
 import sys
 
 SECTIONS = ["start", "prev", "hybrid"]
-# The stream's /Index: absent (so [0 Size]), one subsection, two subsections.
-INDEXES = {"size": b"", "one": b" /Index [0 5]", "two": b" /Index [0 2 2 3]"}
+# The stream's /Size and /Index: /Index absent (so [0 Size]), one subsection, two subsections,
+# and one subsection under a /Size of 7, so that object 5, which the `rec` fill's extra records
+# name, is below /Size (R1.2 of PR #1371).
+INDEXES = {"size": b" /Size 5", "one": b" /Size 5 /Index [0 5]", "two": b" /Size 5 /Index [0 2 2 3]",
+           "big": b" /Size 7 /Index [0 5]"}
 # Bytes past the records: one short (the records cut), none, then 1 byte, less than a record
 # (2, 3), one record (4), one record and one byte (5), two records (8), two and one (9, past
 # ADR 0025 point 2's eight repeats) and 100.
@@ -88,7 +91,7 @@ def build(section, index, over, fill):
         body = recs + (record(1, offs[5]) * 25)[:over]
     else:
         body = recs + extra(over, fill)
-    rest = b" /Size 5 /Root 1 0 R" + INDEXES[index]
+    rest = INDEXES[index] + b" /Root 1 0 R"
     data += stream_obj(4, rest, body)
     if section == "start":
         data += b"startxref\n%d\n%%%%EOF\n" % offs[4]

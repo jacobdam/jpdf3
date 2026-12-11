@@ -1123,3 +1123,31 @@ fn an_ignored_xrefstm_takes_back_its_stream_kinds() {
         (string("stream"), NONE.with(Tolerance::StreamDataStart))
     );
 }
+
+/// R1.1 of PR #1371: an `/XRefStm` stream whose records are read with bytes left over (noting
+/// `XrefStreamDataLong`) and that is then ignored takes the kind back. Its extra bytes hold the
+/// table section itself, so the stream overlaps the table, a section already read, once its
+/// records are read: the table is read alone, with `XRefStmIgnored` only.
+#[test]
+fn an_ignored_long_xrefstm_takes_back_its_kind() {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let one = put(&mut out, 1, CATALOG);
+    let two = put(&mut out, 2, b"(two)");
+    let four = put(&mut out, 4, b"(stream)");
+    let at = out.len();
+    let mut data = recs(&[(1, four, 0), (1, at, 0)]);
+    let trailer = format!("/Size 6 /Root 1 0 R /XRefStm {at}");
+    put_table(&mut data, 0, &[one, two], b"", &trailer);
+    put_stream(&mut out, 5, "/Size 6 /W [1 4 1] /Index [4 2]", &data);
+    let table = out
+        .windows(7)
+        .position(|w| w == b"xref\n0 ")
+        .expect("the table");
+    tail(&mut out, table);
+    let doc = parse(&out).expect("opens");
+    let ignored = NONE.with(Tolerance::XRefStmIgnored);
+    assert_eq!(
+        (value(&doc, 4), value(&doc, 2), doc.recovery().tolerances()),
+        (Ok(Object::Null), string("two"), ignored)
+    );
+}
