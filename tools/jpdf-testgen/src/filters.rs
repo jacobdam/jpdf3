@@ -78,14 +78,51 @@ pub fn run_length_encode(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Seeds for `filters`: plain text, a zero group, long runs and a byte ramp, each read raw and
-/// encoded by the template.
+/// Seeds for `filters`, each read raw and encoded by the template, at most 4096 bytes
+/// (libFuzzer's default length, which a longer seed would raise): plain text, a zero group,
+/// long runs and a byte ramp; and three whose raw part (after the 3-byte header) is LZWDecode
+/// data: ISO 32000-2 §7.4.4.2's example, the encoding of 6000 bytes whose codes take every
+/// width (a clear mid-stream needs more than 4096 bytes of codes; the template makes one from
+/// 4096 varied bytes), and PNG rows (`/Predictor 12`, 3 colors, 8 bits, 10 columns, which the
+/// header and the stream's first byte pick, [`crate::PredictorCase::from_fuzz_bytes`]).
 pub fn filters_seeds() -> Vec<(&'static str, Vec<u8>)> {
+    let mut x: u32 = 7;
+    let varied: Vec<u8> = (0..6000)
+        .map(|_| {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            b"abcdefgh"
+                .get(usize::try_from(x.wrapping_shr(16) % 8).unwrap_or(0))
+                .copied()
+                .unwrap_or(b'a')
+        })
+        .collect();
+    // 1361 = 3 + 7 × 2 + 28 × 3 + 140 × 9 picks the case above; the stream's first byte, the
+    // top byte of the pick, is 0x80 (a clear code's first 8 bits).
+    let y = (1361u32.wrapping_add(8960).wrapping_sub(0x8000_0000 % 8960)) % 8960;
+    let [h0, h1, h2, _] = y.to_le_bytes();
+    let case = crate::PredictorCase::from_fuzz_bytes([h0, h1, h2, 0x80]);
+    let rows = case.rows_of(varied.get(..2000).unwrap_or_default());
     vec![
         ("text.bin", b"Hello world, ASCII85 and hex".to_vec()),
         ("zeros.bin", [&[0u8; 9][..], b"ab"].concat()),
         ("runs.bin", [&[7u8; 300][..], b"xyz", &[1u8; 2]].concat()),
         ("ramp.bin", (0u8..=255).collect()),
+        (
+            "lzw-iso.bin",
+            b"\0\xff\xff\x80\x0b\x60\x50\x22\x0c\x0c\x85\x01".to_vec(),
+        ),
+        (
+            "lzw-widths.bin",
+            [&[5u8, 0, 0x40][..], &crate::lzw_encode(&varied, true)].concat(),
+        ),
+        (
+            "lzw-png.bin",
+            [
+                &[h0, h1, h2][..],
+                &crate::lzw_encode(&case.encode(&rows), true),
+            ]
+            .concat(),
+        ),
     ]
 }
 
@@ -129,5 +166,44 @@ mod tests {
         let at = |i: usize| encoded.get(i).copied();
         assert_eq!((at(0), at(129), at(130)), (Some(127), Some(1), Some(128)));
         assert_eq!(run_length_encode(b""), b"\x80");
+    }
+
+    /// The LZW seeds' header picks what their docs say: the PNG seed's first four bytes give
+    /// `/Predictor 12`, 3 colors, 8 bits, 10 columns, and its stream is whole rows.
+    #[test]
+    fn lzw_seeds_pick_their_cases() {
+        let seeds = filters_seeds();
+        let get = |name: &str| {
+            seeds
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, b)| b.clone())
+                .unwrap_or_default()
+        };
+        let png = get("lzw-png.bin");
+        let case = crate::PredictorCase::from_fuzz_bytes([png[0], png[1], png[2], png[3]]);
+        assert_eq!(
+            (case.predictor, case.colors, case.bits, case.columns),
+            (12, 3, 8, 10)
+        );
+        assert_eq!(png[3], 0x80);
+        assert_eq!(get("lzw-iso.bin")[3], 0x80);
+        let (widths, stats) = crate::lzw::lzw_codes(&varied_6000(), true, true);
+        assert_eq!(get("lzw-widths.bin").get(3..), Some(&widths[..]));
+        assert_eq!(stats.widths, 0b1_1110_0000_0000, "9 to 12 bits");
+        for (name, bytes) in &seeds {
+            assert!(bytes.len() <= 4096, "{name}: {}", bytes.len());
+        }
+    }
+
+    /// The bytes `lzw-widths.bin` encodes (filters_seeds's generator).
+    fn varied_6000() -> Vec<u8> {
+        let mut x: u32 = 7;
+        (0..6000)
+            .map(|_| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                b"abcdefgh"[usize::try_from(x.wrapping_shr(16) % 8).unwrap_or(0)]
+            })
+            .collect()
     }
 }

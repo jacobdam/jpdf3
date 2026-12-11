@@ -538,8 +538,8 @@ pipeline (not yet).
   39; `/EarlyChange` 0 and 1 vs 2 for FlateDecode).
 - **What these tests can't see:** the process's real allocations (covered by `jpdf-mem`'s
   admission and, once the pipeline is on the jpdf-cli path, the limits harness, P8); inputs the
-  tables don't list are the `filters` fuzz target's, LZWDecode's and the predictors' are #996's, and
-  FlateDecode's are #1005's.
+  tables don't list are the `filters` fuzz target's (LZWDecode and the predictors since #996),
+  and FlateDecode's are #1005's.
 
 ## Accessibility
 None (no UI).
@@ -588,5 +588,9 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: the `filters` target (`fuzz/fuzz_targets/filters.rs`, #986, part 2 of #572), with a
   structure template that encodes the fuzz bytes with each filter and checks they decode back at their exact output cap
-  and fail one below (specs/tooling/fuzz.md); #996 (part 2 of #573) adds LZWDecode and the predictors to it, and #1005 (part 2 of #574)
-  FlateDecode.
+  and fail one below (specs/tooling/fuzz.md); #996 (part 2 of #573) added LZWDecode (both
+  `/EarlyChange` values, the raw bytes and `jpdf_testgen::lzw_encode`'s streams, which clear
+  when the table is full) and the predictors (every `/Predictor`, `/Colors` 1 to 4, each
+  `/BitsPerComponent`, `/Columns` 1 to 64, from `jpdf_testgen::PredictorCase`'s PNG and TIFF
+  encoders; the encoders' outputs are pinned by fingerprints qpdf 12.4.2 decoded back), and
+  #1005 (part 2 of #574) adds FlateDecode.
