@@ -31,7 +31,7 @@ fixed block). The other families are built from them (`base(name)`):
 - `flate-dict`: `text`'s header with FDICT set and the right check bits, then a DICTID (the
   Adler-32 of no bytes, then of `text`), then the rest: 2 inputs.
 - `flate-raw`: each base stream's deflate data with no header (`[2:-4]`), with and without its
-  trailer, and as gzip (zlib at wbits 31): 12 inputs.
+  trailer, and in a gzip member (`gzip`): 12 inputs.
 - `flate-adler`: `text` and `stored` with each of the 32 trailer bits flipped, a zero trailer
   and the Adler-32 of no bytes (1): 68 inputs.
 - `flate-after`: `text` then each byte value, then `text` again, CR LF, 300 zero bytes: 259
@@ -40,9 +40,13 @@ fixed block). The other families are built from them (`base(name)`):
   k bytes of `stored` (k in `PREFIXES`), then a final block that is invalid (`INVALID`: a block
   type 3, a stored block whose NLEN is not LEN's complement, a fixed-code literal/length code
   286 or a distance code 30, a distance one past the start, a dynamic block whose code-length
-  code is over-subscribed or whose first length is a repeat) or valid (a distance exactly at the
-  start), then the Adler-32 of the bytes before the final block (and of `a` and the copy, for
-  the valid one): 39 inputs.
+  code is over-subscribed, a complete dynamic block whose first length is a repeat) or valid (a
+  distance exactly at the start, the same dynamic block with an explicit first length), then
+  the Adler-32 of the bytes before the final block, with `a` and the copy for the distance rows
+  and `a` for the complete dynamic blocks: 45 inputs.
+- `flate-window` (payload `stored`): the `near` rows with the header `08` and its FLG: CINFO 0,
+  a 256-byte window (RFC 1950 §2.2), so the rows with a prefix of 256 and 300 bytes use a
+  distance past the window: 5 inputs.
 - `flate-form`: `text` complete, cut at half, with no trailer, with half a trailer, with a bad
   Adler-32, with a byte after it, as raw deflate, and empty, in each form 1 to 6: 48 inputs.
 
@@ -79,7 +83,13 @@ FORMS = [
     b"/Filter [/ASCIIHexDecode /FlateDecode]",
 ]
 PREFIXES = [None, 1, 255, 256, 300]
-INVALID = ["btype3", "nlen", "code286", "dist30", "far", "clen-over", "clen-repeat", "near"]
+INVALID = ["btype3", "nlen", "code286", "dist30", "far", "clen-over", "clen-repeat", "clen-first",
+           "near"]
+# The code-length code of `clen-repeat` and `clen-first` (RFC 1951 §3.2.7): HCLEN order, then
+# symbol 1 of length 1 (code 0), 16 and 18 of length 2 (codes 10 and 11).
+CLEN_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1]
+CLEN_LENGTHS = {1: 1, 16: 2, 18: 2}
+CLEN_CODES = {1: (0, 1), 16: (2, 2), 18: (3, 2)}
 
 MUTOOL_JS = """var doc = Document.openDocument(scriptArgs[0]);
 var n = doc.countObjects();
@@ -239,15 +249,26 @@ def invalid(k, kind):
         w.value(2, 2)
         w.value(0, 5)  # HLIT: 257 codes
         w.value(0, 5)  # HDIST: 1 code
-        w.value(0, 4)  # HCLEN: 4 code-length codes, for 16, 17, 18 and 0
         if kind == "clen-over":
+            w.value(0, 4)  # HCLEN: 4 code-length codes, for 16, 17, 18 and 0
             for n in (1, 1, 1, 0):
                 w.value(n, 3)
         else:
-            for n in (2, 2, 2, 2):
-                w.value(n, 3)
-            w.code(1, 2)  # symbol 16 (0 is 00, 16 is 01): repeat the previous length
-            w.value(0, 2)
+            # A complete block: literal/length lengths 1 for `a` (97) and 256, 0 elsewhere, and
+            # one distance length 1. `clen-first` writes the 97 zeros before `a` as an 18 (97
+            # zeros); `clen-repeat` starts with a 16 (repeat the previous length 3 times), which
+            # has no previous length, then an 18 of 94 zeros: a decoder that read the 16 as
+            # three zeros would finish the block as `clen-first` does.
+            w.value(len(CLEN_ORDER) - 4, 4)
+            for sym in CLEN_ORDER:
+                w.value(CLEN_LENGTHS.get(sym, 0), 3)
+            lead = [(18, 97 - 11, 7)] if kind == "clen-first" else [(16, 0, 2), (18, 94 - 11, 7)]
+            for sym, extra, n in lead + [(1, 0, 0), (18, 127, 7), (18, 9, 7), (1, 0, 0), (1, 0, 0)]:
+                w.code(*CLEN_CODES[sym])
+                w.value(extra, n)
+            w.code(0, 1)  # `a`
+            w.code(1, 1)  # 256, the end of the block
+            decoded = prefix + b"a"
     return b"\x78\x01" + w.bytes() + adler(decoded)
 
 
@@ -260,6 +281,14 @@ def with_flg(stream, flg):
 
 def right_flg(cmf, fdict=0):
     return min(f for f in range(fdict << 5, 256) if (cmf * 256 + f) % 31 == 0 and f >> 5 & 1 == fdict)
+
+
+def gzip(stream, payload):
+    """RFC 1952: a gzip member around the zlib stream's deflate data (`[2:-4]`): the magic
+    bytes, CM 8, no flags, no time, no extra flags, OS 255, then the data, the CRC-32 and the
+    length of `payload`."""
+    head = b"\x1f\x8b\x08\x00" + bytes(4) + b"\x00\xff"
+    return head + stream[2:-4] + zlib.crc32(payload).to_bytes(4, "little") + len(payload).to_bytes(4, "little")
 
 
 def flip(stream, bit):
@@ -292,8 +321,7 @@ def inputs():
     for name in ("text", "dyn", "stored", "multi"):
         yield "flate-raw", 0, payload_of(name), b[name][2:-4]
         yield "flate-raw", 0, payload_of(name), b[name][2:]
-        c = zlib.compressobj(9 if name != "stored" else 0, zlib.DEFLATED, 31)
-        yield "flate-raw", 0, payload_of(name), c.compress(PAYLOADS[payload_of(name)]) + c.flush()
+        yield "flate-raw", 0, payload_of(name), gzip(b[name], PAYLOADS[payload_of(name)])
     for name in ("text", "stored"):
         for bit in range(32):
             yield "flate-adler", 0, name, flip(b[name], bit)
@@ -305,9 +333,10 @@ def inputs():
         yield "flate-after", 0, "text", text + after
     for k in PREFIXES:
         for kind in INVALID:
-            if kind == "nlen" and k is None:
-                continue
             yield "flate-invalid", 0, "stored", invalid(k, kind)
+    for k in PREFIXES:
+        near = invalid(k, "near")
+        yield "flate-window", 0, "stored", bytes([0x08, right_flg(0x08)]) + near[2:]
     for form in range(1, len(FORMS)):
         for shape in shapes(text):
             yield "flate-form", form, "text", shape

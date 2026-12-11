@@ -6,9 +6,9 @@
 //! refer to, the data, the strict reading of ISO 32000-2 §7.4.4 as the script computes it on its
 //! own with Python's zlib (`iso`: a zlib stream through its checked Adler-32, bytes after it not
 //! read), and qpdf's and mutool's decoded bytes, or `x` (`=N` stands for the payload's first N
-//! bytes). This test rebuilds the payloads, every family derived from the base streams (all but
-//! `flate-raw`'s gzip rows, whose data it reads from the table) and the hand-built
-//! `flate-invalid` blocks, and checks that the table holds exactly those inputs, in order. Then
+//! bytes). This test rebuilds the payloads, every family derived from the base streams, the
+//! gzip members and the hand-built blocks, and checks that the table holds exactly those
+//! inputs, in order. Then
 //! it builds each input's file and reads the stream with jpdf-syntax and jpdf-filters through
 //! the miniz adapter. It checks the reader against the table:
 //! - an input `iso` reads decodes to that reading and reports no kind, and both engines' readings
@@ -109,7 +109,11 @@ mod table {
             .expect("a FLG")
     }
 
-    const INVALID: &str = "btype3 nlen code286 dist30 far clen-over clen-repeat near";
+    const INVALID: &str = "btype3 nlen code286 dist30 far clen-over clen-repeat clen-first near";
+
+    /// The script's `CLEN_ORDER`, and `CLEN_CODES`: (symbol, code, bits).
+    const CLEN_ORDER: [u32; 18] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1];
+    const CLEN_CODES: [(u32, u32, u32); 3] = [(1, 0, 1), (16, 2, 2), (18, 3, 2)];
 
     /// The script's `Bits`: RFC 1951 §3.1.1, data elements from each byte's low-order bit,
     /// Huffman codes high-order bit first.
@@ -211,26 +215,67 @@ mod table {
             }
             _ => {
                 w.value(2, 2);
-                w.value(0, 14);
+                w.value(0, 10);
                 if kind == "clen-over" {
+                    w.value(0, 4);
                     for n in [1, 1, 1, 0] {
                         w.value(n, 3);
                     }
                 } else {
-                    for _ in 0..4 {
-                        w.value(2, 3);
+                    w.value(14, 4);
+                    for sym in CLEN_ORDER {
+                        let bits = CLEN_CODES.iter().find(|c| c.0 == sym).map_or(0, |c| c.2);
+                        w.value(bits, 3);
                     }
-                    w.code(1, 2);
-                    w.value(0, 2);
+                    // (symbol, extra value, extra bits): 97 zeros, or a 16 then 94 zeros.
+                    let lead: &[(u32, u32, u32)] = if kind == "clen-first" {
+                        &[(18, 86, 7)]
+                    } else {
+                        &[(16, 0, 2), (18, 83, 7)]
+                    };
+                    let rest = [(1, 0, 0), (18, 127, 7), (18, 9, 7), (1, 0, 0), (1, 0, 0)];
+                    for &(sym, extra, n) in lead.iter().chain(&rest) {
+                        let &(_, code, bits) =
+                            CLEN_CODES.iter().find(|c| c.0 == sym).expect("a symbol");
+                        w.code(code, bits);
+                        w.value(extra, n);
+                    }
+                    w.code(0, 1);
+                    w.code(1, 1);
+                    decoded.push(b'a');
                 }
             }
         }
         [&[0x78, 0x01][..], &w.bytes(), &adler(&decoded)].concat()
     }
 
+    /// RFC 1952 §8's CRC-32, written here on its own.
+    fn crc32(data: &[u8]) -> [u8; 4] {
+        let mut crc = !0u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    crc >> 1 ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        (!crc).to_le_bytes()
+    }
+
+    /// The script's `gzip`: a gzip member around the zlib stream's deflate data.
+    fn gzip(stream: &[u8], payload: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(payload.len()).expect("small").to_le_bytes();
+        let head = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+        let data = &stream[2..stream.len().wrapping_sub(4)];
+        [&head[..], data, &crc32(payload), &len].concat()
+    }
+
     /// One row as the test rebuilt it: (family, form, payload, data, whether its only fault is
-    /// a wrong Adler-32), or `None` for data read from the table.
-    type Input = (&'static str, usize, &'static str, Option<Vec<u8>>, bool);
+    /// a wrong Adler-32).
+    type Input = (&'static str, usize, &'static str, Vec<u8>, bool);
 
     fn payload_of(base: &str) -> &'static str {
         match base {
@@ -244,74 +289,62 @@ mod table {
     fn inputs(bases: &[Vec<u8>; 4]) -> Vec<Input> {
         let mut out: Vec<Input> = Vec::new();
         for (name, b) in BASES.iter().zip(bases) {
-            out.push(("flate-base", 0, payload_of(name), Some(b.clone()), false));
+            out.push(("flate-base", 0, payload_of(name), b.clone(), false));
         }
         for (name, b) in BASES.iter().zip(bases) {
             for n in 0..b.len() {
-                out.push((
-                    "flate-cut",
-                    0,
-                    payload_of(name),
-                    Some(b[..n].to_vec()),
-                    false,
-                ));
+                out.push(("flate-cut", 0, payload_of(name), b[..n].to_vec(), false));
             }
         }
         let text = &bases[0];
         for flg in 0..=255u8 {
             let data = [&text[..1], &[flg], &text[2..]].concat();
-            out.push(("flate-flg", 0, "text", Some(data), false));
+            out.push(("flate-flg", 0, "text", data, false));
         }
         for cmf in 0..=255u8 {
             let data = [&[cmf, right_flg(cmf, 0)][..], &text[2..]].concat();
-            out.push(("flate-cmf", 0, "text", Some(data), false));
+            out.push(("flate-cmf", 0, "text", data, false));
         }
         for dict in [&b""[..], &payload("text")] {
             let data = [&[0x78, right_flg(0x78, 1)][..], &adler(dict), &text[2..]].concat();
-            out.push(("flate-dict", 0, "text", Some(data), false));
+            out.push(("flate-dict", 0, "text", data, false));
         }
         for (name, b) in BASES.iter().zip(bases) {
             let raw = b[2..b.len().wrapping_sub(4)].to_vec();
-            out.push(("flate-raw", 0, payload_of(name), Some(raw), false));
-            out.push((
-                "flate-raw",
-                0,
-                payload_of(name),
-                Some(b[2..].to_vec()),
-                false,
-            ));
-            out.push(("flate-raw", 0, payload_of(name), None, false));
+            out.push(("flate-raw", 0, payload_of(name), raw, false));
+            out.push(("flate-raw", 0, payload_of(name), b[2..].to_vec(), false));
+            let member = gzip(b, &payload(payload_of(name)));
+            out.push(("flate-raw", 0, payload_of(name), member, false));
         }
         for (name, b) in [("text", &bases[0]), ("stored", &bases[2])] {
             for bit in 0..32 {
-                out.push(("flate-adler", 0, name, Some(flip(b, bit)), true));
+                out.push(("flate-adler", 0, name, flip(b, bit), true));
             }
             let body = &b[..b.len().wrapping_sub(4)];
-            out.push(("flate-adler", 0, name, Some([body, &[0; 4]].concat()), true));
-            out.push((
-                "flate-adler",
-                0,
-                name,
-                Some([body, &adler(b"")].concat()),
-                true,
-            ));
+            out.push(("flate-adler", 0, name, [body, &[0; 4]].concat(), true));
+            out.push(("flate-adler", 0, name, [body, &adler(b"")].concat(), true));
         }
         for v in 0..=255u8 {
             let data = [&text[..], &[v]].concat();
-            out.push(("flate-after", 0, "text", Some(data), false));
+            out.push(("flate-after", 0, "text", data, false));
         }
         for after in [&text[..], b"\r\n", &[0; 300]] {
             let data = [&text[..], after].concat();
-            out.push(("flate-after", 0, "text", Some(data), false));
+            out.push(("flate-after", 0, "text", data, false));
         }
-        // The script's `PREFIXES` × `INVALID`, less `nlen` with no prefix.
-        for k in [None, Some(1), Some(255), Some(256), Some(300)] {
+        // The script's `PREFIXES` × `INVALID`.
+        let prefixes = [None, Some(1), Some(255), Some(256), Some(300)];
+        for k in prefixes {
             for kind in INVALID.split_whitespace() {
-                if kind != "nlen" || k.is_some() {
-                    let data = invalid(k, kind);
-                    out.push(("flate-invalid", 0, "stored", Some(data), false));
-                }
+                let data = invalid(k, kind);
+                out.push(("flate-invalid", 0, "stored", data, false));
             }
+        }
+        // `near` with CINFO 0 (a 256-byte window) and its FLG.
+        for k in prefixes {
+            let near = invalid(k, "near");
+            let data = [&[0x08, right_flg(0x08, 0)][..], &near[2..]].concat();
+            out.push(("flate-window", 0, "stored", data, false));
         }
         let len = text.len();
         let shapes = [
@@ -326,7 +359,7 @@ mod table {
         ];
         for form in 1..FORMS.len() {
             for (shape, bad_adler) in &shapes {
-                out.push(("flate-form", form, "text", Some(shape.clone()), *bad_adler));
+                out.push(("flate-form", form, "text", shape.clone(), *bad_adler));
             }
         }
         out
@@ -348,7 +381,7 @@ mod table {
 
     /// Per family: rows, rows `iso` reads, rows `iso` refuses that both engines decode to the
     /// same bytes, rows `iso` refuses that the reader reads (a wrong Adler-32).
-    const COUNTS: [(&str, usize, usize, usize, usize); 10] = [
+    const COUNTS: [(&str, usize, usize, usize, usize); 11] = [
         ("flate-base", 4, 4, 0, 0),
         ("flate-cut", 652, 0, 0, 0),
         ("flate-flg", 256, 4, 0, 0),
@@ -357,7 +390,8 @@ mod table {
         ("flate-raw", 12, 0, 0, 0),
         ("flate-adler", 68, 0, 0, 68),
         ("flate-after", 259, 259, 0, 0),
-        ("flate-invalid", 39, 5, 0, 0),
+        ("flate-invalid", 45, 10, 0, 0),
+        ("flate-window", 5, 5, 0, 0),
         ("flate-form", 48, 12, 0, 6),
     ];
 
@@ -367,7 +401,7 @@ mod table {
         let header = lines.next().unwrap_or_default();
         assert!(
             header.starts_with(
-                "# qpdf version 12.4.2; mutool version 1.28.6; zlib 1.2.12; 1596 inputs"
+                "# qpdf version 12.4.2; mutool version 1.28.6; zlib 1.2.12; 1607 inputs"
             ),
             "{header}"
         );
@@ -392,10 +426,7 @@ mod table {
                 (*w_family, *w_form, *w_payload),
                 "{line}"
             );
-            match w_data {
-                Some(w) => assert_eq!(&data, w, "{line}"),
-                None => assert_eq!(data[..2], [0x1f, 0x8b], "{line}"),
-            }
+            assert_eq!(&data, w_data, "{line}");
             let payload = payload(payload_name);
             let got = read(FORMS[form], &body(form, &data));
             let at = match counts.iter().position(|c| c.0 == family) {
