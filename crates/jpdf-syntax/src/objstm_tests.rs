@@ -638,6 +638,34 @@ fn a_length_read_caches_its_table_only() {
     assert!(record.events().contains(&Event::Read(Key::Table(1))));
 }
 
+/// R1.1 of PR #1450: a compressed `/Length` whose table an earlier read cached is checked
+/// against the spans recorded since, as one that reads the table: object 7 lies inside the
+/// object stream, so stream 9's length read fails as an overlap whether or not stream 2's
+/// length read cached the table first.
+#[test]
+fn a_length_read_checks_its_cached_tables_span() {
+    let (dict, body) = objstm(&[(4, "3")]);
+    let two = "<< /Length 4 0 R >>\nstream\nabc\nendstream\nendobj\n\
+               9 0 obj\n<< /Length 4 0 R >>\nstream\nabd\nendstream";
+    let rows = [(4, 1, 0), (7, IN_USE, 0), (9, IN_USE, 0)];
+    let data = file(
+        &format!("{dict} /Foo (7 0 obj 9 endobj)"),
+        &body,
+        two,
+        &rows,
+    );
+    let read = |first: &[u32]| {
+        let doc = parse(&data);
+        for n in first {
+            doc.resolve(obj(*n)).unwrap();
+        }
+        doc.resolve(obj(9)).map(|v| (*v).clone())
+    };
+    let fresh = read(&[7]);
+    assert_eq!(fresh, Err(bad("indirect objects overlap", AT)));
+    assert_eq!(read(&[2, 7]), fresh);
+}
+
 /// R2.1 of PR #1036: once a compressed resolve reads its object stream, the stream's span is
 /// recorded, so an overlap of the object stream and a type 1 object inside it is found
 /// whichever is read first (the later read is malformed); a failed compressed resolve records

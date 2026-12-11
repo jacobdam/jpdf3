@@ -1271,8 +1271,9 @@ impl XrefDocument {
     /// that is the stream itself, or a stream whose length leads back to it, can't recurse
     /// (specs/core/streams.md item 6). The value goes through the handler, as every parsed
     /// object does (ADR 0022 point 7), and is neither recorded nor cached: the stream's resolve
-    /// may still fail, and a failed resolve leaves no span and no cache entry
-    /// (specs/core/syntax-memory.md item 5); a later resolve of `l` parses it again. It is
+    /// may still fail, and a failed resolve leaves no span and no cache entry for its own key or
+    /// its length (specs/core/syntax-memory.md item 5; a compressed length's object-stream table
+    /// is a value of its own and stays cached); a later resolve of `l` parses it again. It is
     /// parsed whether or not a resolve cached it, so its events are in the stream's record
     /// whatever the cache held (specs/core/resolve-cache.md item 5). A
     /// `Malformed` object is unusable, so the stream's length is recovered, and what its read
@@ -1293,10 +1294,11 @@ impl XrefDocument {
         }
         let offset = match self.locate(l) {
             Location::At(offset) => offset,
-            // A compressed length is read as the object is, and neither it nor its table is
-            // cached; an error reading it is the stream's error, not a length to recover. A
-            // value that is not an integer is unusable, and what its read noted is taken back,
-            // as for an in-use one.
+            // A compressed length is read as the object is, and is not cached (#1449); its
+            // object stream's table is read through `read(key)` and is cached as the value it
+            // is. An error reading it is the stream's error, not a length to recover. A value
+            // that is not an integer is unusable, and what its read noted (and the admissions
+            // it made) is taken back, as for an in-use one.
             Location::Compressed { stream: s, index } => {
                 let mark = self.state.budget().mark()?;
                 let (value, _) = self.compressed(l, s, index, false)?;
@@ -1341,7 +1343,8 @@ impl XrefDocument {
     /// resolve of `r`), the object stream's span is checked against the spans recorded so far
     /// and recorded, as a resolve records its object's ([`Self::record_span`]), so an overlap of
     /// the object stream and a type 1 object is found whichever is read first: the later of the
-    /// two reads is malformed. The span is the production's, not the table's: a read that then
+    /// two reads is malformed. The span is checked with `record` unset too, so a `/Length` whose
+    /// table is cached is checked as one that reads it. The span is the production's, not the table's: a read that then
     /// fails takes it back ([`Self::undo_made`]), so a failed resolve leaves no span
     /// (specs/core/syntax-memory.md item 5), while the table it read stays cached as the value
     /// it is. With `record` unset (a `/Length`, whose stream's resolve may still fail; like an
@@ -1365,11 +1368,13 @@ impl XrefDocument {
             &self.limits,
             self.state.budget(),
         )?)?;
+        // Checked on every read, a `/Length`'s included: a cached table's read ran no
+        // `objstm_body` check in this job (R1.1 of PR #1450).
+        let (at, end) = table.span();
+        self.check_no_overlap(at, Some(end))?;
         if !record {
             return Ok((value, None));
         }
-        let (at, end) = table.span();
-        self.check_no_overlap(at, Some(end))?;
         let span = self.record_span(at, end)?;
         Ok((value, span))
     }

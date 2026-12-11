@@ -86,7 +86,7 @@ charges the work of its miss.
    at its event, so a hit ends the job with the `LimitExceeded` its production would give. The
    replay's events go to no record (the reader of a hit keeps its value-read event only). A
    value-read event reads its value through `read(key)`; a `Malformed` or `Unsupported` there is
-   what the production caught, so    the replay goes on, and any other error ends it. A mark and
+   what the production caught, so the replay goes on, and any other error ends it. A mark and
    a take-back put the kinds back as the production did (R2.1 of PR #1069), and the admissions
    too: a value the taken-back read admitted (a compressed `/Length`'s table) is read in full
    again by a later read of the job, which notes its kinds again. A missed-entry
@@ -98,7 +98,10 @@ charges the work of its miss.
      the table is cached and admitted, and a take-back of the length takes the admission
      back.
    - Overlap is checked as before: span events are recorded and not replayed, and spans stay
-     per document (part 4 checks them on outer reads).
+     per document (part 4 checks them on outer reads). A compressed object's read, and a
+     compressed `/Length`'s, checks the object stream's span against the recorded spans on
+     every read, so one that finds its table cached is checked as one that reads it (item 1;
+     R1.1 of PR #1450).
    - Values are never evicted (part 3). So the cache's room, which tables, the non-evictable
      charges and values cached by earlier jobs take, decides whether a just-parsed value is
      cached and admitted: a job's lexing charge, and its result at a limit, can depend on
@@ -136,7 +139,10 @@ with the limit error its production would give.
   (`a_kind_noted_again_is_recorded_once`); its exact
   copy is the largest allocation of a large array's read
   (`a_container_needs_its_growth_exactly`). The frame stack holds one frame per read nesting
-  level (one today).
+  level, at most two today: a production or replay of an object, and inside it one of the
+  object-stream table a compressed object or a compressed `/Length` reads. A table's own
+  production reads no value through `read(key)`: its object stream's `/Length` is read inline
+  and may not be compressed (§7.5.7, the `loading_objstm` check).
 - Worst case: a hit is a B-tree lookup plus a walk of its record (linear in its production's
   events); an admitted hit is a lookup.
 

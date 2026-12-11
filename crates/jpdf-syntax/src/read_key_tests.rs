@@ -376,11 +376,15 @@ fn a_restore_takes_back_the_jobs_admissions() {
     doc.resolve(obj(2)).unwrap();
     let first = tally(&seen(&doc));
     assert!(doc.state.is_admitted(obj(2)) && doc.state.admitted_total() > 0);
+    assert_eq!(doc.state.budget().admissions(), 1);
     doc.restore().unwrap();
     assert!(!doc.state.is_admitted(obj(2)));
     assert_eq!(doc.state.admitted_total(), 0);
+    // R1.5 of PR #1450: the admission order goes back with the set.
+    assert_eq!(doc.state.budget().admissions(), 0);
     doc.resolve(obj(2)).unwrap();
     assert_eq!(tally(&seen(&doc)), first, "the rerun replays the hit again");
+    assert_eq!(doc.state.budget().admissions(), 1);
     assert!(first.0 > 0);
 }
 
