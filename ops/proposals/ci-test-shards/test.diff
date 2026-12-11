@@ -36,10 +36,10 @@ index 5edea86..ce45b27 100755
      check(nightly == "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
 diff --git a/ops/protected-tests/ci-test-shards/test-shards.py b/ops/protected-tests/ci-test-shards/test-shards.py
 new file mode 100755
-index 0000000..b56d23b
+index 0000000..eff4ce4
 --- /dev/null
 +++ b/ops/protected-tests/ci-test-shards/test-shards.py
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,284 @@
 +#!/usr/bin/env python3
 +"""Tests for ops/proposals/ci-test-shards.md: the workspace tests run in shards, and a lost shard
 +report fails a job by name, never a smaller count (ADR 0036 clause 2; ops/PRINCIPLES.md P24).
@@ -52,8 +52,10 @@ index 0000000..b56d23b
 +   merged; a missing, truncated or non-JUnit report exits non-zero naming it and writes nothing;
 +2. structure: every failing branch those steps rely on stays wired: the hand-off and merge steps
 +   and the shard downloads carry no continue-on-error and no `|| true`, the shard upload errors
-+   on no files, the shard count agrees across the matrix, SHARDS, the downloads and the merge's
-+   arguments, and untrusted-run and the verdict need untrusted-test.
++   on no files, each leg's SHARD is its matrix value, the shard count agrees across the matrix,
++   SHARDS, the downloads and the merge's arguments, and untrusted-run and the verdict need
++   untrusted-test. Not checked: a later step that rewrites the merged report (a text scan
++   would miss spellings; review covers it).
 +Scratch trees go under $SCRATCH when set, else the system temp directory. Needs bash and python3
 +(3.9 or later). Exit 0 = every case passes.
 +"""
@@ -249,7 +251,13 @@ index 0000000..b56d23b
 +    tests = find(ts, "tests (graded by the judge from JUnit)")
 +    check(tests is not None and has(tests, r'.*--partition "hash:\$SHARD/\$SHARDS"'),
 +          "the tests step partitions by SHARD and SHARDS")
++    # Every test in exactly one shard: each leg's SHARD is its own matrix value.
++    check(tests is not None and has(tests, r"          SHARD: \$\{\{ matrix\.shard \}\}"),
++          "the tests step takes SHARD from the matrix")
++    check(re.search(r"(?m)^      SHARD:", tt) is None, "no job-level SHARD overrides the matrix")
 +    hand = find(ts, HANDOFF)
++    check(hand is not None and has(hand, r"          SHARD: \$\{\{ matrix\.shard \}\}"),
++          "the hand-off names the shard from the matrix")
 +    if hand:
 +        check(not has(hand, r"\s*continue-on-error:.*"), "the hand-off step has no continue-on-error")
 +        check("|| true" not in "\n".join(hand), "the hand-off step has no `|| true`")

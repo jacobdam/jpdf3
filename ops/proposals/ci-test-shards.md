@@ -67,24 +67,29 @@ What changes:
   list 847 and 862 tests, no test in both, and their union is the 1709 of the unpartitioned list.
 - The merge keeps every count: `parse_junit` on a full local report and on the merge of its two
   halves both give 1709 passed, 0 failed, 0 flaky.
-- The new `ci-test-shards` entry (61 checks) runs the hand-off and merge steps' own `run:`
-  blocks, taken from the workflow under test, with bash: a present report is handed on, a
-  missing one exits non-zero naming the shard; two good reports (or a `testsuite` root) merge
-  with every testcase and the failure kept; a truncated, missing, empty or non-JUnit report
-  exits non-zero, names its file and writes no report. It also checks the wiring: no
-  `continue-on-error`, `|| true` or `if:` on the hand-off, upload, downloads or merge;
-  `if-no-files-found: error`; the shard count agreeing across the matrix, `SHARDS`, the
-  downloads and the merge's arguments; the merge before the `results-smoke` upload; untrusted-run
-  and the verdict needing untrusted-test. It passes on the patched ci.yml and fails on main's.
-  Each of these one-change mutants of the patched ci.yml fails it: `|| true` after the merge (5
-  failed), `continue-on-error` on shard 2's download (1), `if-no-files-found: ignore` (1), the
-  hand-off as `[ -f … ] && cp … || true` (3), no root check (3), `SHARDS: 3` (1), a merge that
-  reads one shard (9), `continue-on-error` on the merge step (1).
+- The new `ci-test-shards` entry (64 checks) runs the hand-off and merge steps' own `run:` blocks,
+  taken from the workflow under test, with bash: a present report is handed on, a missing one exits
+  non-zero naming the shard; two good reports (or a `testsuite` root) merge with every testcase and
+  the failure kept; a truncated, missing, empty or non-JUnit report exits non-zero, names its file
+  and writes no report. It also checks the wiring: each leg's `SHARD` in the tests and hand-off
+  steps is `${{ matrix.shard }}` (so every test runs in exactly one shard); no `continue-on-error`
+  or `|| true` on the hand-off; no `continue-on-error` or `if:` on the upload or the downloads; no
+  `continue-on-error`, `if:` or `|| true` on the merge; `if-no-files-found: error`; the shard count
+  agreeing across the matrix, `SHARDS`, the downloads and the merge's arguments; the merge before
+  the `results-smoke` upload; untrusted-run and the verdict needing untrusted-test. It passes on the
+  patched ci.yml and fails on main's. Each of these one-change mutants of the patched ci.yml fails
+  it: `|| true` after the merge (5 failed), `continue-on-error` on shard 2's download (1),
+  `if-no-files-found: ignore` (1), the hand-off as `[ -f … ] && cp … || true` (3), no root check
+  (3), `SHARDS: 3` (1), a merge that reads one shard (9), `continue-on-error` on the merge step (1),
+  `SHARD: 1` in the tests step (1). Not checked: an `if:` on the hand-off (the upload's
+  `if-no-files-found: error` then fails the shard anyway), and a later step that rewrites
+  `results/smoke/junit.xml` after the merge (a text scan would miss spellings of such a write;
+  review covers it).
 - Balance, from per-test times: run 48770375531's report split by the partition gives 232 s and
   312 s summed; a local report with #1389 gives 180 s and 221 s.
 - `actionlint` reports nothing on the patched ci.yml, as on main.
 - `cargo xtask protected-tests --copy .github/workflows/ci.yml=<patched>` with `test.diff`
-  applied: all 19 entries ok, `ci-records-fast-path` 224 checks, 0 failed, `ci-test-shards` 61
+  applied: all 19 entries ok, `ci-records-fast-path` 224 checks, 0 failed, `ci-test-shards` 64
   checks, 0 failed. A mutant whose `verdict` does not need `untrusted-test` fails both.
 
 ## Expected effect, and its limit
