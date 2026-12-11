@@ -1311,7 +1311,8 @@ pub fn read_baselines(root: &Path, platform: &str, mib: u64) -> Result<Baselines
 /// Builds each case's file at `file` (removed afterwards), checks its size, runs
 /// `exec(file, cap_mib)` once (twice when the first run is `over_footprint`, [`measure`]) and
 /// checks the run's memory report against `base` (spec items 2–6; `host`: which OS peak is
-/// required and checked, and whether the `macos_only` cases run). `Err`: a file could not be written or missed its size, a tool failure.
+/// required and checked, and whether the `macos_only` cases run). `Err`: a file could not be
+/// written or missed its size, a tool failure.
 pub fn run_cases(
     target: u64,
     file: &Path,

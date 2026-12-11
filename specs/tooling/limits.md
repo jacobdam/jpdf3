@@ -301,7 +301,8 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   stderr; in each the case's time is the second run's; a first footprint of exactly 16 MiB runs
   once; and an `over_baseline` run with the footprint over too runs once. End to end on macOS,
   `run_with_a_fake_cli_writes_the_results`' `memory-cap`, over a footprint baseline of 1 on
-  both runs, keeps its first footprint in the result and in `limits.json`. The lookup under the wrong platform or `--mib` key
+  both runs, keeps its first footprint in the result and in `limits.json`. The lookup under
+  the wrong platform or `--mib` key
   (`baselines_are_keyed_by_platform_and_target`: `macos-15` and `macos-26` each get their own
   entry, and `macos-14`, `macos-27` and the bare `macos` none; it also refuses another platform
   key (`macos`, `macos-`, `macos-0`, `macos-015`, `macos-26.5`, `Macos-26`, a space or a
