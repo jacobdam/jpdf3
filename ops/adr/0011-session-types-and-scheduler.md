@@ -18,6 +18,10 @@ orders nothing in step 10, where a 3 product : 1 Ops capacity split and the exit
 picks instead; the below-budget deferral of process issues is gone. ADR 0028 amends §3 (a
 pending lesson moves into the `ops/lessons/` file it names, not ops/LESSONS.md), and ADR 0029
 amends §6 (principles live in two files by kind, docs/PRINCIPLES.md and ops/PRINCIPLES.md).
+Amended by ADR 0030 (#863): §1's Audit row (an audit files each finding by the change that
+fixes it, one issue per change or the audit PR, and a security finding in another issue also
+keeps its own `security` issue; its record's Main findings name the root-cause groups, and a
+group gets a `design` issue only by ops/tick/planner.md step 2a's group test).
 
 ## Context
 The loop discovers and fixes, one issue per session, and each session picks its own work from

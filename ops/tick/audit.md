@@ -9,21 +9,38 @@ g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 
   next-session` doesn't pick `audit due` again (#282).
 - **Reviews:** a security review and a code review (fresh subagents) of everything merged since
   the last audit, plus a Codex security review of the same range (`ops/driver/codex-review.sh`,
-  brief = the security reviewer's brief in `target/scratch/`). Findings → issues (protected-file
-  findings without `owner-todo`, §0); mark Codex ones `(codex)`. Security findings get a `sev:*` label (ADR 0009; medium/low → M10), and the
-  audit re-checks the labels of open `security` issues. Tell each reviewer what ops/tick/review.md tells its reviewer (public,
+  brief = the security reviewer's brief in `target/scratch/`). Findings are filed as Filing
+  below says (protected-file findings without `owner-todo`, ops/TICK.md §0); mark Codex ones
+  `(codex)`. The audit re-checks the labels of open `security` issues. Tell each reviewer what ops/tick/review.md tells its reviewer (public,
   repo-relative paths, one line per finding), with IDs `AS.<n>` (security) or `AC.<n>` (code).
   Post each report verbatim on the audit PR (draft it early) with ops/tick/review.md's mechanics, headed `🤖 jpdf-agent **Audit review (security)**` or `**Audit review
   (code)**` (no round number, so ops/tick/review.md's K is unaffected). Then post `**Audit findings → issues**`,
-  mapping each finding to its issue.
-- **Test strength:** `cargo mutants` on changed crates; weak spots → issues.
+  the findings-to-issues map: each finding ID with its issue or the audit PR (both issues for a
+  security finding that has its own `security` issue).
+- **Filing** (ADR 0030 invariant 1; P19), for every finding this file sends to issues: file
+  it where the change that fixes it is. Findings one change fixes share one issue: a new one, or
+  an open issue that already makes that change (a tagged comment on it naming the finding IDs),
+  or the audit PR when it makes the whole change. A finding the audit PR fixes in part also goes
+  into the issue of the rest. A finding the audit PR fixes whole needs no issue, a security one
+  included. **The one exception:** a security finding (ADR 0009's table grades it `sev:*`)
+  whose change is in an issue that is not a `security` issue with that grade also gets its own
+  `security` issue with its `sev:*` label, in the milestone ADR 0009 gives it (M10 for medium
+  and low), so the release gate sees it; the map names both. Other labels, milestones and grades
+  are those ADR 0009, ops/tick/record.md's Discoveries and ADR 0011 §4 give.
+- **Groups** (ADR 0030 invariant 2): the record's Main findings names each root-cause group
+  the audit sees, by its issues. File a `design` issue for a group, without `ready` (the
+  Planner gates it) and listing the group, only when it meets ops/tick/planner.md step 2a's
+  test: a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with
+  no open `design` issue or merged design ADR covering it (else name the open one covering it).
+  A group below that test stays plain issues, and no finding is held back for a design.
+- **Test strength:** `cargo mutants` on changed crates; weak spots → issues, filed as in Filing.
 - **Completeness:** compare journeys + PLAN §4 with PDFgear's feature inventory and platform
   conventions (Save As, unsaved-changes prompt, file changed on disk, recent files, shortcuts,
-  drag & drop). Gaps → new journeys + issues.
+  drag & drop). Gaps → new journeys + issues, filed as in Filing.
 - **Dogfooding:** run a rotating sample of journeys in our web app (Chrome DevTools) and macOS app
   (XCUITest), and the same journeys in PDFgear. Screenshot each step (PDFgear shots →
   `~/jpdf-research/`, never the repo). A fresh vision reviewer scores ours against `specs/ui/`
-  and Apple HIG/Material. Findings → `ux` issues; scores → `docs/ux-scores.md`.
+  and Apple HIG/Material. Findings → `ux` issues, filed as in Filing; scores → `docs/ux-scores.md`.
 - **Lanes (ADR 0012 §1):** check every merged PR since the last audit whose description says
   `Lane: light` against the strict list (ops/tick/review.md Lanes, read from origin/main's `ops/areas.toml` at
   its merge); one that should have been strict is a finding.
@@ -52,6 +69,7 @@ g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 
   and every open `security` and `ops-security` issue's track against rule d's test; list the
   ones you would change, as findings for the Planner (a track or severity change you are sure of,
   you make yourself, with a tagged comment, as the security label re-check above does).
-- **Record:** write `docs/audits/NNNN.md`.
+- **Record:** write `docs/audits/NNNN.md`, with the findings-to-issues map (Reviews, Filing) and
+  the Main findings (Groups).
 
 Next: ops/tick/review.md
