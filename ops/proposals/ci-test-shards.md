@@ -4,10 +4,12 @@ Status: proposed by an owner interactive session, 2026-12-11. Against main 8559b
 applied together in one signed commit (`git apply` from the repository root):
 - [`ci-test-shards/ci.diff`](ci-test-shards/ci.diff): `.github/workflows/ci.yml` (protected,
   CONSTITUTION 12).
-- [`ci-test-shards/test.diff`](ci-test-shards/test.diff): the `ci-records-fast-path` protected
-  test learns the new job. Not a protected path, but it must land with `ci.diff`: the test
-  fails against main's ci.yml once patched (`verdict needs untrusted-test`), and main's test
-  fails against the patched ci.yml (`no job this test doesn't know`).
+- [`ci-test-shards/test.diff`](ci-test-shards/test.diff): `ops/protected-tests/` (not protected, but
+  it must land with `ci.diff`). A new entry, `ci-test-shards` (`ci-test-shards/test-shards.py`,
+  targets ci.yml, Linux and macOS), tests the shard hand-off (P24 clause 3: each new failing branch
+  has a case CI runs on every PR, through `cargo xtask ci linux` in `project-linux`); and the
+  `ci-records-fast-path` test learns the new job. Both fail against main's ci.yml, and main's
+  `ci-records-fast-path` fails against the patched ci.yml (`no job this test doesn't know`).
 
 ## Problem
 A PR's `ci` run takes about 6 min; the `untrusted` job is its longest path. On run
@@ -47,9 +49,11 @@ which needs no change (`parse_junit` iterates every `testcase` under the root).
 What changes:
 - **A lost shard fails by name** (ADR 0036 clause 2). Before, a missing report meant no file:
   `verdict.py` then counts 0 tests, which the ratchet reads as a test-count drop the owner can
-  approve, and which passes when there is no baseline. Now no failure mode of the hand-off
-  ends in a smaller count: the shard's hand-off step, `untrusted-run`'s download, or the merge
-  fails, and the verdict's "all upstream jobs" step names the job.
+  approve, and which passes when there is no baseline. Now a report that is missing, doesn't
+  parse or has no JUnit root (`testsuites` or `testsuite`) fails a step by name: the shard's
+  hand-off, `untrusted-run`'s download, or the merge; the verdict's "all upstream jobs" step
+  then names the job. What a well-formed report holds (a shard that reports fewer testcases than
+  it ran) stays the PR's output under test, as before the split (ADR 0036, Not covered).
 - **The reports go by artifact name, not id.** The build still goes by id (#252), but a matrix
   job has one set of outputs, so its legs can't each hand over an id. This opens nothing: the
   report was the PR's own output before the split too, so a PR job that replaces an
@@ -62,15 +66,26 @@ What changes:
 - The partition is exact: `cargo nextest list --workspace --partition hash:1/2` and `hash:2/2`
   list 847 and 862 tests, no test in both, and their union is the 1709 of the unpartitioned list.
 - The merge keeps every count: `parse_junit` on a full local report and on the merge of its two
-  halves both give 1709 passed, 0 failed, 0 flaky. The merge step's script, extracted from the
-  patched ci.yml: two good reports exit 0; a truncated one (`unclosed token`) or a missing one
-  (`No such file or directory`) exits 1 naming the file and writes no report.
+  halves both give 1709 passed, 0 failed, 0 flaky.
+- The new `ci-test-shards` entry (61 checks) runs the hand-off and merge steps' own `run:`
+  blocks, taken from the workflow under test, with bash: a present report is handed on, a
+  missing one exits non-zero naming the shard; two good reports (or a `testsuite` root) merge
+  with every testcase and the failure kept; a truncated, missing, empty or non-JUnit report
+  exits non-zero, names its file and writes no report. It also checks the wiring: no
+  `continue-on-error`, `|| true` or `if:` on the hand-off, upload, downloads or merge;
+  `if-no-files-found: error`; the shard count agreeing across the matrix, `SHARDS`, the
+  downloads and the merge's arguments; the merge before the `results-smoke` upload; untrusted-run
+  and the verdict needing untrusted-test. It passes on the patched ci.yml and fails on main's.
+  Each of these one-change mutants of the patched ci.yml fails it: `|| true` after the merge (5
+  failed), `continue-on-error` on shard 2's download (1), `if-no-files-found: ignore` (1), the
+  hand-off as `[ -f … ] && cp … || true` (3), no root check (3), `SHARDS: 3` (1), a merge that
+  reads one shard (9), `continue-on-error` on the merge step (1).
 - Balance, from per-test times: run 48770375531's report split by the partition gives 232 s and
   312 s summed; a local report with #1389 gives 180 s and 221 s.
 - `actionlint` reports nothing on the patched ci.yml, as on main.
 - `cargo xtask protected-tests --copy .github/workflows/ci.yml=<patched>` with `test.diff`
-  applied: all 18 entries ok, `ci-records-fast-path` 224 checks, 0 failed. A mutant whose
-  `verdict` does not need `untrusted-test` fails it (`verdict needs untrusted-test`).
+  applied: all 19 entries ok, `ci-records-fast-path` 224 checks, 0 failed, `ci-test-shards` 61
+  checks, 0 failed. A mutant whose `verdict` does not need `untrusted-test` fails both.
 
 ## Expected effect, and its limit
 Estimated per shard with #1389 (merged): about 25 s setup, 64 s compile, 50 to 60 s of tests, so

@@ -110,7 +110,7 @@
      if: needs.classify.outputs.records_only != 'true'
      runs-on: ubuntu-24.04
      timeout-minutes: 60
-@@ -339,12 +378,42 @@
+@@ -339,12 +378,50 @@
          with:
            artifact-ids: ${{ needs.reference.outputs.probe_plan_id }}
            path: probes
@@ -135,8 +135,9 @@
            python3 judge/ops/judge/run_untrusted.py --bin build/jpdf-cli \
              --manifest judge/ops/judge/corpus/smoke.tsv --corpus corpus/smoke --probes probes --out results/smoke
 -          cp build/junit.xml results/smoke/junit.xml 2>/dev/null || true
-+      # One report from every shard's testcases. A report that is missing or doesn't parse fails
-+      # this step by name, so no shard's tests silently leave the count (ADR 0036 clause 2).
++      # One report from every shard's testcases. A report that is missing, doesn't parse or has no
++      # JUnit root fails this step by name (ADR 0036 clause 2). What a well-formed report holds is
++      # the PR's output under test, as before the split (ADR 0036, Not covered).
 +      - name: Merge the shards' JUnit reports
 +        run: |
 +          python3 -I -c '
@@ -144,9 +145,16 @@
 +          out, root, bad = sys.argv[1], ET.Element("testsuites"), []
 +          for f in sys.argv[2:]:
 +              try:
-+                  root.extend(ET.parse(f).getroot())
++                  got = ET.parse(f).getroot()
 +              except (OSError, ET.ParseError) as e:
 +                  bad.append(f"{f}: {e}")
++                  continue
++              if got.tag == "testsuites":
++                  root.extend(got)
++              elif got.tag == "testsuite":
++                  root.append(got)
++              else:
++                  bad.append(f"{f}: root <{got.tag}> is not a JUnit report")
 +          if bad:
 +              sys.exit("shard JUnit report missing or unreadable: " + "; ".join(bad))
 +          ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
@@ -154,7 +162,7 @@
        - name: Exam corpus (nightly)
          if: env.NIGHTLY == 'true'
          run: |
-@@ -488,7 +557,7 @@
+@@ -488,7 +565,7 @@
    # passes only if this job succeeded or the PR is records only and this job was skipped.
    verdict:
      name: judge-verdict (full)
