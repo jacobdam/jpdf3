@@ -389,12 +389,12 @@ fn the_table_is_cached_within_the_retained_limit() {
     let doc = parse(&data);
     let stream = doc.resolve(obj(1)).unwrap();
     let before = doc.retained_bytes();
-    assert_eq!(before, retained_cost(&stream));
+    assert_eq!(before, retained_cost(&stream) + doc.entry_extra(obj(1)));
     let four = doc.resolve(obj(4)).unwrap();
     let table = doc.objstm_cost(1).expect("cached");
     let all = before
         .saturating_add(table)
-        .saturating_add(retained_cost(&four));
+        .saturating_add(retained_cost(&four) + doc.entry_extra(obj(4)));
     assert_eq!(doc.retained_bytes(), all);
     // The next object lexes its slot only, not the table.
     let lexed = doc.lexed();
@@ -403,7 +403,8 @@ fn the_table_is_cached_within_the_retained_limit() {
     assert!(doc.lexed().saturating_sub(lexed) <= slot);
 
     // At the limit everything is cached; one byte under, the object is not; one byte under the
-    // stream and the table, the table is not, and the object, which fits, is.
+    // stream and the table, neither is: the object's entry, whose record holds the table's read,
+    // costs more than the table (specs/core/resolve-cache.md item 2).
     let at = |limit: u64| {
         let l = Limits {
             max_retained_bytes_per_document: limit,
@@ -420,7 +421,8 @@ fn the_table_is_cached_within_the_retained_limit() {
         (true, before.saturating_add(table))
     );
     let small = before.saturating_add(table).saturating_sub(1);
-    assert_eq!(at(small), (false, all.saturating_sub(table)));
+    assert!(all - before - table > table);
+    assert_eq!(at(small), (false, before));
 
     // Not cached: each resolve reads the table again.
     let l = Limits {
@@ -607,7 +609,10 @@ fn a_length_read_caches_no_table() {
     let doc = parse(&data);
     let two = doc.resolve(obj(2)).unwrap();
     assert_eq!(doc.objstm_cost(1), None);
-    assert_eq!(doc.retained_bytes(), retained_cost(&two));
+    assert_eq!(
+        doc.retained_bytes(),
+        retained_cost(&two) + doc.entry_extra(obj(2))
+    );
 }
 
 /// R2.1 of PR #1036: once a compressed resolve reads its object stream, the stream's span is
