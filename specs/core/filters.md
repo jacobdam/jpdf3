@@ -63,9 +63,11 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      allocated through `jpdf-mem`. The previous stage's buffer is dropped once the new one is
      written.
 3. **The decoders.** Each follows its clause exactly; what follows its end-of-data marker is not
-   read. Every deviation is `Malformed` with the offset in the stage's input, except two
-   tolerances (Consensus behavior): ASCIIHexDecode's missing `>` below, the only measured one,
-   and FlateDecode's wrong Adler-32, which is accepted unmeasured.
+   read. Every deviation is `Malformed` with the offset in the stage's input, except
+   (Consensus behavior) ASCIIHexDecode's missing `>` below, the one admitted tolerance, and two
+   FlateDecode readings with no kind: a wrong Adler-32, which the engines don't agree on and
+   #1356 will refuse, and a distance past the window the zlib header declares, which both
+   engines read alike (#1358).
    - **ASCIIHexDecode** (§7.4.2): pairs of hexadecimal digits (`0`–`9`, `a`–`f`, `A`–`F`), white
      space (Table 1: NUL, HT, LF, FF, CR, SP) ignored anywhere, `>` ends the data. An odd final
      digit is followed by an implied `0` (`4>` gives 0x40). `Malformed`: any other byte (VT,
@@ -301,7 +303,7 @@ read; zlib doesn't check a distance against the header's window, so the script w
 the two `flate-window` inputs whose distance is past it, which it knows by construction). The
 base streams are zlib's: `text` (a sentence 8 times, 360 bytes, fixed Huffman codes),
 `dyn` (400 bytes, dynamic codes), `stored` (300 bytes, stored blocks) and `multi` (`text` in a
-fixed block, an empty stored block and a fixed block). Its output `flate.tsv` (2026-12-11, 1,612
+fixed block, an empty stored block and a fixed block). Its output `flate.tsv` (2026-12-11, 1,617
 inputs) is read by `crates/jpdf-filters/tests/flate_table.rs`, which takes the four base streams
 from the table (so it can't tell whether they are the bytes zlib wrote; their `iso`, `qpdf` and
 `mutool` cells must be the whole payload) and rebuilds every other input from them, the gzip
@@ -322,7 +324,7 @@ engines decode alike (the two past the window, 0 elsewhere).
 | `flate-raw` | each base stream's deflate data with no header, with and without its trailer, and in a gzip member (RFC 1952, its CRC-32 and length right) | 0 | 0 |
 | `flate-adler` | `text` and `stored` with each trailer bit flipped, a zero trailer, the Adler-32 of no bytes | 0 | 0 |
 | `flate-after` | `text` then each byte value, `text` again, CR LF, 300 zero bytes | 259 | 0 |
-| `flate-invalid` | no block or a non-final stored block of 1, 255, 256 or 300 bytes, then a final block with type 3, a stored length not matching its complement, a fixed code 286, a distance code 30, a distance one past the start or exactly at it, a dynamic header whose code-length code is over-subscribed, or a complete dynamic block whose first code length is a repeat (16) or, its neighbors, written out (18), or a 0 that a 16 repeats | 15 | 0 |
+| `flate-invalid` | no block or a non-final stored block of 1, 255, 256 or 300 bytes, then a final block with type 3, a stored length not matching its complement, a fixed code 286, a distance code 30, a distance one past the start or exactly at it, a dynamic header whose code-length code is over-subscribed, or a complete dynamic block whose 97 zero code lengths before `a` start with a 16 (a repeat with no previous length), or, its neighbors, are one 18 (a run of zeros) or an explicit 0, a 16 that repeats it, then an 18; or a complete dynamic block whose 16 repeats a length 3 (`abcd`) | 20 | 0 |
 | `flate-window` | the `flate-invalid` rows with a distance exactly at the start, under a header with CINFO 0 (a 256-byte window): the 256- and 300-byte prefixes copy from 257 and 301 bytes back | 3 | 2 |
 | `flate-form` | `text` complete, cut at half, with no trailer, half a trailer, a wrong Adler-32, a byte after it, as raw deflate, and empty, under `/DecodeParms` null, `<< >>`, `<< /Predictor 1 >>`, `[/FlateDecode]` alone and with `[null]`, and after ASCIIHexDecode | 12 | 0 |
 
@@ -337,8 +339,8 @@ no warning and mutool reads with one ("ignoring zlib error: incorrect data check
 agreed either: the 74 such rows (`flate-adler`, and the form rows with one) are the ones this
 reader decodes where `iso` refuses besides those two, and #1356 will refuse them. The miniz
 adapter reads every input `iso` reads alike, CINFO 0 to 6 and each FLEVEL included. Not covered
-(unmeasured): streams longer than the base streams, other invalid block shapes, and cuts of
-`flate-invalid`'s inputs (ADR 0025 Verification).
+(unmeasured): payloads other than the three, other block shapes, and cuts of the hand-built
+inputs (ADR 0025 Verification).
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.

@@ -23,12 +23,13 @@
 //!   while mutool warns ("premature end of data in flate filter"), and a mutool reading with a
 //!   warning is no reading (#985's rule, specs/core/filters.md); a bad header, raw deflate, gzip
 //!   and invalid data both refuse. So no tolerance is added;
-//! - every input `iso` refuses is `Malformed`, but for a wrong Adler-32 (`flate-adler`, and the
-//!   form rows with one): the reader decodes it to the payload with no kind, as before #1006
-//!   (the miniz adapter doesn't compare the checksum). qpdf reads it so too and mutool warns
-//!   ("ignoring zlib error: incorrect data check"), so it is not agreed; its refusal needs
-//!   `jpdf_traits::Inflate` to report a mismatch and is #1356 (the last column of `COUNTS`
-//!   counts these rows).
+//! - every input `iso` refuses is `Malformed`, but for the two `flate-window` inputs past their
+//!   window (above) and a wrong Adler-32 (`flate-adler`, and the form rows with one): the reader
+//!   decodes the latter to the payload with no kind, as before #1006 (the miniz adapter doesn't
+//!   compare the checksum). qpdf reads it so too and mutool warns ("ignoring zlib error:
+//!   incorrect data check"), so it is not agreed; its refusal needs `jpdf_traits::Inflate` to
+//!   report a mismatch and is #1356. The last column of `COUNTS` counts both kinds of rows (74
+//!   and 2).
 
 #![forbid(unsafe_code)]
 
@@ -113,13 +114,15 @@ mod table {
             .expect("a FLG")
     }
 
-    const INVALID: &str =
-        "btype3 nlen code286 dist30 far clen-over clen-repeat clen-first clen-sixteen near";
+    const INVALID: &str = "btype3 nlen code286 dist30 far clen-over clen-repeat clen-first \
+                           clen-sixteen clen-nonzero near";
 
-    /// The script's `CLEN_ORDER`, `CLEN_CODES` and `CLEN_SIXTEEN`: (symbol, code, bits).
+    /// The script's `CLEN_ORDER`, `CLEN_CODES`, `CLEN_SIXTEEN` and `CLEN_NONZERO`: (symbol,
+    /// code, bits).
     const CLEN_ORDER: [u32; 18] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1];
     const CLEN_CODES: &[(u32, u32, u32)] = &[(1, 0, 1), (16, 2, 2), (18, 3, 2)];
     const CLEN_SIXTEEN: &[(u32, u32, u32)] = &[(0, 0, 2), (1, 1, 2), (16, 2, 2), (18, 3, 2)];
+    const CLEN_NONZERO: &[(u32, u32, u32)] = &[(1, 0, 2), (3, 1, 2), (16, 2, 2), (18, 3, 2)];
 
     /// What a rebuilt row's data is beyond ISO's reading, if anything.
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -243,6 +246,7 @@ mod table {
                 } else {
                     let codes = match kind {
                         "clen-sixteen" => CLEN_SIXTEEN,
+                        "clen-nonzero" => CLEN_NONZERO,
                         _ => CLEN_CODES,
                     };
                     w.value(14, 4);
@@ -255,17 +259,32 @@ mod table {
                     let lead: &[(u32, u32, u32)] = match kind {
                         "clen-first" => &[(18, 86, 7)],
                         "clen-repeat" => &[(16, 0, 2), (18, 83, 7)],
-                        _ => &[(0, 0, 0), (16, 0, 2), (18, 82, 7)],
+                        "clen-sixteen" => &[(0, 0, 0), (16, 0, 2), (18, 82, 7)],
+                        // The script's `NONZERO_LENGTHS`: a 3 for `a`, a 16 repeating it for `b`
+                        // to `d`, then 155 zeros, and 1 for 256 and the distance code.
+                        _ => &[(18, 86, 7), (3, 0, 0), (16, 0, 2), (18, 127, 7), (18, 6, 7)],
                     };
-                    let rest = [(1, 0, 0), (18, 127, 7), (18, 9, 7), (1, 0, 0), (1, 0, 0)];
-                    for &(sym, extra, n) in lead.iter().chain(&rest) {
+                    let rest: &[(u32, u32, u32)] = match kind {
+                        "clen-nonzero" => &[(1, 0, 0), (1, 0, 0)],
+                        _ => &[(1, 0, 0), (18, 127, 7), (18, 9, 7), (1, 0, 0), (1, 0, 0)],
+                    };
+                    for &(sym, extra, n) in lead.iter().chain(rest) {
                         let &(_, code, bits) = codes.iter().find(|c| c.0 == sym).expect("a symbol");
                         w.code(code, bits);
                         w.value(extra, n);
                     }
-                    w.code(0, 1);
-                    w.code(1, 1);
-                    decoded.push(b'a');
+                    if kind == "clen-nonzero" {
+                        // `a` to `d` are the codes 100 to 111, 256 is 0.
+                        for code in 4..8 {
+                            w.code(code, 3);
+                        }
+                        w.code(0, 1);
+                        decoded.extend(b"abcd");
+                    } else {
+                        w.code(0, 1);
+                        w.code(1, 1);
+                        decoded.push(b'a');
+                    }
                 }
             }
         }
@@ -296,8 +315,8 @@ mod table {
         [&head[..], data, &crc32(payload), &len].concat()
     }
 
-    /// One row as the test rebuilt it: (family, form, payload, data, whether its only fault is
-    /// a wrong Adler-32).
+    /// One row as the test rebuilt it: (family, form, payload, data, what it holds beyond
+    /// ISO's reading that the test knows of).
     type Input = (&'static str, usize, &'static str, Vec<u8>, Fault);
 
     fn payload_of(base: &str) -> &'static str {
@@ -429,7 +448,8 @@ mod table {
     }
 
     /// Per family: rows, rows `iso` reads, rows `iso` refuses that both engines decode to the
-    /// same bytes, rows `iso` refuses that the reader reads (a wrong Adler-32).
+    /// same bytes, rows `iso` refuses that the reader reads (a wrong Adler-32, or a distance
+    /// past the window).
     const COUNTS: [(&str, usize, usize, usize, usize); 11] = [
         ("flate-base", 4, 4, 0, 0),
         ("flate-cut", 652, 0, 0, 0),
@@ -439,7 +459,7 @@ mod table {
         ("flate-raw", 12, 0, 0, 0),
         ("flate-adler", 68, 0, 0, 68),
         ("flate-after", 259, 259, 0, 0),
-        ("flate-invalid", 50, 15, 0, 0),
+        ("flate-invalid", 55, 20, 0, 0),
         ("flate-window", 5, 3, 2, 2),
         ("flate-form", 48, 12, 0, 6),
     ];
@@ -450,7 +470,7 @@ mod table {
         let header = lines.next().unwrap_or_default();
         assert!(
             header.starts_with(
-                "# qpdf version 12.4.2; mutool version 1.28.6; zlib 1.2.12; 1612 inputs"
+                "# qpdf version 12.4.2; mutool version 1.28.6; zlib 1.2.12; 1617 inputs"
             ),
             "{header}"
         );
