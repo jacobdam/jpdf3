@@ -82,6 +82,7 @@ paths = [
   "crates/jpdf-traits/",
   "crates/jpdf-backends/",
   "crates/jpdf-mem/",
+  "crates/jpdf-alloc/",
   "tools/jpdf-cli/",
   "tools/fsio/",
   "specs/core/",
