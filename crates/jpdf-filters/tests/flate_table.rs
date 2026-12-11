@@ -6,11 +6,11 @@
 //! refer to, the data, the strict reading of ISO 32000-2 §7.4.4 as the script computes it on its
 //! own with Python's zlib (`iso`: a zlib stream through its checked Adler-32, bytes after it not
 //! read), and qpdf's and mutool's decoded bytes, or `x` (`=N` stands for the payload's first N
-//! bytes). This test rebuilds the payloads and every family derived from the base streams (all
-//! but `flate-invalid` and `flate-raw`'s gzip rows, whose data it reads from the table) and
-//! checks that the table holds exactly those inputs, in order. Then it builds each input's file
-//! and reads the stream with jpdf-syntax and jpdf-filters through the miniz adapter. It checks
-//! the reader against the table:
+//! bytes). This test rebuilds the payloads, every family derived from the base streams (all but
+//! `flate-raw`'s gzip rows, whose data it reads from the table) and the hand-built
+//! `flate-invalid` blocks, and checks that the table holds exactly those inputs, in order. Then
+//! it builds each input's file and reads the stream with jpdf-syntax and jpdf-filters through
+//! the miniz adapter. It checks the reader against the table:
 //! - an input `iso` reads decodes to that reading and reports no kind, and both engines' readings
 //!   are that reading too;
 //! - the table holds no input `iso` refuses that both engines decode to the same bytes: the counts
@@ -23,8 +23,8 @@
 //!   form rows with one): the reader decodes it to the payload with no kind, as before #1006
 //!   (the miniz adapter doesn't compare the checksum). qpdf reads it so too and mutool warns
 //!   ("ignoring zlib error: incorrect data check"), so it is not agreed; its refusal needs
-//!   `jpdf_traits::Inflate` to report a mismatch and is part 2 of #1006 (`ADLER_READ` counts
-//!   these rows).
+//!   `jpdf_traits::Inflate` to report a mismatch and is #1356 (the last column of `COUNTS`
+//!   counts these rows).
 
 #![forbid(unsafe_code)]
 
@@ -109,6 +109,125 @@ mod table {
             .expect("a FLG")
     }
 
+    const INVALID: &str = "btype3 nlen code286 dist30 far clen-over clen-repeat near";
+
+    /// The script's `Bits`: RFC 1951 §3.1.1, data elements from each byte's low-order bit,
+    /// Huffman codes high-order bit first.
+    #[derive(Default)]
+    struct Bits(Vec<bool>);
+
+    impl Bits {
+        fn value(&mut self, v: u32, n: u32) {
+            self.0.extend((0..n).map(|i| v >> i & 1 == 1));
+        }
+        fn code(&mut self, v: u32, n: u32) {
+            self.0.extend((0..n).rev().map(|i| v >> i & 1 == 1));
+        }
+        fn align(&mut self) {
+            let len = self.0.len().next_multiple_of(8);
+            self.0.resize(len, false);
+        }
+        fn bytes(mut self) -> Vec<u8> {
+            self.align();
+            self.0
+                .chunks(8)
+                .map(|c| c.iter().rev().fold(0, |acc, &b| acc << 1 | u8::from(b)))
+                .collect()
+        }
+    }
+
+    /// §3.2.6's fixed literal/length code for `v` (only the values the script writes).
+    fn fixed_lit(w: &mut Bits, v: u32) {
+        match v {
+            0..144 => w.code(v.wrapping_add(0x30), 8),
+            256 | 257 => w.code(v.wrapping_sub(256), 7),
+            286 => w.code(0xc6, 8),
+            _ => panic!("literal {v}"),
+        }
+    }
+
+    /// The script's `fixed_dist`, for distances 1 to 1024.
+    fn fixed_dist(w: &mut Bits, d: u32) {
+        let base = [
+            1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
+        ];
+        let code = base.iter().rposition(|&b| b <= d).expect("a code");
+        let extra = u32::try_from(code / 2).expect("small").saturating_sub(1);
+        w.code(u32::try_from(code).expect("small"), 5);
+        w.value(d.wrapping_sub(base[code]), extra);
+    }
+
+    /// The script's `invalid(k, kind)`.
+    fn invalid(k: Option<usize>, kind: &str) -> Vec<u8> {
+        let stored = payload("stored");
+        let prefix = &stored[..k.unwrap_or(0)];
+        let mut w = Bits::default();
+        if k.is_some() {
+            let len = u32::try_from(prefix.len()).expect("small");
+            w.value(0, 3);
+            w.align();
+            w.value(len, 16);
+            w.value(len ^ 0xffff, 16);
+            for &b in prefix {
+                w.value(u32::from(b), 8);
+            }
+        }
+        let mut decoded = prefix.to_vec();
+        w.value(1, 1);
+        match kind {
+            "btype3" => w.value(3, 2),
+            "nlen" => {
+                w.value(0, 2);
+                w.align();
+                w.value(5, 16);
+                w.value(0, 16);
+                for &b in b"abcde" {
+                    w.value(u32::from(b), 8);
+                }
+            }
+            "code286" | "dist30" | "far" | "near" => {
+                w.value(1, 2);
+                fixed_lit(&mut w, 0x61);
+                if kind == "code286" {
+                    fixed_lit(&mut w, 286);
+                } else {
+                    fixed_lit(&mut w, 257);
+                    let start = u32::try_from(prefix.len()).expect("small").wrapping_add(1);
+                    match kind {
+                        "dist30" => w.code(30, 5),
+                        "far" => fixed_dist(&mut w, start.wrapping_add(1)),
+                        _ => {
+                            fixed_dist(&mut w, start);
+                            decoded.push(b'a');
+                            let back = usize::try_from(start).expect("small");
+                            for _ in 0..3 {
+                                let at = decoded.len().wrapping_sub(back);
+                                decoded.push(decoded[at]);
+                            }
+                        }
+                    }
+                }
+                fixed_lit(&mut w, 256);
+            }
+            _ => {
+                w.value(2, 2);
+                w.value(0, 14);
+                if kind == "clen-over" {
+                    for n in [1, 1, 1, 0] {
+                        w.value(n, 3);
+                    }
+                } else {
+                    for _ in 0..4 {
+                        w.value(2, 3);
+                    }
+                    w.code(1, 2);
+                    w.value(0, 2);
+                }
+            }
+        }
+        [&[0x78, 0x01][..], &w.bytes(), &adler(&decoded)].concat()
+    }
+
     /// One row as the test rebuilt it: (family, form, payload, data, whether its only fault is
     /// a wrong Adler-32), or `None` for data read from the table.
     type Input = (&'static str, usize, &'static str, Option<Vec<u8>>, bool);
@@ -186,8 +305,13 @@ mod table {
             out.push(("flate-after", 0, "text", Some(data), false));
         }
         // The script's `PREFIXES` × `INVALID`, less `nlen` with no prefix.
-        for _ in 0..39 {
-            out.push(("flate-invalid", 0, "stored", None, false));
+        for k in [None, Some(1), Some(255), Some(256), Some(300)] {
+            for kind in INVALID.split_whitespace() {
+                if kind != "nlen" || k.is_some() {
+                    let data = invalid(k, kind);
+                    out.push(("flate-invalid", 0, "stored", Some(data), false));
+                }
+            }
         }
         let len = text.len();
         let shapes = [
@@ -270,8 +394,7 @@ mod table {
             );
             match w_data {
                 Some(w) => assert_eq!(&data, w, "{line}"),
-                None if family == "flate-raw" => assert_eq!(data[..2], [0x1f, 0x8b], "{line}"),
-                None => assert_eq!(data[..2], [0x78, 0x01], "{line}"),
+                None => assert_eq!(data[..2], [0x1f, 0x8b], "{line}"),
             }
             let payload = payload(payload_name);
             let got = read(FORMS[form], &body(form, &data));

@@ -298,7 +298,7 @@ read). The base streams are zlib's: `text` (a sentence 8 times, 360 bytes, fixed
 `dyn` (400 bytes, dynamic codes), `stored` (300 bytes, stored blocks) and `multi` (`text` in a
 fixed block, an empty stored block and a fixed block). Its output `flate.tsv` (2026-12-11, 1,596
 inputs) is read by `crates/jpdf-filters/tests/flate_table.rs`, which rebuilds every input derived
-from the base streams (it reads the hand-built `flate-invalid` data and the gzip rows from the
+from the base streams and the hand-built `flate-invalid` blocks (it reads the gzip rows from the
 table), then decodes each through the miniz adapter: an input `iso` reads gives that reading and
 no kind, and both engines' cells must equal it; every other one is `Malformed`, but for a wrong
 Adler-32, which gives the payload with no kind (item 3, until #1356); and the counts pin at 0
@@ -318,10 +318,11 @@ the inputs `iso` refuses that both engines decode alike.
 | `flate-form` | `text` complete, cut at half, with no trailer, half a trailer, a wrong Adler-32, a byte after it, as raw deflate, and empty, under `/DecodeParms` null, `<< >>`, `<< /Predictor 1 >>`, `[/FlateDecode]` alone and with `[null]`, and after ASCIIHexDecode | 12 | 0 |
 
 **Where `iso` refuses**, the engines agree nowhere: a stream cut short (with no trailer, inside
-it, or empty) qpdf decodes to the bytes before the cut, with a warning on stderr, while mutool
-warns ("premature end of data in flate filter"); a bad header (check bits, a CM other than 8, a
-CINFO above 7, FDICT set), raw deflate, gzip, and invalid data after valid blocks both refuse
-(qpdf keeps the stream unfiltered; mutool reports a zlib error). A wrong Adler-32 qpdf reads with
+it, or empty) qpdf decodes to the bytes before the cut (with a warning on stderr, but none for
+the empty stream, which it reads as no bytes), while mutool warns ("premature end of data in
+flate filter"); a bad header (check bits, a CM other than 8, a CINFO above 7, FDICT set), raw
+deflate, gzip, and invalid data after valid blocks both refuse (qpdf keeps the stream
+unfiltered; mutool's reading is none). A wrong Adler-32 qpdf reads with
 no warning and mutool reads with one ("ignoring zlib error: incorrect data check"), so it is not
 agreed either: the 74 such rows (`flate-adler`, and the form rows with one) are the ones this
 reader decodes where `iso` refuses, and #1356 refuses them. The miniz adapter reads every input
@@ -633,8 +634,8 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   every row of #997's LZW engine table, the inputs and the counts per family pinned; it shares
   the file and read helpers with `engine_table.rs` (`tests/support/mod.rs`).
 - `crates/jpdf-filters/tests/flate_table.rs` (`rows_read_as_iso_and_no_reading_past_it_is_agreed`):
-  every row of #1006's Flate engine table, the inputs (but `flate-invalid`'s and the gzip rows'
-  data) and the counts per family pinned.
+  every row of #1006's Flate engine table, the inputs (but the gzip rows' data) and the counts
+  per family pinned.
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: the `filters` target (`fuzz/fuzz_targets/filters.rs`, #986, part 2 of #572), with a

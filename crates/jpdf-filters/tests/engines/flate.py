@@ -42,7 +42,7 @@ fixed block). The other families are built from them (`base(name)`):
   286 or a distance code 30, a distance one past the start, a dynamic block whose code-length
   code is over-subscribed or whose first length is a repeat) or valid (a distance exactly at the
   start), then the Adler-32 of the bytes before the final block (and of `a` and the copy, for
-  the valid one): 48 inputs.
+  the valid one): 39 inputs.
 - `flate-form`: `text` complete, cut at half, with no trailer, with half a trailer, with a bad
   Adler-32, with a byte after it, as raw deflate, and empty, in each form 1 to 6: 48 inputs.
 
