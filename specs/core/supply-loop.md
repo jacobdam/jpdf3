@@ -99,10 +99,11 @@ read log is `LimitExceeded("memory")`.
 - **Time.** Each rerun repeats the open up to its first missing chunk. A host that answers one
   chunk at a time makes a read of the whole file forward (the rebuild scan) quadratic in the
   chunk count until ADR 0045 task 11 makes the scan resume. jpdf-cli (#1260) bounds its reruns
-  by reading ahead, at least doubling the chunks held per answer from a 64 MiB floor; a rerun
-  after the open has parsed large objects costs that parse's time again and, under libmalloc,
-  OS memory, which the floor keeps out of files up to 64 MiB (specs/cli/jpdf-cli.md, Reading
-  FILE step 4, with the measurements).
+  by reading ahead, at least doubling the chunks held per answer from a floor. A rerun after
+  the open has parsed large objects costs that parse's time again and, under libmalloc, OS
+  memory: on the limits harness a 64 MiB floor took one case past the 2 GiB ceiling at
+  500 MiB, so the floor is the whole file (two runs per open) until tasks 11 and 12 make the
+  open resume (specs/cli/jpdf-cli.md, Reading FILE step 4, with the measurements).
 - **Memory.** The read log is two buffers, each charged through `jpdf-mem` and both made at the
   first `NeedData`: a bit set of `ceil(chunk count / 64)` words (`jpdf_mem::try_filled`), and the
   order, reserved once at exactly the chunk count (`try_with_capacity`), so the `try_push` of each
