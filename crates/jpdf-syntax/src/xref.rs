@@ -1344,8 +1344,9 @@ impl XrefDocument {
     /// and recorded, as a resolve records its object's ([`Self::record_span`]), so an overlap of
     /// the object stream and a type 1 object is found whichever is read first: the later of the
     /// two reads is malformed. The span is checked with `record` unset too, so a `/Length` whose
-    /// table is cached is checked as one that reads it. The span is the production's, not the table's: a read that then
-    /// fails takes it back ([`Self::undo_made`]), so a failed resolve leaves no span
+    /// table is cached is checked as one that reads it. The span is the production's, not the
+    /// table's: a read that then fails takes it back ([`Self::undo_made`]), so a failed resolve
+    /// leaves no span
     /// (specs/core/syntax-memory.md item 5), while the table it read stays cached as the value
     /// it is. With `record` unset (a `/Length`, whose stream's resolve may still fail; like an
     /// in-use `/Length`, it records no span), nothing is recorded.
