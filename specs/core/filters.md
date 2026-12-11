@@ -339,8 +339,7 @@ no warning and mutool reads with one ("ignoring zlib error: incorrect data check
 agreed either: the 74 such rows (`flate-adler`, and the form rows with one) are the ones this
 reader decodes where `iso` refuses besides those two, and #1356 will refuse them. The miniz
 adapter reads every input `iso` reads alike, CINFO 0 to 6 and each FLEVEL included. Not covered
-(unmeasured): payloads other than the three, other block shapes, and cuts of the hand-built
-inputs (ADR 0025 Verification).
+(unmeasured): other block shapes, and cuts of the hand-built inputs (ADR 0025 Verification).
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
