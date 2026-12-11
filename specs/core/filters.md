@@ -9,7 +9,8 @@ Journeys: none directly (no UI); every journey that shows page content needs it 
 streams, fonts and images are filtered)
 Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; FlateDecode's fuzz part: #1005);
 ASCIIHexDecode's missing `>` is #985 (part 1 of 3); ASCII85Decode's lenient readings are #1323,
-RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324
+RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324; LZWDecode's were measured
+in #997 (part 1 of 3: none admitted), the predictors' are #1336 and Table 8's entries' #1337
 
 ## Behavior
 Issue #572 (PLAN.md §8, M1 "all filters"). Before it, `crates/jpdf-filters` was an empty crate
@@ -156,7 +157,7 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
    - **TIFF** (`/Predictor` 2): in each row, each sample from the `/Colors`-th on adds the
      sample `/Colors` before it, modulo 2^`/BitsPerComponent` (16-bit samples are big-endian).
      The bits after a row's last sample are set to zero: qpdf 12.4.2 and mutool 1.28.6 both
-     output them so (2026-12-07, checked by hand; the probe is not committed, and #997's
+     output them so (2026-12-07, checked by hand; the probe is not committed, and #1336's
      committed script will cover it), and ISO 32000-2 gives them no value.
 5. **`DecodeBudget`** holds what is left of `Limits::max_decoded_bytes_per_job` for one
    job (ADR 0046 point 2; `DecodeBudget::new(&limits)`, kept by the caller across the job's
@@ -176,11 +177,13 @@ measured ASCIIHexDecode's missing `>` (The engine table, below) and admits exact
 the engines agree on there. Every other such input is `Malformed`: ASCII85Decode's are #1323,
 and RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324 (PR #1322's first round
 showed their neighborhoods cross the filter and the output length). Refusing is safe meanwhile,
-since nothing on the open path decodes yet. The same holds for LZWDecode and the
-predictors (part 2): a missing 257, a code past the table, a full table with no 256, a PNG
-algorithm byte above 4, a last row cut short and an out-of-range or mistyped Table 8 entry are
-`Malformed`, and their measurement is #997. Issue #573's text asked for a code past the table to
-be read as the consensus engines do; it is refused for the same reason. Every accepted input in
+since nothing on the open path decodes yet. #997 measured LZWDecode (The LZW engine table,
+below): of the refusals it measures, the engines agree on none, so a missing 257 (a last code
+cut short included), a code past the table and a code that would add an entry to a full table
+(4,096 entries) instead of a 256 stay `Malformed`; a 257 still ends a full table. Issue
+#573's text asked for a code past the table to be read as the consensus engines do; both refuse
+it. A PNG algorithm byte above 4 and a last row cut short (#1336), and an out-of-range or
+mistyped Table 8 entry (#1337), are `Malformed` until measured. Every accepted input in
 the tests that qpdf and mutool were run on (tests_lzw.rs names them) is read as both engines read
 it. Issue #572's text asked for `<~` to
 be read leniently; it is refused here for that reason (ADR 0025; the same choice as PR #947's
@@ -226,6 +229,57 @@ in which any other filter has a parameter dictionary (qpdf decodes some of these
 FlateDecode with `<< /Predictor 1 >>`, and refuses others), and inputs longer
 than the sequences other than the `hex-long` leads and the 8-space runs (ADR 0025
 Verification).
+
+#### The LZW engine table (#997)
+`crates/jpdf-filters/tests/engines/lzw.py` builds each input as a list of LZW codes packed at
+the widths a decoder reads them (item 3), then tail bits and zero bits up to a byte, in an
+LZWDecode stream (`/DecodeParms << /EarlyChange 0 >>` for the rows with 0), reads it with the
+same engines and rule as `filters.py` (a mutool reading with a warning is no reading), and
+computes item 3's strict reading on its own (the `iso` column). That reading is ISO 32000-2
+§7.4.4.2 read as a decoder: it doesn't require the data to begin with a clear code (256), which
+§7.4.4.2's encoder description starts with, so the table also records whether each input begins
+with one (the `initial` column). Its output `lzw.tsv` (2026-12-10, 5,030 inputs) is read by
+`crates/jpdf-filters/tests/lzw_table.rs`, which rebuilds the inputs, packing the codes on its
+own, then decodes each: an input item 3 reads gives that reading and no kind, and both engines'
+cells must equal it; every other one is `Malformed`, and the counts pin at 0 the inputs item 3
+refuses that both engines decode alike.
+
+| Family | Inputs | Item 3 reads | Agreed where item 3 refuses |
+|---|---|---|---|
+| `lzw-first` | each 9-bit value as the first code, then 257 | 258 | 0 |
+| `lzw-second` | each 9-bit value after one code, then 257 | 259 | 0 |
+| `lzw-third` | each 9-bit value after two codes, then 257 | 260 | 0 |
+| `lzw-clear` | each 9-bit value right after a clear, then 257 | 258 | 0 |
+| `lzw-initial` | each 9-bit value after an initial clear, then 257 (the controls that begin as §7.4.4.2's encoder does) | 258 | 0 |
+| `lzw-edge` | with the next free entry `n` at each width change (510 to 512, 1022 to 1024, 2046 to 2048, 4094, 4095): `n - 1`, `n`, `n + 1` and the width's top value, then 257; `/EarlyChange` 0 and 1 | 44 | 0 |
+| `lzw-edge-b` | the same with the lead one code shorter and a 66 after it, so entries `n - 2`, `n - 1` and `n` read `AA`, `AB` and `BB` (a decoder that reads one for another gives other bytes) | 44 | 0 |
+| `lzw-full` | after a lead that fills the table: a code that adds an entry, 65 or 4095 with and without 257 or a clear after it, 258 then 257, two 65s then 257; 257 alone; a clear then codes; a clear alone; no code | 4 | 0 |
+| `lzw-eod` | 0 to 8 valid codes and no 257, every value of the bits left in the last byte | 0 | 0 |
+| `lzw-cut` | a last code cut short (one byte of every value, fewer bits than the width) and no 257: after no codes, 8 nine-bit codes, and leads ending at widths 10, 11 and 12, `/EarlyChange` 0 and 1 | 0 | 0 |
+
+**A missing initial clear.** Only the 512 `lzw-initial` rows and the `lzw-first` row `256 257`
+begin with a 256. Of the 1,385 inputs item 3 reads, 1,126 begin without one (`OMITTED` in the
+test), and both engines read every one of them alike, with no warning; each `lzw-initial` row
+reads as the `lzw-first` row with the same code, in all three cells (the test compares them). So if a stream with no leading 256 deviates from
+ISO 32000-2, it is a deviation both engines agree on, which P14 would admit as a tolerance.
+Item 3 reads it already, as before #997, with no kind; whether it needs one (P11) is #1339, and
+the "agreed where item 3 refuses" zeros don't cover it.
+
+**Where item 3 refuses** (the refusals measured here: a code past the table, a code into a full
+table, no 257), the engines split in three ways and agree nowhere: with no 257 and no code that
+adds an entry to a full table (`lzw-eod`, `lzw-cut`, and the `lzw-full` rows with no code or a
+clear alone after the lead), qpdf decodes the whole codes and drops a code cut short, while
+mutool warns ("premature end in lzw decode"), which makes its reading none. Read by hand,
+mutool's bytes there are qpdf's when the codes end on a byte boundary (the empty stream, and 8
+nine-bit codes), and it adds a byte `ff` when bits are left after the last whole code; so on
+byte-aligned data the two give the same bytes and only the warning keeps it from being agreed
+(#985's rule above, which the table applies: `lzw.py` writes a warned reading as `x`). A code
+into a full table mutool reads with a warning ("tolerating a single out of range code", read by
+hand) and qpdf refuses ("table full"); a code past the table both refuse. Data after a 257 is
+not read (item 3): the table measures only a second 257 (each row ending `257 257` is read by
+both engines and this decoder as the bytes before the first 257); other bytes after it are
+unmeasured, and read the same way. Not covered (refused, unmeasured): codes past the table at next free entries
+other than those of the families above.
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
@@ -393,8 +447,9 @@ pipeline (not yet).
 - **A caller with a resolver** (jpdf-cos) that wants indirect `/Filter` or `/DecodeParms` values
   resolves them into a direct dictionary first; this crate never resolves.
 - **A lenient reading** of any item 3 or item 4 rule comes with its P14 table (Consensus
-  behavior; #997, #1006, #1323, #1324). A change to #985's pattern reruns `filters.py` and
-  updates the table and its test in the same PR (ADR 0025 Requirements on future callers 2).
+  behavior; #1006, #1323, #1324, #1336, #1337). A change to #985's pattern reruns `filters.py`
+  and updates the table and its test in the same PR (ADR 0025 Requirements on future callers 2);
+  a lenient LZWDecode reading reruns `lzw.py` and needs rows the engines agree on.
 - **The kind** (`Decoded::tolerances`) goes into the document's report once a caller decodes on
   the open's path (specs/core/recovery.md); nothing does yet.
 
@@ -514,8 +569,8 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   `paeth_picks`, `png_left_distance`, `png_row_errors`, `tiff_predictor`) and their limits (the
   tests named in Limits). The test LZW encoder writes each code at the width the decoder reads
   it with; its outputs and the predictor rows were checked against qpdf 12.4.2 and mutool
-  1.28.6 on 2026-12-07 (the tests' comments say which), by hand: the probe is not committed,
-  and #997's committed script will cover these readings too.
+  1.28.6 on 2026-12-07 (the tests' comments say which), by hand: the probe is not committed;
+  #997's LZW engine table covers LZWDecode's refusals, and #1336 will cover the predictors'.
 - `crates/jpdf-filters/src/tests_flate.rs`: FlateDecode through a fake `Inflate` that records
   each call (the tests named in Limits and Security, and
   `an_image_filter_after_flate_is_left_in_rest`).
@@ -526,6 +581,9 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   every row of #985's engine table, the inputs and the counts per family pinned. In
   `src/tests.rs`, `a_missing_hex_eod_is_read_where_the_engines_agree` (the kind, and its keeping
   across the image filter's early return) and `a_missing_hex_eod_meets_the_caps`.
+- `crates/jpdf-filters/tests/lzw_table.rs` (`rows_read_as_iso_and_no_reading_past_it_is_agreed`):
+  every row of #997's LZW engine table, the inputs and the counts per family pinned; it shares
+  the file and read helpers with `engine_table.rs` (`tests/support/mod.rs`).
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: the `filters` target (`fuzz/fuzz_targets/filters.rs`, #986, part 2 of #572), with a

@@ -1,0 +1,72 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 0000000..0000000 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -316,6 +316,12 @@ jobs:
+       - *judge-checkout
+       - *pr-checkout
+       - *pin-config
++      # #754: qpdf for the m1-decrypt-probe protected test, whose manifest entry lists it: its
++      # reference and real-qpdf cases then run here instead of printing SKIP.
++      - name: Install qpdf
++        run: |
++          sudo apt-get update -q
++          sudo apt-get install -y -q qpdf
+       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with:
+           node-version: "24"
+@@ -362,6 +368,12 @@ jobs:
+       - *judge-checkout
+       - *pr-checkout
+       - *pin-config
++      # #754: as in project-linux (the entry runs on both platforms).
++      - name: Install qpdf
++        env:
++          HOMEBREW_NO_AUTO_UPDATE: "1"
++          HOMEBREW_NO_INSTALL_CLEANUP: "1"
++        run: brew install qpdf
+       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with:
+           node-version: "24"
+diff --git a/ops/protected-tests/m1-decrypt-probe/test-unlock.py b/ops/protected-tests/m1-decrypt-probe/test-unlock.py
+index 0000000..0000000 100755
+--- a/ops/protected-tests/m1-decrypt-probe/test-unlock.py
++++ b/ops/protected-tests/m1-decrypt-probe/test-unlock.py
+@@ -10,9 +10,10 @@ Each argument is the file under test: the live protected file, or a patched copy
+ imports the three Python files from the paths given, each with the lib/common.py beside it;
+ a copy with no lib/ beside it gets the first lib/common.py already on the path (an earlier
+ file's, else the repo's ops/judge/lib). It never writes next to them and works in a temporary
+-directory. The reference cases and the verdict's cases with a real qpdf need qpdf on PATH and
+-are skipped, with a SKIP line, without it; the verdict's count cases also run with its qpdf call
+-stubbed, so they run on Linux CI too.
++directory. The reference cases and the verdict's cases with a real qpdf need qpdf on PATH. The
++manifest entry lists qpdf as a tool and CI's project jobs install it (#754), so under the runner a
++missing qpdf fails the entry; run by hand without it, those cases are skipped with a SKIP line.
++The verdict's count cases also run with its qpdf call stubbed, so they run without qpdf too.
+ Python 3.11+ (tomllib). Exit 0 when every case passed, 1 otherwise.
+ """
+ from __future__ import annotations
+@@ -251,8 +252,8 @@ def plaintext_guesses(data: bytes) -> dict:
+ def test_reference(ref_mod) -> None:
+     print("reference (build_probes, kind unlock):")
+     if not shutil.which("qpdf"):
+-        # CI's project jobs have no qpdf; the judge's selftest --e2e (reference job) builds the
+-        # plan with it there. Skipped cases count neither as passed nor as failed.
++        # a hand run only: the runner fails the entry when qpdf (one of its tools) is missing.
++        # Skipped cases count neither as passed nor as failed.
+         print("  SKIP reference cases: qpdf is not on PATH")
+         return
+     ref_mod.make_sign_material = lambda d: False  # no signing tools needed for these cases
+diff --git a/ops/protected-tests/manifest.toml b/ops/protected-tests/manifest.toml
+index 0000000..0000000 100644
+--- a/ops/protected-tests/manifest.toml
++++ b/ops/protected-tests/manifest.toml
+@@ -127,7 +127,7 @@ name = "m1-decrypt-probe"
+ script = "m1-decrypt-probe/test-unlock.py"
+ targets = ["ops/judge/verdict.py", "ops/judge/run_untrusted.py", "ops/judge/reference.py", "ops/judge/gates.toml"]
+ platforms = ["linux", "macos"]
+-tools = ["python=python3.14|python3.13|python3.12|python3.11"]
++tools = ["python=python3.14|python3.13|python3.12|python3.11", "qpdf"]
+ 
+ [[entry]]
+ name = "guard-read-case"
