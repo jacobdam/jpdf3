@@ -546,10 +546,10 @@ fn prev_chains_mix_tables_and_streams() {
 /// copy); the stream (object 5, `/Index [4 2]`) lists the first copy of 4, then itself, with
 /// `data` `"ok"`, `"late"` (`/W [1 4 0]`: its second record is type 2, which needs a third
 /// field, so it fails after the first is read), `"long"` (one byte over, read with
-/// `XrefStreamDataLong`), `"longrec"` (a whole record over, likewise), `"short"` (one byte in all), `"escape"` (`late`
-/// with a name the lexer reads by a tolerance) or `"huge"` (`/Index [4 2097000]`). `xrefstm` goes in
-/// the trailer, `{at}` replaced by the stream's offset. Its offsets don't depend on the
-/// trailer.
+/// `XrefStreamDataLong`), `"longrec"` (a whole record over, likewise), `"short"` (one byte in
+/// all), `"escape"` (`late` with a name the lexer reads by a tolerance) or `"huge"` (`/Index [4
+/// 2097000]`). `xrefstm` goes in the trailer, `{at}` replaced by the stream's offset. Its
+/// offsets don't depend on the trailer.
 pub(crate) fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let one = put(&mut out, 1, CATALOG);
