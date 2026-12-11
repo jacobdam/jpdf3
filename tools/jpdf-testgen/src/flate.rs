@@ -98,6 +98,41 @@ pub fn flate_seeds() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
+/// The Adler-32 checksum of `data` (RFC 1950 §8.2).
+pub fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = a.wrapping_add(u32::from(byte)) % 65_521;
+        b = b.wrapping_add(a) % 65_521;
+    }
+    b << 16 | a
+}
+
+/// `deflate`, a raw deflate stream, as a zlib stream (RFC 1950 §2.2): the header `78 01` (a
+/// 32 KiB window, no preset dictionary), then the stream, then the Adler-32 of `decoded`, what
+/// the stream decodes to.
+pub fn zlib_wrap(deflate: &[u8], decoded: &[u8]) -> Vec<u8> {
+    [&[0x78, 0x01][..], deflate, &adler32(decoded).to_be_bytes()].concat()
+}
+
+/// `data` as a zlib stream of stored blocks (RFC 1951 §3.2.4), each at most 65,535 bytes, the
+/// last one final (one empty final block for no data).
+pub fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut deflate = Vec::new();
+    let mut blocks = data.chunks(usize::from(u16::MAX)).peekable();
+    if blocks.peek().is_none() {
+        deflate.extend([1, 0, 0, 0xff, 0xff]);
+    }
+    while let Some(block) = blocks.next() {
+        let len = u16::try_from(block.len()).unwrap_or(u16::MAX);
+        deflate.push(u8::from(blocks.peek().is_none()));
+        deflate.extend(len.to_le_bytes());
+        deflate.extend((!len).to_le_bytes());
+        deflate.extend_from_slice(block);
+    }
+    zlib_wrap(&deflate, data)
+}
+
 fn start_fixed(bits: &mut BitWriter, last: bool) {
     bits.lsb_first(u32::from(last), 1);
     bits.lsb_first(1, 2); // BTYPE = 01, fixed Huffman
@@ -268,6 +303,33 @@ mod tests {
             .iter()
             .fold(17u32, |h, &b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
         (stream.len(), hash)
+    }
+
+    /// Adler-32 vectors and stored zlib streams as CPython 3 gives them (`zlib.adler32`;
+    /// `zlib.compress(data, 0)` for `hello`, checked once, 2026-12-11).
+    #[test]
+    fn zlib_wrapping_matches_cpython() {
+        assert_eq!(adler32(b""), 1);
+        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+        assert_eq!(adler32(&[b'a'; 259]), 0xd9a8_6224);
+        assert_eq!(
+            zlib_stored(b"hello"),
+            b"\x78\x01\x01\x05\x00\xfa\xff\x68\x65\x6c\x6c\x6f\x06\x2c\x02\x15"
+        );
+        assert_eq!(
+            zlib_stored(b""),
+            b"\x78\x01\x01\x00\x00\xff\xff\x00\x00\x00\x01"
+        );
+        // Two blocks: the first not final, the second final with the last byte.
+        let long = vec![7u8; 65_536];
+        let z = zlib_stored(&long);
+        let at = |i: usize| z.get(i).copied();
+        assert_eq!((at(2), at(3), at(4)), (Some(0), Some(0xff), Some(0xff)));
+        assert_eq!(
+            (at(65_542), at(65_543), at(65_544)),
+            (Some(1), Some(1), Some(0))
+        );
+        assert_eq!(z.len(), 2 + 5 + 65_535 + 5 + 1 + 4);
     }
 
     #[test]

@@ -84,7 +84,9 @@ pub fn run_length_encode(data: &[u8]) -> Vec<u8> {
 /// data: ISO 32000-2 §7.4.4.2's example, the encoding of 6000 bytes whose codes take every
 /// width (a clear mid-stream needs more than 4096 bytes of codes; the template makes one from
 /// 4096 varied bytes), and PNG rows (`/Predictor 12`, 3 colors, 8 bits, 10 columns, which the
-/// header and the stream's first byte pick, [`crate::PredictorCase::from_fuzz_bytes`]).
+/// header and the stream's first byte pick, [`crate::PredictorCase::from_fuzz_bytes`]); and
+/// three whose raw part is a FlateDecode (zlib) stream: text in a stored block, 259 bytes from a
+/// literal and a fixed-Huffman copy, and the same PNG rows in stored blocks.
 pub fn filters_seeds() -> Vec<(&'static str, Vec<u8>)> {
     let mut x: u32 = 7;
     let varied: Vec<u8> = (0..6000)
@@ -97,11 +99,22 @@ pub fn filters_seeds() -> Vec<(&'static str, Vec<u8>)> {
         })
         .collect();
     // 1361 = 3 + 7 × 2 + 28 × 3 + 140 × 9 picks the case above; the stream's first byte, the
-    // top byte of the pick, is 0x80 (a clear code's first 8 bits).
-    let y = (1361u32.wrapping_add(8960).wrapping_sub(0x8000_0000 % 8960)) % 8960;
-    let [h0, h1, h2, _] = y.to_le_bytes();
-    let case = crate::PredictorCase::from_fuzz_bytes([h0, h1, h2, 0x80]);
+    // top byte of the pick, is 0x80 for LZW (a clear code's first 8 bits) and 0x78 for zlib.
+    let header = |top: u32| {
+        let y = (1361u32.wrapping_add(8960).wrapping_sub((top << 24) % 8960)) % 8960;
+        let [h0, h1, h2, _] = y.to_le_bytes();
+        [h0, h1, h2]
+    };
+    let case = crate::PredictorCase {
+        predictor: 12,
+        colors: 3,
+        bits: 8,
+        columns: 10,
+    };
     let rows = case.rows_of(varied.get(..2000).unwrap_or_default());
+    let png = case.encode(&rows);
+    // A literal `a`, then a copy of 258 bytes from distance 1 (RFC 1951 §3.2.5).
+    let copy = crate::deflate_from_fuzz_ops(&[0, b'a', 1, 255, 0, 0]);
     vec![
         ("text.bin", b"Hello world, ASCII85 and hex".to_vec()),
         ("zeros.bin", [&[0u8; 9][..], b"ab"].concat()),
@@ -117,11 +130,23 @@ pub fn filters_seeds() -> Vec<(&'static str, Vec<u8>)> {
         ),
         (
             "lzw-png.bin",
+            [&header(0x80)[..], &crate::lzw_encode(&png, true)].concat(),
+        ),
+        (
+            "flate-stored.bin",
             [
-                &[h0, h1, h2][..],
-                &crate::lzw_encode(&case.encode(&rows), true),
+                &[4u8, 0, 1][..],
+                &crate::zlib_stored(b"FlateDecode, stored"),
             ]
             .concat(),
+        ),
+        (
+            "flate-copy.bin",
+            [&[9u8, 0x10, 0][..], &crate::zlib_wrap(&copy, &[b'a'; 259])].concat(),
+        ),
+        (
+            "flate-png.bin",
+            [&header(0x78)[..], &crate::zlib_stored(&png)].concat(),
         ),
     ]
 }
@@ -168,10 +193,12 @@ mod tests {
         assert_eq!(run_length_encode(b""), b"\x80");
     }
 
-    /// The LZW seeds' header picks what their docs say: the PNG seed's first four bytes give
-    /// `/Predictor 12`, 3 colors, 8 bits, 10 columns, and its stream is whole rows.
+    /// The LZW and FlateDecode seeds' header picks what their docs say: each PNG seed's first
+    /// four bytes give `/Predictor 12`, 3 colors, 8 bits, 10 columns, and its stream is whole
+    /// rows. CPython's `zlib.decompress` read the three FlateDecode seeds' raw parts as their
+    /// docs say (checked once, 2026-12-11).
     #[test]
-    fn lzw_seeds_pick_their_cases() {
+    fn seeds_pick_their_cases() {
         let seeds = filters_seeds();
         let get = |name: &str| {
             seeds
@@ -180,13 +207,24 @@ mod tests {
                 .map(|(_, b)| b.clone())
                 .unwrap_or_default()
         };
-        let png = get("lzw-png.bin");
-        let case = crate::PredictorCase::from_fuzz_bytes([png[0], png[1], png[2], png[3]]);
-        assert_eq!(
-            (case.predictor, case.colors, case.bits, case.columns),
-            (12, 3, 8, 10)
-        );
-        assert_eq!(png[3], 0x80);
+        for (name, top) in [("lzw-png.bin", 0x80), ("flate-png.bin", 0x78)] {
+            let png = get(name);
+            let case = crate::PredictorCase::from_fuzz_bytes([png[0], png[1], png[2], png[3]]);
+            assert_eq!(
+                (case.predictor, case.colors, case.bits, case.columns),
+                (12, 3, 8, 10),
+                "{name}"
+            );
+            assert_eq!(png[3], top, "{name}");
+        }
+        let rows = (2000 / 30) * 30;
+        let flate_png = get("flate-png.bin");
+        assert_eq!(flate_png.len(), 3 + 2 + 5 + rows / 30 * 31 + 4);
+        let stored = crate::zlib_stored(b"FlateDecode, stored");
+        assert_eq!(get("flate-stored.bin").get(3..), Some(&stored[..]));
+        let copy = crate::deflate_from_fuzz_ops(&[0, b'a', 1, 255, 0, 0]);
+        let copy = crate::zlib_wrap(&copy, &[b'a'; 259]);
+        assert_eq!(get("flate-copy.bin").get(3..), Some(&copy[..]));
         assert_eq!(get("lzw-iso.bin")[3], 0x80);
         let (widths, stats) = crate::lzw::lzw_codes(&varied_6000(), true, true);
         assert_eq!(get("lzw-widths.bin").get(3..), Some(&widths[..]));
