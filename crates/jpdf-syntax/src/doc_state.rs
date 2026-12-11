@@ -110,6 +110,9 @@ struct Frame {
     /// Bytes lexed since the last event, not checked yet: kept here, not as an event, until the
     /// next event or the end of the production.
     pending: usize,
+    /// The kinds this frame recorded since it began or since its last take-back: noting one of
+    /// them again changes nothing a replay can see, so it is not recorded again.
+    noted: Tolerances,
     marks: u32,
     /// A refused charge for the events' buffer: the production then fails with it.
     refused: Option<SyntaxError>,
@@ -124,11 +127,21 @@ impl Frame {
     ///   the first that fails gives the same error (a check with no bytes since the last check
     ///   compares the same count, so it adds nothing);
     /// - objects add up (each is checked, and the count only grows), and noted kinds join;
+    /// - kinds the frame recorded since it began or since its last take-back are not recorded
+    ///   again: the tally holds them until a take-back, and a take-back only goes back to one of
+    ///   this frame's marks, after which they are recorded anew (a lexer that notes a kind per
+    ///   byte of a name would otherwise write an event per byte);
     /// - any other event first writes the pending bytes as [`Event::Lexed`].
     fn append(&mut self, e: Event) {
-        if let Event::Lexed(n) = e {
-            self.pending = self.pending.saturating_add(n);
-            return;
+        match e {
+            Event::Lexed(n) => {
+                self.pending = self.pending.saturating_add(n);
+                return;
+            }
+            Event::Noted(kinds) if self.noted.union(kinds) == self.noted => return,
+            Event::Noted(kinds) => self.noted = self.noted.union(kinds),
+            Event::TakeBack(_) => self.noted = Tolerances::NONE,
+            _ => {}
         }
         let Some(events) = &mut self.events else {
             return;
@@ -252,6 +265,7 @@ impl LexBudget {
         let frame = Frame {
             events: keep.then(Vec::new),
             pending: 0,
+            noted: Tolerances::NONE,
             marks: 0,
             refused: None,
         };

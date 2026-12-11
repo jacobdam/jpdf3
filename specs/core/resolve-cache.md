@@ -31,9 +31,13 @@ charges the work of its miss.
    (`LexBudget::begin_frame`/`end_frame`, a frame stack in the budget), and the cache stores
    a value only with its record (`Cached`). Merges, none of which changes a check's outcome or
    the first check that fails: bytes lexed add up until the next event; a check takes them
-   and joins the check right before them (both compare one growing count with one limit); a
-   check with no bytes since the last check adds nothing; objects add up, and noted kinds join,
-   when nothing lies between. A value's cost (`entry_cost`) is:
+   and joins the check right before them (both compare one growing count with one limit), so a
+   check right after a check, with no bytes between, adds nothing (after another event it is
+   recorded, as `Checked(0)`); objects add up, and noted kinds join, when nothing lies between;
+   and a kind the frame already recorded since it began or since its last take-back is not
+   recorded again (the tally holds it until a take-back, which goes back only to one of the
+   frame's own marks; R1.1 of PR #1388: the lexer notes `NameEscape` per escape of a name).
+   A value's cost (`entry_cost`) is:
    - `retained_cost(o)`: `CACHE_ENTRY_OVERHEAD` (64 bytes, the map's key and pointer in a B-tree
      node at least 5/11 full plus internal nodes, reasoned from std's layout, not measured),
      the `Arc` of the root `Object` (48 bytes, a 64-byte chunk), and every heap allocation below
@@ -50,7 +54,11 @@ charges the work of its miss.
    `begin`, restored with it after `NeedData`). A value is admitted when its cost fits beside
    the non-evictable charges (`XrefDocument::retain`'s, until a handler is attached) and the
    job's admitted total, under `max_retained_bytes_per_document`; that reads the tally, not the
-   cache. An admitted value is free on later reads in the job. A just-parsed value is cached
+   cache. Until eviction (part 3) a hit always fits: its cost is already in `retained`, beside
+   the non-evictable charges and every admitted value (each cached), so
+   `kept + admitted + cost <= retained <= max`; the rule decides for a hit only once part 3
+   evicts, and part 3 tests it there. An admitted value is free on later reads in the job. A
+   just-parsed value is cached
    only if it is admitted and the cache's room (`retained`) also holds it: no eviction yet
    (part 3, #1239), so a value that fits the job's rule but not the cache's room is neither
    cached nor admitted, and each read of it in the job reads it in full again.
@@ -71,7 +79,10 @@ charges the work of its miss.
      tables through `read(key)`).
    - Overlap is checked as before: span events are recorded and not replayed, and spans stay
      per document (part 4 checks them on outer reads).
-   - Values are never evicted (part 3).
+   - Values are never evicted (part 3). So the cache's room, which tables, the non-evictable
+     charges and values cached by earlier jobs take, decides whether a just-parsed value is
+     cached and admitted: a job's lexing charge, and its result at a limit, can depend on
+     earlier jobs here (R1.5 of PR #1388).
 6. `XrefDocument::retained_bytes()` reports `retained`: the cache's costs, the tables' and the
    encrypted open's charges.
 7. `jpdf_cos::flat_page_count` takes the `Arc` (deref).
@@ -96,7 +107,10 @@ with the limit error its production would give.
 - Lexing budget and object count per job: a hit charges what its miss charges, so each holds
   at the fresh charge with a warm cache and fails one below
   (`each_per_job_limit_holds_at_the_fresh_charge_with_a_warm_cache`).
-- Memory: a record costs 24 bytes per event, at most two per value built plus a few; its exact
+- Memory: a record costs 24 bytes per event: about two per value built (a check and an object),
+  plus one per mark, take-back, span, value read and missed entry, and one per kind noted
+  (again after each take-back), so a name noted per escape stays a few events
+  (`a_kind_noted_again_is_recorded_once`); its exact
   copy is the largest allocation of a large array's read
   (`a_container_needs_its_growth_exactly`). The frame stack holds one frame per read nesting
   level (one today).
@@ -137,7 +151,9 @@ unadmitted hit walks its record; an admitted hit is a lookup.
   `each_per_job_limit_holds_at_the_fresh_charge_with_a_warm_cache`,
   `a_taken_back_length_kind_stays_taken_back_on_a_warm_replica` (R2.1 of PR #1069, a `/Foo`
   length and a cut one), `a_replay_reads_a_value_read_event_through_read_key`,
-  `a_record_merges_only_what_no_check_tells_apart`, `every_read_ends_its_productions`.
+  `a_record_merges_only_what_no_check_tells_apart`, `every_read_ends_its_productions`,
+  `a_kind_noted_again_is_recorded_once`, `a_restore_takes_back_the_jobs_admissions`,
+  `a_hit_sets_the_missed_entry_its_production_set`.
 - `crates/jpdf-syntax/src/xref.rs`: the retained-budget tests above,
   `shared_object_resolved_many_times_fits_the_default_budget`,
   `null_references_and_errors_are_not_cached`, `object_rejected_for_overlap_is_not_cached`,

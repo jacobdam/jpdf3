@@ -332,3 +332,67 @@ fn every_read_ends_its_productions() {
     );
     assert_eq!(doc.state.budget().frames(), 0);
 }
+
+/// R1.1 of PR #1388: a kind noted per byte (each invalid escape of a name) is recorded once
+/// per frame, so a name's record stays a few events and an array's about two per value (a
+/// check and an object), and the hit still charges and reports what the miss does.
+#[test]
+fn a_kind_noted_again_is_recorded_once() {
+    let name = [&b"/a"[..], &b"#g".repeat(1000)].concat();
+    let array = [&b"["[..], &b"/#g ".repeat(1000), b"]"].concat();
+    for (body, most) in [(name, 6), (array, 2007)] {
+        let data = file(&[b"<< /Type /Catalog >>", &body], None);
+        let (_, cold) = run(&data, &Limits::default(), &[], &[2]);
+        let (_, hit) = run(&data, &Limits::default(), &[2], &[2]);
+        assert_eq!(tally(&hit), tally(&cold));
+        assert!(cold.recovery.tolerances().contains(Tolerance::NameEscape));
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        doc.resolve(obj(2)).unwrap();
+        let entry = doc.state.cached(obj(2)).expect("cached");
+        let events = entry.record().events();
+        assert!(events.len() <= most, "{}", events.len());
+        let noted = events
+            .iter()
+            .filter(|e| matches!(e, Event::Noted(_)))
+            .count();
+        assert_eq!(noted, 1);
+    }
+}
+
+/// R1.3 of PR #1388: a restore (the one after `NeedData`) puts the admitted set and its total
+/// back, so the rerun replays a hit again and charges what the first run did.
+#[test]
+fn a_restore_takes_back_the_jobs_admissions() {
+    let data = mixed();
+    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    doc.begin(WARM).unwrap();
+    doc.resolve(obj(2)).unwrap();
+    doc.end();
+    doc.begin(JOB).unwrap();
+    doc.resolve(obj(2)).unwrap();
+    let first = tally(&seen(&doc));
+    assert!(doc.state.is_admitted(obj(2)) && doc.state.admitted_total() > 0);
+    doc.restore().unwrap();
+    assert!(!doc.state.is_admitted(obj(2)));
+    assert_eq!(doc.state.admitted_total(), 0);
+    doc.resolve(obj(2)).unwrap();
+    assert_eq!(tally(&seen(&doc)), first, "the rerun replays the hit again");
+    assert!(first.0 > 0);
+}
+
+/// R1.4 of PR #1388: a stream whose indirect `/Length` entry misses its object sets the rebuild
+/// trigger when produced, and its hit sets it again by replaying the missed-entry event.
+#[test]
+fn a_hit_sets_the_missed_entry_its_production_set() {
+    let stream: &[u8] = b"<< /Length 3 0 R >>\nstream\nabc\nendstream";
+    let data = file_before(&[b"<< /Type /Catalog >>", stream, b"3"], &[0, 0, 9]);
+    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    doc.begin(WARM).unwrap();
+    doc.resolve(obj(2)).unwrap();
+    doc.end();
+    assert!(doc.state.missed(), "the production missed object 3");
+    doc.state.set_missed(false);
+    doc.begin(JOB).unwrap();
+    doc.resolve(obj(2)).unwrap();
+    assert!(doc.state.missed(), "the hit replays the miss");
+}
