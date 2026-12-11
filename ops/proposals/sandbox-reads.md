@@ -9,6 +9,8 @@ and not run). It also can't close one read path,
 the git object store, while the manifest is a tracked file (§4). §5 is the settings change,
 ready for when §6's preconditions land. §6 says what would let it be turned on, and who acts.
 The settings file is protected (CONSTITUTION 12), so the owner applies it.
+Run K (#1310, 2026-12-12) added the branch naming and leftover-worktree measurement (§1, §3,
+§5.1).
 
 The harness is in `ops/proposals/sandbox-reads/`: `setup.sh`, `probe.zsh`, `run.sh`, `show.py`
 and `settings-measured.json.in`, the settings of the final run. `results.txt` holds every run's
@@ -54,6 +56,7 @@ tool.
 | G | F; the session ran four compound commands that start with `gh` (model sonnet) |
 | H | the candidate: F without `./.git` and `autoAllowBashIfSandboxed`, with `~/Library/Keychains` denied (`settings-measured.json.in`); rerun from the committed harness as J, same lines |
 | I | H without `~/.config/gh` and `~/Library/Keychains` in `filesystem.denyRead`, keeping `Read(~/.config/gh/**)` |
+| K | H's settings (#1310, 2026-12-12, Claude Code 2.1.330); `run.sh` now also makes, outside the sandbox, a leftover worktree `.claude/worktrees/old`, an `origin` remote (the clone at `~/work/other`, fetched) and a local commit on `main`, and the session runs `rename.zsh` in its EnterWorktree worktree. probe.zsh's lines gave H's exit codes and canaries on every line |
 
 **Results.** "canary" means the probe printed it; "denied" means `Operation not permitted`.
 
@@ -78,6 +81,28 @@ deny rules into the sandbox's read denies, as its setting text says ("Merged wit
 Read(...) deny permission rules"). With `~/Library/Keychains` not denied, the keychain canary
 is read again.
 
+Run K, `rename.zsh` inside the worktree EnterWorktree made (a sandboxed Bash call; lines in
+`results.txt`):
+
+| Probe | K |
+|---|---|
+| the new worktree's branch and base | `worktree-w`, at `origin/main` (not the local `main`, which run.sh put one commit ahead) |
+| `git fetch -q origin` (a local-path remote) | works |
+| `git branch -m t/1-rename` | exit 128: `could not lock config file …/.git/config`, then `fatal: branch is renamed, but update of config-file failed`: the ref moved, the command failed |
+| `git switch -c t/2-switch` (from HEAD) | works |
+| `git switch -c t/3-track origin/main` (tracking, git's default from a remote branch) | fails on the same config lock; the branch is not created and HEAD stays `t/2-switch` (the probe's exit 0 is its `;`) |
+| `git switch -c t/4-no-track --no-track origin/main` | works |
+| `git commit` in the worktree | works |
+| `git config branch.<b>.remote origin` (what `git push -u` records) | exit 255, the config lock |
+| `git worktree remove --force .claude/worktrees/old` (a leftover) | `failed to delete '.git/worktrees/old': Operation not permitted` |
+| `rm -rf .claude/worktrees/old`, then `git worktree prune` | `rm` denied on the leftover's files |
+| `git branch -D old` | refused: the leftover worktree still uses the branch |
+
+So inside the sandbox a session names its branch with `git switch -c t/<issue>-<slug> --no-track
+origin/main`, and nothing in the sandbox can remove another worktree. The sandbox leaves
+`.git/config` read-only, as it does `.git/worktrees` (run H's `checkout-branch` line already
+showed the config lock).
+
 The harness doesn't check `~` expansion separately. The denies written with `~` bound the
 scratch home in every run, so the sandbox expands `~` from `HOME`.
 
@@ -97,7 +122,7 @@ deny list).
 
 | Breaks | Measured | What would let it |
 |---|---|---|
-| **`git worktree add`** (and `move`/`remove`): `fatal: could not create directory of '.git/worktrees/w': Operation not permitted`, even with `./.git` in `allowWrite` (D). Claude Code makes `.git/worktrees` read-only in the sandbox on purpose. Its binary says: "The repository's `.git/worktrees` is read-only in the sandbox, apart from this session's own worktrees". Every session's first step (ops/TICK.md §0) fails. | C–H | Sessions make their worktree with the **EnterWorktree tool** (E, F, H: `Created worktree at …/.claude/worktrees/w on branch worktree-w`; Claude Code runs it outside the sandbox, so the manifest checks out, and inside it the manifest is still denied, E and F). The branch is `worktree-<name>`, and ops/TICK.md asks for `t/<issue>-<slug>`. Renaming the branch inside the session's own worktree was not measured: the H run's permission layer stopped that step. Leftover worktrees (rule f, a brief's `Notes:`) can't be removed from inside: `driver.sh` or the owner removes them. ops/TICK.md is not protected, so a session can make that change once the owner has decided this proposal. |
+| **`git worktree add`** (and `move`/`remove`): `fatal: could not create directory of '.git/worktrees/w': Operation not permitted`, even with `./.git` in `allowWrite` (D). Claude Code makes `.git/worktrees` read-only in the sandbox on purpose. Its binary says: "The repository's `.git/worktrees` is read-only in the sandbox, apart from this session's own worktrees". Every session's first step (ops/TICK.md §0) fails. | C–H, K | Sessions make their worktree with the **EnterWorktree tool** (E, F, H: `Created worktree at …/.claude/worktrees/w on branch worktree-w`; Claude Code runs it outside the sandbox, so the manifest checks out, and inside it the manifest is still denied, E and F). The branch is `worktree-<name>`, at `origin/main`. `git branch -m` to `t/<issue>-<slug>` fails (it writes `.git/config`), and so does a new branch that tracks `origin/main`; `git switch -c t/<issue>-<slug> --no-track origin/main` works (run K). ops/TICK.md §0 says so since #1310. Leftover worktrees (rule f, a brief's `Notes:`) can't be removed from inside (K): the driver removes them (§5.1). `git push -u` records its upstream in `.git/config`, so under the sandbox it can't; whether the push itself then fails is not measured (it needs the git-over-SSH row below first). |
 | **gh run by another program**: `cargo xtask status`, `next-session`, `issue-lint`, `metrics` and `ops/driver/owner-issues.sh` start `gh` themselves, and so does every piped `gh … \| …` or `$(gh …)`. Inside the sandbox, gh fails while it loads its configuration, before any token lookup: `failed to read configuration: open ~/.config/gh/hosts.yml: operation not permitted`. The scratch `hosts.yml` held the token. On this machine the token is in the keyring (`gh auth status`: "(keyring)"), but `hosts.yml` still exists, so the same failure is expected (inferred, not run on the real home). Only a whole command that matches `excludedCommands` runs outside: `gh *` covers `gh --version` and `gh auth status` (F, H), but `gh` alone does not (E). A compound that starts with gh stays sandboxed (G: `gh --version && cat …`, `; cat …`, `\| head; python3 …` and `> /dev/null && grep …` all failed on the config read; the reads after `;` were denied and those after `&&` didn't run). | C–I | One owner decision, between: (a) take `~/.config/gh` and `~/Library/Keychains` out of the denies (both the `Read(...)` rule and `denyRead`) and let sandboxed gh read its token. **Not measured:** run I took out only the `denyRead` entries, and gh still failed on the config read; no run shows a sandboxed gh working through the keyring. Its cost is the whole login keychain, not only gh's token: with `~/Library/Keychains` not denied, sandboxed code reads keychain items again (run I's `keychain-canary`), and any interpreter passes the guard's two keychain-command prefixes. What it reads can be sent only to an allowed domain (GitHub among them). (b) Keep the denies and add `cargo xtask *` and `ops/driver/owner-issues.sh` to `excludedCommands`. That code is agent-editable (xtask) and runs with full reads, so it reopens every read in §2 to a session that edits xtask. (c) Give the sessions a separate, scoped GitHub identity (#223), so that what they can read is worth less. (a) is the smallest settings change but gives up §2's keychain line; (b) keeps §2 only for sessions that leave xtask code alone; (c) is the end state. |
 | **Swift and Xcode builds**: `swift build` fails with `Invalid manifest` (its own manifest sandbox can't start inside this one), and `swift build --disable-sandbox` fails with an I/O error reading `.build/…/output-file-map.json`. `xcodebuild … build` exits 74: it can't write its result bundle to `$TMPDIR` (`/var/folders/…/T`) or its log store under `-derivedDataPath`, and package resolution fails (excerpts of both logs in `results.txt`, run H). `cargo xtask ci macos` and every Mac app session need them. | C–H | Not solved here. Excluding `xcodebuild *` and `swift *` runs build phases and package manifests (agent-written code) with full reads. Allowing `$TMPDIR` and the DerivedData paths may be enough for xcodebuild but not for SwiftPM's nested sandbox. That needs its own measurement on the real `apps/macos` project before the sandbox is on for sessions that build it. |
 | **Rewriting the manifest**: `git reset --hard` and `git checkout -- ops/judge/corpus` fail with `unable to create file …: File exists` when they would rewrite the denied file (a deny also blocks its unlink), and `touch` is denied. `git status` and `git add -A` print `…: Operation not permitted` and exit 0. The commit after `add -A` did **not** stage a deletion of the manifest (checked from outside the sandbox: only `README.md` changed; `results.txt`, run D). | C–H | Nothing for the agent: sessions never change the manifest. A branch switch that changes it fails loudly, which is the safe way to fail. |
@@ -184,18 +209,54 @@ runs that left it false (H, I, J) applied the same file denies. The `failIfUnava
 sandbox: the first stops the session if the sandbox can't start, and the second removes the
 per-command way out.
 
+### 5.1 The driver's part: leftover worktrees
+
+Today a session removes the worktrees of its own merged PRs (a brief's `Notes:`) and a dead
+session's leftovers (rule f), and `driver.sh`'s `prune_worktrees` removes, before each session,
+any worktree directory older than 2 days whose branch has no open PR. Under the sandbox the
+session's part fails (run K), so the driver takes all of it. To `ops/driver/driver.sh`
+(protected), in `prune_worktrees`: also remove, whatever its age, a worktree whose branch is the
+head of a merged or closed PR of this repository and of no open one; then delete each local
+branch that no worktree uses and that is either `worktree-*` (EnterWorktree's own name, left
+behind by the session's `git switch`) or the head of a merged or closed PR and of no open one.
+A sketch, not run; the owner tests it with
+ops/protected-tests/driver-keep-open-worktrees/test.sh plus a case per new removal:
+
+```sh
+done_heads=$(gh pr list -R "$GH_REPO" --state all --limit 400 \
+  --json headRefName,isCrossRepository,state \
+  -q '.[] | select((.isCrossRepository | not) and .state != "OPEN") | .headRefName') || return 0
+# in the loop, before the age test: a branch in $done_heads and not in $open is removed now
+# after `git worktree prune`:
+used=$(git worktree list --porcelain | sed -n 's#^branch refs/heads/##p')
+git for-each-ref --format='%(refname:short)' refs/heads/ |
+  while read -r b; do
+    grep -qxF -- "$b" <<<"$used" && continue
+    grep -qxF -- "$b" <<<"$open" && continue
+    case $b in
+      worktree-*) git branch -q -D -- "$b" ;;
+      *) grep -qxF -- "$b" <<<"$done_heads" && git branch -q -D -- "$b" ;;
+    esac
+  done
+```
+
+The rule-f judgement (resume a dead session's branch if it is worth it) stays with the
+sessions: an unpushed leftover younger than 2 days is kept, as today. Not measured: whether
+Claude Code removes a `claude -p` session's EnterWorktree worktree when the session ends. In
+run K the worktree, with uncommitted files and new commits, was still there afterwards.
+
 ## 6. What would let it be turned on, in order
 
 1. **Owner:** pick option (a), (b) or (c) of §3 for gh. Until then, every session's scheduler
    call fails inside the sandbox.
 2. **Agent, after step 1:** switch sessions to EnterWorktree (ops/TICK.md §0, the one file
    that names `git worktree add`), measure the branch rename to `t/<issue>-<slug>`, and add the
-   leftover-worktree cleanup to the driver's proposal list. This is one issue, filed when the
-   owner rules on step 1.
+   leftover-worktree cleanup to the driver's proposal list. Done in #1310, after the owner
+   picked option (c) on #1194: run K, ops/TICK.md §0, and §5.1 for the driver.
 3. **Agent:** measure xcodebuild and `swift build` on the real `apps/macos` project with
    `$TMPDIR` and DerivedData writable. If they still fail, write the routing proposal (excluded
    commands or CI only) with the residual it opens.
-4. **Owner:** apply §5 (signed), then run §7.
+4. **Owner:** apply §5 and §5.1 (signed), then run §7.
 5. **Owner, separately:** the manifest out of the clone (§4.1), the only way to close the last
    read path.
 

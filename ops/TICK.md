@@ -98,8 +98,13 @@ ops/tick/worker.md step 2 and ops/tick/review.md).
   again. Unhandled comments older than 14 days carry `"stale": true` and a stderr warning. Owner
   comments from before 2026-11-23 need no replies (the script's `FLOOR`; change both together)
   and are shown for 14 days after their last update, handled or not.
-- **Work in a git worktree** on a branch `t/<issue>-<slug>`, never on main:
-  `git worktree add .claude/worktrees/<slug> -b t/<issue>-<slug> origin/main`.
+- **Work in a git worktree** on a branch `t/<issue>-<slug>`, never on main: from the main
+  checkout, after §1's `git fetch`, call the EnterWorktree tool with name `<issue>-<slug>` (it
+  makes `.claude/worktrees/<issue>-<slug>` on a branch `worktree-<issue>-<slug>` and moves the
+  session into it), then run `git switch -c t/<issue>-<slug> --no-track origin/main` there. Not
+  `git worktree add`, `git branch -m` or a branch tracking `origin/main`: under the sandbox
+  `.git/worktrees` and `.git/config` are read-only, and each of those writes one of them
+  (ops/proposals/sandbox-reads.md §3, run K).
 - **Push WIP early and often** to a draft PR, so a usage limit or crash loses nothing.
 - **Leave nothing running.** `claude -p` (and the driver) waits while a ScheduleWakeup timer or
   background task is pending. Never use ScheduleWakeup or CronCreate: background agents and Bash
