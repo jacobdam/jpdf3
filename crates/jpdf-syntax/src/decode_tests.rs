@@ -553,7 +553,8 @@ fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
     let newest = out.len();
     let size = n.saturating_add(1);
     let dict = format!("/Size {size} /W [1 4 1] /Index [{n} 1] /Prev {older} /Root 1 0 R {FAKE}");
-    put_stream(&mut out, 3, &dict, &encode(FAKE, recs(&[(1, newest, 0)])));
+    // Object `n`, listed only by the newest section, is that section's stream.
+    put_stream(&mut out, n, &dict, &encode(FAKE, recs(&[(1, newest, 0)])));
     tail(&mut out, newest);
     assert_eq!(older / CHUNK, 1);
     assert!(newest.saturating_sub(64 * 1024) > 3 * CHUNK);
@@ -561,8 +562,17 @@ fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
     for (budget, opens) in [(sum, true), (sum.saturating_sub(1), false)] {
         let l = limits_per_job(budget);
         let whole = Fake::identity();
-        let want = parse_with(&out, &l, &whole).map(|doc| (value(&doc, 2), doc.decode_remaining()));
+        let want = parse_with(&out, &l, &whole).map(|doc| {
+            (
+                value(&doc, 2),
+                newest_listed(&doc, n),
+                doc.decode_remaining(),
+            )
+        });
         assert_eq!(want.is_ok(), opens, "{budget}");
+        if let Ok((_, listed, _)) = &want {
+            assert!(listed, "object {n} resolves through the newest section");
+        }
         let mut store = FileBytes::new(u(out.len()), &l).unwrap();
         for (i, chunk) in out.chunks(CHUNK).enumerate() {
             if i != 2 {
@@ -582,7 +592,13 @@ fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
         store.supply(2, out.chunks(CHUNK).nth(2).unwrap()).unwrap();
         let rerun = Fake::identity();
         let got = XrefDocument::parse_keeping(store, &l, Cancel::never(), rerun.boxed())
-            .map(|doc| (value(&doc, 2), doc.decode_remaining()))
+            .map(|doc| {
+                (
+                    value(&doc, 2),
+                    newest_listed(&doc, n),
+                    doc.decode_remaining(),
+                )
+            })
             .map_err(|f| f.error);
         assert_eq!(got, want, "{budget}");
         let starts = |f: &Fake| f.calls().iter().map(|c| c.remaining).collect::<Vec<u64>>();
@@ -611,8 +627,7 @@ fn no_decoder_answers_before_the_data_is_read() {
     );
     pad(&mut out);
     pad(&mut out);
-    let section = out.clone();
-    let mut section = section;
+    let mut section = out.clone();
     tail(&mut section, at);
     let mut hybrid = out;
     let table = put_table(
@@ -653,4 +668,11 @@ fn no_decoder_answers_before_the_data_is_read() {
         let got = XrefDocument::parse_keeping(store, &l, Cancel::never(), fake.boxed());
         assert!(matches!(got, Err(f) if matches!(&f.error, SyntaxError::NeedData(_))));
     }
+}
+
+/// Whether object `num` resolves to a stream: the newest section's own record in
+/// `a_rerun_after_a_starved_second_stream_charges_each_decode_once`.
+fn newest_listed(doc: &XrefDocument, num: usize) -> bool {
+    let num = u32::try_from(num).unwrap();
+    matches!(value(doc, num), Some(Object::Stream(_)))
 }

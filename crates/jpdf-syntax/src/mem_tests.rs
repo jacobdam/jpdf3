@@ -854,34 +854,8 @@ fn a_filtered_xref_stream_copy_propagates_a_refusal() {
 /// `data_at`, as a section and as an `/XRefStm`: each refusal is the memory limit, and the
 /// number of reads before the decoder's call, for each.
 fn filtered_copy_refusals(gauge: &Fake, data_at: usize) -> [usize; 2] {
-    use crate::decode::tests::{FAKE, Fake as Decoder, encode};
-    let mut stream = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
-    let dict = format!("<< /Type /XRef /Size 3 /W [1 4 1] /Root 1 0 R {FAKE} /Length 23 >>");
-    let head = format!("2 0 obj\n{dict}\nstream\n");
-    let fill = data_at
-        .saturating_sub(head.len())
-        .saturating_sub(stream.len())
-        .saturating_sub(1);
-    stream.push(b'%');
-    stream.resize(stream.len().saturating_add(fill).saturating_sub(1), b'x');
-    stream.push(b'\n');
-    let at = stream.len();
-    stream.extend(head.as_bytes());
-    assert_eq!(stream.len(), data_at);
-    let mut records = vec![0, 0, 0, 0, 0, 255, 1, 0, 0, 0, 9, 0, 1];
-    records.extend(u32::try_from(at).expect("small").to_be_bytes());
-    records.push(0);
-    stream.extend(encode(FAKE, records));
-    stream.extend(b"\nendstream\nendobj\n");
-    let mut section = stream.clone();
-    section.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
-    let mut hybrid = stream;
-    let table = hybrid.len();
-    hybrid.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
-    hybrid.extend(
-        format!("trailer\n<< /Size 3 /Root 1 0 R /XRefStm {at} >>\nstartxref\n{table}\n%%EOF\n")
-            .as_bytes(),
-    );
+    use crate::decode::tests::Fake as Decoder;
+    let [section, hybrid] = filtered_files(data_at);
     [&section, &hybrid].map(|data| {
         gauge.set_room(usize::MAX);
         let decoder = Decoder::identity();
@@ -914,6 +888,63 @@ fn filtered_copy_refusals(gauge: &Fake, data_at: usize) -> [usize; 2] {
         );
         first
     })
+}
+
+/// The files of [`filtered_copy_refusals`]: the filtered stream (`/Filter /Fake`, data starting
+/// at `data_at`) as the only section, and as the `/XRefStm` of a table listing object 1.
+fn filtered_files(data_at: usize) -> [Vec<u8>; 2] {
+    use crate::decode::tests::{FAKE, encode};
+    let mut stream = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+    let dict = format!("<< /Type /XRef /Size 3 /W [1 4 1] /Root 1 0 R {FAKE} /Length 23 >>");
+    let head = format!("2 0 obj\n{dict}\nstream\n");
+    let fill = data_at
+        .saturating_sub(head.len())
+        .saturating_sub(stream.len())
+        .saturating_sub(1);
+    stream.push(b'%');
+    stream.resize(stream.len().saturating_add(fill).saturating_sub(1), b'x');
+    stream.push(b'\n');
+    let at = stream.len();
+    stream.extend(head.as_bytes());
+    assert_eq!(stream.len(), data_at);
+    let mut records = vec![0, 0, 0, 0, 0, 255, 1, 0, 0, 0, 9, 0, 1];
+    records.extend(u32::try_from(at).expect("small").to_be_bytes());
+    records.push(0);
+    stream.extend(encode(FAKE, records));
+    stream.extend(b"\nendstream\nendobj\n");
+    let mut section = stream.clone();
+    section.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
+    let mut hybrid = stream;
+    let table = hybrid.len();
+    hybrid.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
+    hybrid.extend(
+        format!("trailer\n<< /Size 3 /Root 1 0 R /XRefStm {at} >>\nstartxref\n{table}\n%%EOF\n")
+            .as_bytes(),
+    );
+    [section, hybrid]
+}
+
+/// `NoDecoder` reads no filtered data whole (S1.1, S2.2 of PR #1383): with every chunk held, the
+/// crossing file's open makes exactly the charges of its twin within one chunk (no copy), and
+/// answers as before the seam: the section `Unsupported`, the `/XRefStm` ignored.
+#[test]
+fn no_decoder_copies_no_filtered_data() {
+    let gauge = fake();
+    let open = |data_at: usize| {
+        filtered_files(data_at).map(|data| {
+            gauge.set_room(usize::MAX);
+            let got = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
+                .map(|doc| doc.recovery().tolerances());
+            (got, gauge.reads())
+        })
+    };
+    let crossing = open(crate::CHUNK - 3);
+    let within = open(crate::CHUNK + 10);
+    let [section, hybrid] = &crossing;
+    assert_eq!(section.0, Err(crate::xref_stream::FILTERED));
+    let ignored = crate::Tolerances::NONE.with(crate::Tolerance::XRefStmIgnored);
+    assert_eq!(hybrid.0, Ok(ignored));
+    assert_eq!(crossing, within);
 }
 
 /// #720: the encrypted open (`XrefDocument::open`: the chain read, the encryption dictionary's
