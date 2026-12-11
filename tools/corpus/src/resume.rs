@@ -42,13 +42,6 @@ pub struct Kept {
     pub blob: String,
 }
 
-/// A record read and matched against this run's plan of its archive (the skip check of ADR 0050
-/// point 6), not yet checked for publishing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Record {
-    pub members: Vec<Kept>,
-}
-
 /// An archive whose record passed the publish check in this run (ADR 0050 point 6): its rows,
 /// each data offset from a local header this run read. Only [`check`] makes one.
 #[derive(Debug)]
@@ -140,21 +133,14 @@ impl Store {
             }
             Err(std::fs::TryLockError::Error(e)) => return Err(io(e)),
         }
-        let entries = std::fs::read_dir(&dir).map_err(|source| Error::Io {
-            path: dir.display().to_string(),
-            source,
-        })?;
-        for entry in entries {
-            let entry = entry.map_err(|source| Error::Io {
-                path: dir.display().to_string(),
-                source,
-            })?;
-            if entry.file_name().to_string_lossy().ends_with(STAGED) {
-                let p = entry.path();
-                std::fs::remove_file(&p).map_err(|source| Error::Io {
-                    path: p.display().to_string(),
-                    source,
-                })?;
+        let at = |p: &Path| {
+            let path = p.display().to_string();
+            move |source| Error::Io { path, source }
+        };
+        for entry in std::fs::read_dir(&dir).map_err(at(&dir))? {
+            let p = entry.map_err(at(&dir))?.path();
+            if p.to_string_lossy().ends_with(STAGED) {
+                std::fs::remove_file(&p).map_err(at(&p))?;
             }
         }
         Ok(Self {
@@ -195,9 +181,9 @@ impl Store {
         self.kept.join(format!("{blob}.pdf"))
     }
 
-    /// Reads the record of `p` and matches it against the plan (point 6's skip check): `Ok(None)`
-    /// when there is none, `Err(reason)` when there is one this run must not use.
-    pub fn load(&self, p: &Planned) -> Result<Option<Record>, String> {
+    /// Reads the record of `p` and matches it against the plan (point 6's skip check): its
+    /// members, `Ok(None)` when there is none, `Err(reason)` when this run must not use it.
+    pub fn load(&self, p: &Planned) -> Result<Option<Vec<Kept>>, String> {
         let path = self.record_path(&p.url);
         let file = match open_no_link(&path, false) {
             Ok(f) => f,
@@ -240,7 +226,7 @@ impl Store {
         if got != planned {
             return Err("its members differ from the plan".into());
         }
-        Ok(Some(Record { members }))
+        Ok(Some(members))
     }
 
     /// Deletes the record of `p` (a regular file, or whatever else is at its name).
@@ -412,35 +398,28 @@ pub enum CheckFail {
 
 /// Checks a kept file: a regular file of `size` bytes with git blob id `blob` and CRC-32 `crc`.
 fn check_kept(path: &Path, size: u64, blob: &str, crc: u32) -> Result<(), String> {
-    let name = path.display();
-    if !std::fs::metadata(path)
-        .map_err(|e| format!("kept file {name}: {e}"))?
-        .is_file()
-    {
-        return Err(format!("kept file {name}: not a regular file"));
+    let bad = |m: &dyn std::fmt::Display| format!("kept file {}: {m}", path.display());
+    let io = |e: std::io::Error| bad(&e);
+    let not_file = || Err(bad(&"not a regular file"));
+    if !std::fs::metadata(path).map_err(io)?.is_file() {
+        return not_file();
     }
-    let f = jpdf_fsio::open_nonblocking(path).map_err(|e| format!("kept file {name}: {e}"))?;
-    if !f
-        .metadata()
-        .map_err(|e| format!("kept file {name}: {e}"))?
-        .is_file()
-    {
-        return Err(format!("kept file {name}: not a regular file"));
+    let f = jpdf_fsio::open_nonblocking(path).map_err(io)?;
+    if !f.metadata().map_err(io)?.is_file() {
+        return not_file();
     }
     let mut bytes = Vec::new();
     f.take(size.min(MAX_MEMBER_BYTES).saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("kept file {name}: {e}"))?;
+        .map_err(io)?;
     if u64::try_from(bytes.len()).ok() != Some(size) {
-        return Err(format!("kept file {name}: not {size} bytes"));
+        return Err(bad(&format!("not {size} bytes")));
     }
     if git_blob_id(&bytes) != blob {
-        return Err(format!("kept file {name}: another blob id"));
+        return Err(bad(&"another blob id"));
     }
     if crc32(&bytes) != crc {
-        return Err(format!(
-            "kept file {name}: CRC-32 differs from the central directory's"
-        ));
+        return Err(bad(&"CRC-32 differs from the central directory's"));
     }
     Ok(())
 }
@@ -452,14 +431,14 @@ pub fn check(
     r: &dyn Ranges,
     store: &Store,
     p: &Planned,
-    rec: &Record,
+    rec: &[Kept],
 ) -> Result<Checked, CheckFail> {
-    let mut rows = Vec::with_capacity(rec.members.len());
-    for (e, k) in p.members.iter().zip(&rec.members) {
+    let mut rows = Vec::with_capacity(rec.len());
+    for (e, k) in p.members.iter().zip(rec) {
         check_kept(&store.kept_path(&k.blob), e.size, &k.blob, e.crc32)
             .map_err(CheckFail::Unused)?;
     }
-    for (e, k) in p.members.iter().zip(&rec.members) {
+    for (e, k) in p.members.iter().zip(rec) {
         let header = r
             .read(&p.url, e.header_offset, zip::local_header_len(e))
             .map_err(|m| CheckFail::Request(format!("{}: {}: {m}", p.url, e.name)))?;

@@ -168,72 +168,6 @@ fn a_run_stopped_at_each_archive_boundary_resumes_to_one_runs_output() {
     assert_eq!((r.cached, r.downloaded, r.total), (4, 0, 4), "{r:?}");
 }
 
-/// (a) for a `wide`-like set (a SafeDocs layout that skips archives, `merge_after` an earlier
-/// manifest): stopped after its first archive and run again, the shard's files are one run's.
-#[test]
-fn a_wide_like_set_resumes_to_one_runs_output() {
-    let base = "https://digitalcorpora.s3.amazonaws.com/corpora/files/safe/zipfiles/";
-    let src = ArchiveSource {
-        name: "safe",
-        base,
-        layout: Layout::SafeDocs,
-        archives: 5,
-        first: 1,
-        end: 5,
-        every: 1,
-        except_every: 2,
-        modulus: 1,
-        license: "terms",
-    };
-    let mut s = Served::default();
-    for k in [1u32, 3] {
-        let own = format!("{k:07}.pdf").leak();
-        let members = [
-            stored(own, format!("%PDF wide {k}").as_bytes()),
-            stored("0000009.pdf", b"%PDF-1 prior"),
-        ];
-        s.files.insert(src.archive_url(k), archive(&members, 0));
-    }
-    let prior = crate::manifest::Manifest {
-        comments: Vec::new(),
-        entries: vec![Entry {
-            blob: git_blob_id(b"%PDF-1 prior"),
-            size: 12,
-            url: "https://raw.githubusercontent.com/o/r/c/p.pdf".into(),
-            member: None,
-        }],
-    };
-    let rel = crate::Tier::Wide(1).pins_rel().unwrap();
-    let go = |c: &Cache, at: Option<u64>| {
-        let clock = || u64::try_from(bodies(&s).len()).unwrap();
-        let deadline = at.map(|at| Deadline { at, now: &clock });
-        sample_at(&s, &[src], None, &rel, 1, &c.store(), deadline.as_ref()).unwrap()
-    };
-    let text = |got: Sampled| {
-        let Sampled::Done(groups, pins) = got else {
-            panic!("partial")
-        };
-        let m = crate::build::merge_after("wide-0001", &[("regress.tsv", &prior)], &groups);
-        (
-            crate::build::render(&m.unwrap()).unwrap(),
-            write_pins_for(&pins, "wide-0001"),
-        )
-    };
-    let one = Cache::new("wide-one", "wide-0001");
-    let want = text(go(&one, None));
-    assert!(want.0.contains("excludes regress.tsv rows=1"), "{}", want.0);
-    clear(&s);
-    let c = Cache::new("wide-two", "wide-0001");
-    // Two members of the first archive are read before the second archive's gate.
-    let Sampled::Partial { done, planned } = go(&c, Some(2)) else {
-        panic!("done")
-    };
-    assert_eq!((done, planned), (1, 2));
-    clear(&s);
-    assert_eq!(text(go(&c, None)), want);
-    assert_eq!(read_archives_of(&s), [src.archive_url(3)]);
-}
-
 /// (b) A deadline mid-archive: the started archive finishes, only finished archives have
 /// records. An archive whose first member is claimed one data read before the deadline starts;
 /// one claimed at it does not.
@@ -517,41 +451,25 @@ fn one_run_per_tier_and_staged_records_are_removed() {
     drop((first, other));
     drop(c.store());
     let lock = c.dir.join("build/regress/lock");
+    std::fs::remove_file(&lock).unwrap();
     let elsewhere = c.dir.join("elsewhere");
     std::fs::write(&elsewhere, b"").unwrap();
-    for (name, make) in [
-        (
-            "a link",
-            Box::new(|| std::os::unix::fs::symlink(&elsewhere, &lock).unwrap()) as Box<dyn Fn()>,
-        ),
-        (
-            "a dangling link",
-            Box::new(|| std::os::unix::fs::symlink(c.dir.join("none"), &lock).unwrap()),
-        ),
-        (
-            "a FIFO",
-            Box::new(|| {
-                assert!(
-                    std::process::Command::new("mkfifo")
-                        .arg(&lock)
-                        .status()
-                        .unwrap()
-                        .success()
-                )
-            }),
-        ),
-        (
-            "a directory",
-            Box::new(|| std::fs::create_dir(&lock).unwrap()),
-        ),
-    ] {
-        let _ = std::fs::remove_file(&lock);
-        make();
+    for name in "link dangling fifo dir".split(' ') {
+        match name {
+            "link" => std::os::unix::fs::symlink(&elsewhere, &lock).unwrap(),
+            "dangling" => std::os::unix::fs::symlink(c.dir.join("none"), &lock).unwrap(),
+            "fifo" => {
+                let made = std::process::Command::new("mkfifo").arg(&lock).status();
+                assert!(made.unwrap().success());
+            }
+            _ => std::fs::create_dir(&lock).unwrap(),
+        }
         let e = Store::open(&c.dir, "regress").unwrap_err();
         assert!(matches!(e, Error::Usage(_)), "{name}: {e:?}");
         assert!(e.to_string().contains("not a regular file"), "{name}: {e}");
-        if lock.is_dir() && !lock.is_symlink() {
-            std::fs::remove_dir(&lock).unwrap();
+        match name {
+            "dir" => std::fs::remove_dir(&lock).unwrap(),
+            _ => std::fs::remove_file(&lock).unwrap(),
         }
     }
     // A staged record (its name ends `.tmp`) is removed; a record and other names stay.

@@ -367,11 +367,10 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
      remove it`), without blocking; any other failure is an error; all before any request.
      Holding it, the run removes every name in `<cache>/build/<tier>/` ending `.tmp` (staged
      records a killed run left), which no run reads.
-   - **Kept files** (ADR 0050 point 3): each member's decoded bytes are written to
-     `<cache>/<tier>/<blob id>.pdf` exactly as `fetch` writes a file (item 6: a
-     `<blob>.<pid>.<n>.part` created new, checked for size and blob id, renamed); a verified
-     file already there is kept. The directory is a superset of the manifest's archive rows
-     (it also holds members the merge drops); `regress`'s git rows are not kept there.
+   - **Kept files** (ADR 0050 point 3): each member's decoded bytes go to
+     `<cache>/<tier>/<blob id>.pdf` as `fetch` writes a file (item 6: a `.part` created new,
+     checked for size and blob id, renamed); a verified file already there is kept. It also
+     holds members the merge drops; `regress`'s git rows are not kept there.
    - **Deadline** (ADR 0050 point 4; `archive::Deadline`, which `build` gets with #1386's
      `--deadline`): once its seconds have passed since the run started (checked as each member
      is claimed), no member of an archive
@@ -505,12 +504,8 @@ Not applicable (development tool).
   record failed the publish check after this run read it again`, `build: <archive URL>:
   <member name>: writing its record: <OS error>` or `keeping <path>: <problem>`, and
   `build: <record path>: removing it: <OS error>`, exit 1; a record not used is not an error
-  (`record not used: <archive URL>: <reason>` on stderr: `opening it: <OS error>`, `not a
-  regular file`, `more than 33554432 bytes`, `not UTF-8`, `does not end with a newline`, `bad
-  first line`, `line <n>: expected <k> fields`, `line <n>: bad blob id`, `bad length`, `bad
-  header offset`, `bad data offset`, `its URL differs`, `its pin differs`, `its members differ
-  from the plan`, `kept file <path>: <problem>`, `<member name>: local header gives data offset
-  <n>, the record <n>`, `no record`). The lock: `<lock path>: another build of <tier> holds the
+  (`record not used: <archive URL>: <reason>` on stderr, the reason from the read, the parse,
+  the plan comparison or the publish check, `resume.rs`). The lock: `<lock path>: another build of <tier> holds the
   lock` or `<lock path>: not a regular file; remove it (one build per tier at a time)`, exit 2;
   `<lock path>: <OS error>`, exit 1. Outputs (item 5): `build: <path>: a symbolic link`,
   `not a directory` or `not a regular file`, each followed by `; outputs are written only
@@ -550,14 +545,11 @@ read is a `get` (none can panic). No
 panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints). A `wide`
 shard (item 11): about 62 000 rows (under the 200 000-row cap) and about 14 MB of manifest
 (under 32 MiB); its build also holds `regress.tsv` and every earlier shard's manifest parsed
-(each within the same caps). Records (item 10): at most 32 MiB each, read to the cap + 1 byte
-(65 535 members of at most 339 bytes: a 255-byte name, two 20-digit offsets, a 40-digit blob id
-and four separators, plus the two header lines), one held per job while it is checked. The
-publish check holds per job one kept file of at most 16 MiB + 1 byte and one local header, so
-32 jobs stay under the member reads' 1.1 GiB. Disk: the kept files, about 60 GB per `wide`
-shard and about 11 GB for `regress`'s archive rows, and the records, about 4 MB per shard;
-nothing removes them (a machine that builds another shard removes the last one's, ADR 0050
-Requirements on future callers). An archive is read at most twice in one run.
+(each within the same caps). Records (item 10): at most 32 MiB each (ADR 0050 point 2),
+read to the cap + 1 byte, one held per job. The publish check holds per job one kept file of at
+most 16 MiB + 1 byte and one local header. Disk: the kept files, about 60 GB per `wide` shard
+and 11 GB for `regress`'s archive rows, and the records, about 4 MB per shard; no run removes
+them (ADR 0050 Requirements on future callers). An archive is read at most twice in a run.
 
 ## Security
 - **Sealed tier:** fetch takes a tier name, never a path, and the table holds no sealed entry,
@@ -641,13 +633,11 @@ Requirements on future callers). An archive is read at most twice in one run.
   Arithmetic: `size + 1` is `saturating_add` on a manifest size ≤ 64 MiB; an archive row's
   range end `data + csize - 1` cannot overflow (the parser checked `data + csize` and
   `csize ≥ 1`), and `csize + 1` is `saturating_add`.
-- **Records (ADR 0050, P35):** a record is hostile input (item 10: no-link non-blocking open,
-  a regular-file handle, the 32 MiB cap, a strict parse; a blob id is checked as 40 lowercase
-  hex digits before it names a kept file's path). A record is trusted only for its blob ids,
-  and only after the publish check ties each one to a kept file with the pinned CRC-32 and to
-  a data offset this run read; every other row field is this run's own. Hand mutations, each
-  failing a test: the deadline compared with `>` (the at-the-deadline cases of (a), (b) and
-  the wide-like set), the publish check's data offset comparison dropped (the changed local
+- **Records (ADR 0050, P35):** hostile input (item 10; a blob id is checked as 40 lowercase
+  hex digits before it names a kept file's path), trusted only for its blob ids, and only
+  after the publish check; every other row field is this run's own. Hand mutations, each
+  failing a test: the deadline compared with `>` (the at-the-deadline cases of (a) and (b)),
+  the publish check's data offset comparison dropped (the changed local
   header case). Still passes: a record and a kept file both replaced consistently (right size,
   blob id and CRC-32 for other bytes) by a writer of the user's cache (ADR 0050 Verification),
   and a link swapped in at a kept file's name after its check (the bytes are verified again by
@@ -804,20 +794,16 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   data reads): (a) stopped before archive 0, 1 and 2 (deadline at 0, 2 and 3 reads), the next
   run publishes one uninterrupted run's manifest and pins and reads exactly the archives the
   first left, and after a full run `fetch` on the same cache finds all 4 archive rows cached
-  and downloads none (`a_run_stopped_at_each_archive_boundary_resumes_to_one_runs_output`); a
-  SafeDocs set that skips archives, merged after a prior manifest, stopped after its first
-  archive, resumes to one run's files reading only the second
-  (`a_wide_like_set_resumes_to_one_runs_output`); (b) a deadline after the first member: archive
+  and downloads none (`a_run_stopped_at_each_archive_boundary_resumes_to_one_runs_output`; a
+  `wide` shard's, through its build entry, is #1386's); (b) a deadline after the first member: archive
   0's second member is still read, only its record is written, exit partial (1 of 3); archive
   1's first member, claimed after 2 reads, starts with the deadline at 3 and not at 2
   (`a_deadline_finishes_started_archives_and_starts_none_at_it`); (c) each record not used
   makes only its archive be read again, prints one `record not used:` line naming it with the
-  case's reason and one `archive read:` line, and leaves the output one run's: a bad first line,
-  no final newline, an uppercase blob id, another pin, another URL (another archive's record),
-  one member more, one less, another header offset, a symbolic link to a good copy, a FIFO, a
-  directory, a kept file missing, of another size, of another blob id, and other bytes of the
-  same size under the blob id the record carries (the CRC-32 check alone); a record left as it
-  was makes no archive be read (`a_record_not_used_is_read_again`); a record of exactly 32 MiB
+  case's reason and one `archive read:` line, and leaves the output one run's; the fifteen
+  cases are the parse's, the plan comparison's, a link, a FIFO, a directory, and each kept-file
+  check's (the last only the CRC-32 check catches); a record left as it was makes no archive be
+  read (`a_record_not_used_is_read_again`); a record of exactly 32 MiB
   is read (refused by its first line) and one byte more is refused for its size
   (`a_record_over_the_cap_is_refused_and_one_at_it_is_read`); a local header whose extra field
   the host grew by 4 bytes taken from a gap before the directory (same directory, same pins)
