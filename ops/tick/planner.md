@@ -29,7 +29,8 @@ line lists them, and steps 1a, 1b, 2, 2b and 2c are what they need). The Planner
 milestone's backlog workable; it is **the only gate into `ready`** besides the owner. Other
 sessions file Worker issues (a split's parts, review deferrals, discoveries, a design ADR's
 tasks) without `ready`, and the next Planner run adds it. Issues for the design queue (`design`
-plus `ready`, ops/tick/design-technical.md) are still filed ready by the sessions ADR 0011 §1 names, and so are issues for
+plus `ready`, ops/tick/design-technical.md) are still filed ready by the sessions ADR 0011 §1 names, except an
+audit's (ADR 0030 invariant 2: filed without `ready`, step 2a readies it), and so are issues for
 the product queue (`design-product` plus `ready`, ops/tick/design-product.md; any milestone or none): this step doesn't
 gate them.
 1. **Load:** `ops/QUEUE.md`, the current milestone's open issues
@@ -184,7 +185,15 @@ gate them.
 2a. **Issue groups by judgement** (ADR 0012 §3, until #247's area threshold is built): when you
    see a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with no
    open `design` issue or merged design ADR covering it, file a `design` issue labeled `ready`
-   that lists the group, and name it in `ops/QUEUE.md`.
+   that lists the group, and name it in `ops/QUEUE.md`. **An audit's `design` issue** (ADR 0030
+   invariant 2; ops/tick/audit.md, Groups), in any milestone or none: list the open `design`
+   issues without `ready` (`gh issue list --state open --label design --search "-label:ready"
+   --limit 200`) and, for each tagged one (by `jacobdam`) whose body names an audit record
+   (`docs/audits/NNNN.md`), add `ready` when its group meets this test with that issue itself
+   left out of "no open `design` issue covering it", else say why in a tagged comment on it,
+   unless your newest such comment there already gives that reason. Only a full run does this:
+   a `planner new-issues` rerun skips step 2a, so such an issue waits for the next full Planner
+   run.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it

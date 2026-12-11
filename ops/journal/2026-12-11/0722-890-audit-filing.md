@@ -1,0 +1,9 @@
+## 07:22 UTC #890 Audit filing text says ADR 0030 (PR #1378)
+- Session: worker ready #890
+- Picked: i because 2 of the newest 12 work records are Ops (a share of 1 in 4), so Ops was due; no ops-sev:high issue was ready, so the lowest-numbered ops-tier:1 issue (`cargo xtask status` a minute earlier showed `worker ready #1027`; #1377's merge in between changed the count)
+- Did: ops/tick/audit.md gains Filing (ADR 0030 invariant 1: one issue per change or the audit PR, the findings-to-issues map, the security exception; every security finding's issue keeps its ADR 0009 `sev:*` label and milestone) and Groups (invariant 2: Main findings by issues, a `design` issue without `ready`, naming its record, only for a group meeting planner.md step 2a's test); weak spots, gaps and dogfood findings are filed the same way; Record names the map and Main findings. AUTOMATION.md §10 gains one item; ADR 0011's Status gains the ADR 0030 amendment note. Round 1 (R1.1) found that ADR 0030's "the Planner gates it" had no Planner text, so an audit's design issue would never be picked: ops/tick/planner.md's opening now excepts it and step 2a lists unready `design` issues in any milestone and readies an audit's one when its group meets the test with itself left out (rounds 2 and 3 refined that). Removed the merged #816 worktree (the brief's note).
+- Result: PR #1378 (strict lane) has `ai-review` success on this record commit, and auto-merge is on. `cargo xtask check-instructions` ok; text only, no code.
+- Cost: about 35% of context; review rounds 4/4; regraded 0, overturned 0; deferred: #1379 (R4.1 minor, R4.2 nit)
+- Codex: skipped (no `crates/` or `tools/` change); B/M/m/n = 0/3/6/3 (subagent); unique confirmed: none; Opus-only: R1.1, R2.1, R2.2 (planner.md step 2a's side of ADR 0030, fixed in 89fab871 and 08dd6c4a); disputed: 0
+- Lesson: one, in ops/lessons/pending/2026-12-11-0722-890-audit-filing.md (design)
+- Ignored: none
