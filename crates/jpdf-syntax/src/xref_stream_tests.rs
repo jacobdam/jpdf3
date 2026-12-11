@@ -1130,7 +1130,7 @@ fn the_entries_read_notes_the_keys_it_reads_repeated() {
         let data = Data {
             bytes: crate::input::Input::from(&raw),
             body: 0..raw.len(),
-            length_spans: true,
+            length_spans: false,
         };
         read_entries(data, &d, 0, &limits, &budget, &mut entries, &mut total)
             .unwrap_or_else(|e| panic!("{dict}: {e}"));
