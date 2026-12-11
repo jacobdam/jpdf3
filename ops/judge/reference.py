@@ -43,12 +43,18 @@ def tool_versions() -> dict:
             "qpdf": first_line(["qpdf", "--version"]), "pdfsig": first_line(["pdfsig", "-v"])}
 
 
+# Every reference tool call gets the limit jpdf-cli gets for the same page (run_untrusted.py):
+# a reference that takes longer than the CLI may isn't one the CLI can be graded against, and
+# three pdf.js files that time out the renderers set the job's wall time (ops/proposals/reference-overlap.md).
+REF_TIMEOUT_S = C.TIMEOUT_RENDER_S
+
+
 def ref_file(blob: str, pdf: Path, out: Path) -> dict:
     rec: dict = {"qpdf_opens": False, "encrypted": False, "npages": None, "pages": {}}
-    chk = C.run_tool(["qpdf", "--check", str(pdf)], 120)
+    chk = C.run_tool(["qpdf", "--check", str(pdf)], REF_TIMEOUT_S)
     rec["qpdf_opens"] = chk.returncode in (0, 3)
-    rec["encrypted"] = C.run_tool(["qpdf", "--is-encrypted", str(pdf)], 30).returncode == 0
-    np_ = C.run_tool(["qpdf", "--show-npages", str(pdf)], 60)
+    rec["encrypted"] = C.run_tool(["qpdf", "--is-encrypted", str(pdf)], REF_TIMEOUT_S).returncode == 0
+    np_ = C.run_tool(["qpdf", "--show-npages", str(pdf)], REF_TIMEOUT_S)
     if np_.returncode in (0, 3):
         try:
             rec["npages"] = int(np_.stdout.decode().strip().splitlines()[0])
@@ -61,14 +67,19 @@ def ref_file(blob: str, pdf: Path, out: Path) -> dict:
         pp = out / "png" / f"{blob}_{p}_pp.png"
         tx = out / "txt" / f"{blob}_{p}.txt"
         t0 = time.monotonic()
-        r1 = C.run_tool(["mutool", "draw", "-q", "-r", str(C.RENDER_DPI), "-o", str(mu), str(pdf), str(p)], 60)
+        r1 = C.run_tool(["mutool", "draw", "-q", "-r", str(C.RENDER_DPI), "-o", str(mu), str(pdf), str(p)],
+                        REF_TIMEOUT_S)
         mu_ms = int((time.monotonic() - t0) * 1000)
-        r2 = C.run_tool(["pdftoppm", "-q", "-r", str(C.RENDER_DPI), "-f", str(p), "-l", str(p),
-                         "-png", "-singlefile", str(pdf), str(pp.with_suffix(""))], 60)
-        r3 = C.run_tool(["pdftotext", "-q", "-enc", "UTF-8", "-f", str(p), "-l", str(p), str(pdf), str(tx)], 120)
+        mu_ok = r1.returncode == 0 and mu.exists()
+        # Poppler's render only decides consensus, which needs MuPDF's too: without it, skip it.
+        pp_ok = mu_ok and C.run_tool(["pdftoppm", "-q", "-r", str(C.RENDER_DPI), "-f", str(p), "-l", str(p),
+                                      "-png", "-singlefile", str(pdf), str(pp.with_suffix(""))],
+                                     REF_TIMEOUT_S).returncode == 0 and pp.exists()
+        r3 = C.run_tool(["pdftotext", "-q", "-enc", "UTF-8", "-f", str(p), "-l", str(p), str(pdf), str(tx)],
+                        REF_TIMEOUT_S)
         page: dict = {"mu_ms": mu_ms}
-        page["mu"] = mu.name if r1.returncode == 0 and mu.exists() else None
-        page["pp"] = pp.name if r2.returncode == 0 and pp.exists() else None
+        page["mu"] = mu.name if mu_ok else None
+        page["pp"] = pp.name if pp_ok else None
         page["text"] = tx.name if r3.returncode == 0 and tx.exists() else None
         if page["mu"] and page["pp"]:
             d = C.diff_fraction(mu, pp)
