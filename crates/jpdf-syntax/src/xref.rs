@@ -277,6 +277,27 @@ pub(crate) fn chain_with_cancel(data: &[u8], limits: &Limits, cancel: Cancel) {
     );
 }
 
+/// The chain read alone, as `parse` reads it, with `decoder` (the seam's tests).
+#[cfg(test)]
+pub(crate) fn chain_with_decoder(
+    data: &[u8],
+    limits: &Limits,
+    decoder: &dyn StreamDecoder,
+) -> Result<(), SyntaxError> {
+    let budget = LexBudget::new(data.len(), limits);
+    let mut cause = RebuildCause::NoStartxref;
+    XrefDocument::read_chain(
+        data.into(),
+        limits,
+        Mode::Refuse,
+        &budget,
+        &mut cause,
+        &mut false,
+        decoder,
+    )
+    .map(|_| ())
+}
+
 /// The bytes and objects the chain read alone charged to a fresh budget before it answered,
 /// as `parse` reads it.
 #[cfg(test)]
@@ -963,6 +984,12 @@ impl XrefDocument {
     #[cfg(test)]
     pub(crate) fn objstm_cost(&self, stream: u32) -> Option<u64> {
         self.state.table(stream).map(|t| t.retained_cost())
+    }
+
+    /// What the document's decode budget has left (tests: ADR 0049 point 2).
+    #[cfg(test)]
+    pub(crate) fn decode_remaining(&self) -> u64 {
+        self.state.budget().decode().remaining()
     }
 
     /// Objects built so far, against `max_objects_per_job` (tests).

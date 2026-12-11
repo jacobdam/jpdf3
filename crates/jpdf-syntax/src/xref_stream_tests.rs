@@ -8,7 +8,7 @@ use crate::{
     Limits, ObjRef, Object, Opened, Recovery, SyntaxError, Tolerance, Tolerances, XrefDocument,
 };
 
-const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
+pub(crate) const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
 const NONE: Tolerances = Tolerances::NONE;
 const ENTRIES: SyntaxError = SyntaxError::LimitExceeded("cross-reference entries");
 const SECTIONS: SyntaxError = SyntaxError::LimitExceeded("cross-reference sections");
@@ -22,7 +22,7 @@ const WIDE: SyntaxError = SyntaxError::Unsupported("object stream index past 655
 /// Where an entry offset past `u32` is kept (`u32::MAX`, past the end of every file here).
 const MAX_OFFSET: usize = 4_294_967_295;
 
-fn obj(num: u32) -> ObjRef {
+pub(crate) fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
 }
 
@@ -35,12 +35,12 @@ fn u(n: usize) -> u64 {
 }
 
 /// A big-endian field of `width` bytes.
-fn field(value: u64, width: usize) -> Vec<u8> {
+pub(crate) fn field(value: u64, width: usize) -> Vec<u8> {
     value.to_be_bytes()[8usize.checked_sub(width).unwrap()..].to_vec()
 }
 
 /// Records of `/W [1 4 1]`: (type, field 2, field 3).
-fn recs(rows: &[(u8, usize, u8)]) -> Vec<u8> {
+pub(crate) fn recs(rows: &[(u8, usize, u8)]) -> Vec<u8> {
     let mut d = Vec::new();
     for (kind, f2, f3) in rows {
         d.push(*kind);
@@ -51,7 +51,7 @@ fn recs(rows: &[(u8, usize, u8)]) -> Vec<u8> {
 }
 
 /// Writes `N 0 obj` + `body` + `endobj` at the end of `out`; returns its offset.
-fn put(out: &mut Vec<u8>, num: usize, body: &[u8]) -> usize {
+pub(crate) fn put(out: &mut Vec<u8>, num: usize, body: &[u8]) -> usize {
     let at = out.len();
     out.extend(format!("{num} 0 obj\n").as_bytes());
     out.extend(body);
@@ -61,7 +61,7 @@ fn put(out: &mut Vec<u8>, num: usize, body: &[u8]) -> usize {
 
 /// Writes the cross-reference stream object `num` with dictionary entries `dict` (`/Type /XRef`
 /// added, and `/Length` unless `dict` has one) and `data`; returns its offset.
-fn put_stream(out: &mut Vec<u8>, num: usize, dict: &str, data: &[u8]) -> usize {
+pub(crate) fn put_stream(out: &mut Vec<u8>, num: usize, dict: &str, data: &[u8]) -> usize {
     let at = out.len();
     let length = if dict.contains("/Length") {
         String::new()
@@ -74,13 +74,13 @@ fn put_stream(out: &mut Vec<u8>, num: usize, dict: &str, data: &[u8]) -> usize {
     at
 }
 
-fn tail(out: &mut Vec<u8>, at: usize) {
+pub(crate) fn tail(out: &mut Vec<u8>, at: usize) {
     out.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
 }
 
 /// A table section: objects `first`.. in use at `offsets` (with `first` 0, a free object 0
 /// before them), then the subsections `more`, then `trailer`; returns its offset.
-fn put_table(
+pub(crate) fn put_table(
     out: &mut Vec<u8>,
     first: usize,
     offsets: &[usize],
@@ -103,7 +103,11 @@ fn put_table(
 
 /// `%PDF-1.7`, objects 1.. (`bodies`), then the cross-reference stream (the next number) with
 /// `dict` and the data `data` builds from the objects' offsets and its own.
-fn stream_file(bodies: &[&[u8]], dict: &str, data: impl Fn(&[usize], usize) -> Vec<u8>) -> Vec<u8> {
+pub(crate) fn stream_file(
+    bodies: &[&[u8]],
+    dict: &str,
+    data: impl Fn(&[usize], usize) -> Vec<u8>,
+) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let offsets: Vec<usize> = (1..)
         .zip(bodies)
@@ -117,7 +121,7 @@ fn stream_file(bodies: &[&[u8]], dict: &str, data: impl Fn(&[usize], usize) -> V
 }
 
 /// The usual records: object 0 free, each object in use, then the stream itself.
-fn records(offsets: &[usize], at: usize) -> Vec<u8> {
+pub(crate) fn records(offsets: &[usize], at: usize) -> Vec<u8> {
     let mut d = recs(&[(0, 0, 255)]);
     for o in offsets.iter().chain([&at]) {
         d.extend(recs(&[(1, *o, 0)]));
@@ -126,7 +130,7 @@ fn records(offsets: &[usize], at: usize) -> Vec<u8> {
 }
 
 /// A file of `bodies` whose one section is a stream of the usual records with `dict`.
-fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
+pub(crate) fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
     stream_file(bodies, dict, records)
 }
 
@@ -165,7 +169,7 @@ fn string(s: &str) -> Result<Object, SyntaxError> {
 }
 
 /// Where the stream object starts in `data` (the last `N 0 obj` whose dictionary is `/XRef`).
-fn stream_at(data: &[u8]) -> usize {
+pub(crate) fn stream_at(data: &[u8]) -> usize {
     let dict = data
         .windows(14)
         .rposition(|w| w == b"<< /Type /XRef")
