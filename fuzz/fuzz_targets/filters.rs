@@ -4,15 +4,16 @@
 //! times: `/EarlyChange` 1 and 0, and with the predictor the first four bytes pick,
 //! `jpdf_testgen::PredictorCase::from_fuzz_bytes`), and read as
 //! `jpdf_testgen::deflate_from_fuzz_ops` operations in a zlib wrapper, a stream decoded by
-//! FlateDecode alone and with that predictor; each twice: under a 1 MiB output cap, and under a cap of 0 to 65,535 bytes that bytes 1 and 2
-//! give (not stream bytes, so any cap goes with any stream), which a RunLength or `z` bomb from
-//! a 4 KiB input passes (up to 256 KiB; an LZW bomb, one more byte per code, reaches the 1 MiB
-//! cap too) and which can cut a stream at any output byte. The two
-//! results must agree: the same bytes when the uncapped output fits, the per-stream limit when
-//! it doesn't (with a predictor, LZWDecode's output before it counts too, since it can be the
-//! larger), and the same error (or the limit, if the cap comes first) when the stream is
-//! refused. A returned buffer over its cap, or with spare capacity when a stage of this crate
-//! allocated it (FlateDecode's own buffer is the backend's, 4 KiB at least), is a crash. The
+//! FlateDecode alone and with that predictor; each twice: under a 1 MiB output cap, and under a
+//! cap of 0 to 65,535 bytes that bytes 1 and 2 give (not stream bytes, so any cap goes with any
+//! stream), which a RunLength or `z` bomb from a 4 KiB input passes (up to 256 KiB; an LZW
+//! bomb, one more byte per code, reaches the 1 MiB cap too) and which can cut a stream at any
+//! output byte. The two results must agree: the same bytes when the uncapped output fits, the
+//! per-stream limit when it doesn't (with a predictor, the decoder's output before it counts
+//! too, since it can be the larger), and the same error (or the limit, if the cap comes first)
+//! when the stream is refused. A returned buffer over its cap, or with spare capacity when a
+//! `jpdf_filters` stage allocated it (FlateDecode's own buffer is the backend's, whose first
+//! buffer is 4 KiB when the cap allows), is a crash. The
 //! operations' stream is decoded a third time under the 1 MiB cap with a document budget of
 //! that small cap: the same bytes when they fit, charged their length to the budget, else the
 //! document limit with the budget spent.
@@ -168,7 +169,7 @@ fn run(filters: &[&str], parms: Option<&Dict>, input: &[u8], cap: usize) -> Deco
     assert!(out.rest.stages().is_empty(), "no image filter here");
     let data = out.data.into_owned();
     assert!(data.capacity() <= cap, "output over the cap");
-    // A predictor's buffer is this crate's, allocated exactly; FlateDecode's is the backend's.
+    // A predictor's buffer is `jpdf_filters`', allocated exactly; FlateDecode's is the backend's.
     let predicted = parms.is_some_and(|p| p.0.iter().any(|(k, _)| k == b"Predictor"));
     if filters.last() != Some(&FLATE) || predicted {
         assert_eq!(data.len(), data.capacity(), "spare capacity");

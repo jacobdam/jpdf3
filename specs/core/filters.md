@@ -7,7 +7,7 @@ filters, Table 6), §7.4.2 (ASCIIHexDecode), §7.4.3 (ASCII85Decode), §7.4.4.2 
 (RunLengthDecode), §8.9.7 (the inline-image abbreviations, Table 92)
 Journeys: none directly (no UI); every journey that shows page content needs it (content
 streams, fonts and images are filtered)
-Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; their fuzz parts #986, #996, #1005);
+Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; fuzz parts #986, #996, #1005);
 ASCIIHexDecode's missing `>` is #985 (part 1 of 3); ASCII85Decode's lenient readings are #1323,
 RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324; LZWDecode's were measured
 in #997 (part 1 of 3: none admitted), the predictors' are #1336 and Table 8's entries' #1337
