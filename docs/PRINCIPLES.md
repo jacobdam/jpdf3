@@ -524,13 +524,17 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   colour family, a font program, a filter, a text rendering mode, a backend `Unsupported`) is
   drawn as a placeholder over its device-space bounds, clipped by the current clip, and counted
   in the render's report by its `UnsupportedKind`; no item is dropped or approximated without a
-  report, except a non-embedded standard 14 font drawn in the bundled fallback font at its
-  `/Widths`, which is reported as a substitution; a `LimitExceeded` fails the render, never
-  becomes a placeholder. These interfaces have their final shape, and an implementation added
-  later adds a variant, a case or a message kind without changing an existing caller or frame
-  layout: `jpdf_content::DisplayItem`, `jpdf_color::ColorSpace` and `Paint`, `jpdf-font`'s font
-  model and its widths function, `UnsupportedKind`, the `StreamDecoder` kind enum (P34), the
-  backend traits, and the protocol v0 message kinds. Every frame a host sends is decoded by the
+  report (a substitution, such as a non-embedded standard 14 font drawn in the bundled fallback
+  font at its `/Widths`, and a bracket M1 doesn't implement count their own kinds); a limit on
+  one item's input makes that item a placeholder, and a limit on the page or the job (the raster
+  work budget included) fails the render. These interfaces have their final shape, and an
+  implementation added later adds a variant, a case, a defaulted method or a message kind
+  without changing an existing signature, variant's fields or frame layout (the exhaustive
+  matches over an enum gain an arm in the same PR): `jpdf_content::DisplayItem`,
+  `jpdf_color::ColorSpace` and `Paint`, `jpdf-font`'s font model and its widths function, the
+  `StreamDecoder` kind enum (P34), the backend traits, and the protocol v0 message kinds (a kind
+  needed in another shape is superseded by a new kind). `UnsupportedKind` is the report's
+  vocabulary: a kind is retired when implemented, and its wire code is never reused. Every frame a host sends is decoded by the
   engine as hostile input under a bound; a frame that fails validation gets a typed `Error` and
   leaves every state unchanged. The Rust, TypeScript and Swift codecs decode and encode every
   golden vector identically, and every message kind has one.
@@ -538,19 +542,21 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** nothing yet. ADR 0051 tasks 3, 6 and 14 add the types (every item kind, the
   per-item `Drawn` or `Placeholder` return folded into the report, exhaustive matches), tasks 8
   and 11 the exact `Unsupported` lists of the backend conformance runs, task 19 the Rust vector
-  test and tasks 25 and 28 the TypeScript and Swift ones (each with an "every kind has a vector"
-  test), tasks 9, 13, 17 and 21 the fuzz targets, tasks 32 and 33 J-FA-01; reviewer vigilance for
-  what they don't see.
+  test and tasks 35 and 36 the TypeScript and Swift ones (each with an "every kind has a vector"
+  test), task 11 `Rasterizer::supports` and its conformance case, task 14 the raster work
+  budget, tasks 9, 13, 17 and 21 the fuzz targets, tasks 32 and 33 J-FA-01; reviewer vigilance
+  for what they don't see.
 - **Reviewers check:** a new path that can't draw something returns `Placeholder` with an
-  `UnsupportedKind`, never an empty draw, an approximation or an error for the whole page (a
-  limit aside); a placeholder's bounds are the item's own; a `match` over `DisplayItem`,
-  `ColorSpace` or the message kinds has no `_` arm; a change adds a variant or kind and changes no
-  existing one's fields or layout; a backend's `Unsupported` list only shrinks; a protocol change
-  edits `specs/core/protocol-v0.md`, the three codecs and the vectors in one PR; a host does no
-  geometry beyond dividing pixels by the scale it asked for, and parses no PDF bytes
-  (CONSTITUTION 6); no new cache bypasses `read(key)` (P31); `jpdf-cli render` stays exit 3 until
+  `UnsupportedKind`, never an empty draw, an unreported approximation or an error for the whole
+  page (a page or job limit aside); a placeholder's bounds are the item's own; the renderer asks
+  `Rasterizer::supports` before it builds the list; a `match` over `DisplayItem`, `ColorSpace` or
+  the message kinds has no `_` arm; a change adds a variant or kind and changes no existing
+  one's fields or layout; a backend's `Unsupported` list only shrinks; a protocol change edits
+  `specs/core/protocol-v0.md`, the three codecs and the vectors in one PR; a host's geometry is
+  the layout of its own page images, pointer pixels divided by its scale and the live drag
+  outline, and a host parses no PDF bytes (CONSTITUTION 6); no new cache bypasses `read(key)` (P31); `jpdf-cli render` stays exit 3 until
   a PR shows the smoke corpus rendering under its time limit with no crash.
 - **Paths:** `crates/jpdf-content/`, `crates/jpdf-color/`, `crates/jpdf-font/`,
   `crates/jpdf-render/`, `crates/jpdf-annot/`, `crates/jpdf-cos/`, `crates/jpdf-backends/`,
-  `crates/jpdf-engine/`, `tools/jpdf-cli/`, `bindings/`, `apps/web/`, `apps/macos/`,
-  `specs/core/`.
+  `crates/jpdf-engine/`, `crates/jpdf-traits/`, `crates/jpdf-syntax/`, `tools/jpdf-cli/`,
+  `bindings/`, `apps/web/`, `apps/macos/`, `specs/core/`.
