@@ -202,3 +202,32 @@ fn a_spent_budget_wins_over_the_signal() {
         Err(SyntaxError::LimitExceeded("objects per job"))
     );
 }
+
+/// The checks of one parse of `src`, a slice (one run, no chunk boundary to stop a span), with
+/// a signal that never fires.
+fn checks_of_slice(src: &[u8]) -> usize {
+    let limits = Limits::default();
+    let mut budget = LexBudget::new(src.len(), &limits);
+    let (signal, cancel) = fires_at(usize::MAX);
+    budget.set_cancel(cancel);
+    let parsed = crate::lexer::Parser::new(src, 0, &limits, &budget).parse_object();
+    assert!(parsed.is_ok(), "{parsed:?}");
+    signal.checks.load(SeqCst)
+}
+
+/// #1456: a literal string's plain bytes are copied a span of at most 64 KiB (`PLAIN_SPAN`)
+/// at a time, and each span is checked, so the cancel signal (and the memory checkpoint with
+/// it) runs at least once per 64 KiB of a plain run, also on a slice input, where the run held
+/// is the whole slice: `n` plain bytes take `ceil(n / 65 536)` spans, one check each, so
+/// against a 1-byte string a string of `n` bytes takes `ceil(n / 65 536) − 1` more checks. A
+/// span of 65 537 bytes or more fails at 65 537 and 196 609.
+#[test]
+fn a_plain_run_is_checked_once_per_64_kib_span() {
+    let plain = |n: usize| [&b"("[..], &vec![b'p'; n], b")"].concat();
+    let one = checks_of_slice(&plain(1));
+    for n in "65536 65537 131072 196608 196609".split(' ') {
+        let n: usize = n.parse().expect("a number");
+        let extra = checks_of_slice(&plain(n)) - one;
+        assert_eq!(extra, n.div_ceil(64 * 1024) - 1, "{n}");
+    }
+}

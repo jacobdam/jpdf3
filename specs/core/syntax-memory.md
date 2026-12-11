@@ -188,7 +188,8 @@ One checkpoint per lexed byte, and per span of a literal string's plain bytes: a
 and an atomic load when a gauge is installed, a `OnceLock` read otherwise. With the lexing
 budget's check (its trace event, cancel signal and refusal) it took about 10 ns a byte, so
 `re-resolve` (specs/tooling/limits.md, about 1164 MiB of strings lexed) ran 12.8 s on the Mac
-mini; in spans of up to 64 KiB, 0.9 s, with every limits case's counted peak the same (#1456).
+mini; in spans of up to 64 KiB, 0.9 s, with every limits case's counted peak within 4 bytes of
+main's, the length main's longer `--out` path added (#1456).
 No allocation is added except the trailer keys' exact copies (at most 2 of 4 bytes) in place
 of `shrink_to_fit`.
 
@@ -201,8 +202,13 @@ of `shrink_to_fit`.
   `\n`, hexadecimal string, name, whitespace, a regular run of zeros, comment, array items,
   dictionary entries, xref rows) give at least 2000 more gauge reads, though the buffers grow
   only about 11 more times; 20 × 64 KiB more plain bytes in a literal string give at least 20
-  more (one per span, #1456); 60 more zeros in the generation of `1 <generation> R` (the
-  reference look-ahead) give at least 60 more.
+  more (#1456; through `FileBytes` a span also ends at each 64 KiB chunk and the doublings read
+  the gauge, so this doesn't pin `PLAIN_SPAN`); 60 more zeros in the generation of
+  `1 <generation> R` (the reference look-ahead) give at least 60 more.
+- `cancel_tests::a_plain_run_is_checked_once_per_64_kib_span` (#1456): on a slice input (one
+  run, no chunk boundary), a plain string of 65 536, 65 537, 131 072, 196 608 and 196 609 bytes
+  takes `ceil(n / 65 536) − 1` more checks than one of 1 byte; `PLAIN_SPAN` at 65 535, 65 537 or
+  `usize::MAX` fails it.
 - In `boundary_tests.rs` (#1456), each passing on the per-byte loop before the spans too:
   `lexing_budget_stops_a_long_string_at_the_byte_loops_count` (a 140 000-byte string at
   budgets around 65 536 and 131 072 and at its end: `bytes lexed per job` after `max + 1`
