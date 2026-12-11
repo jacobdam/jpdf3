@@ -41,12 +41,14 @@ fixed block). The other families are built from them (`base(name)`):
   type 3, a stored block whose NLEN is not LEN's complement, a fixed-code literal/length code
   286 or a distance code 30, a distance one past the start, a dynamic block whose code-length
   code is over-subscribed, a complete dynamic block whose first length is a repeat) or valid (a
-  distance exactly at the start, the same dynamic block with an explicit first length), then
-  the Adler-32 of the bytes before the final block, with `a` and the copy for the distance rows
-  and `a` for the complete dynamic blocks: 45 inputs.
+  distance exactly at the start, the same dynamic block with an explicit first length, or with
+  an explicit 0 and a 16 that repeats it), then the Adler-32 of the bytes the final block would
+  leave: the prefix, then `a` and the copy for `near`, `a` for the complete dynamic blocks,
+  `abcde` for `nlen`: 50 inputs.
 - `flate-window` (payload `stored`): the `near` rows with the header `08` and its FLG: CINFO 0,
   a 256-byte window (RFC 1950 §2.2), so the rows with a prefix of 256 and 300 bytes use a
-  distance past the window: 5 inputs.
+  distance past the window: 5 inputs. zlib doesn't check a distance against the window, so the
+  `iso` cell of those two is `x` by construction (`PAST_WINDOW`).
 - `flate-form`: `text` complete, cut at half, with no trailer, with half a trailer, with a bad
   Adler-32, with a byte after it, as raw deflate, and empty, in each form 1 to 6: 48 inputs.
 
@@ -84,12 +86,19 @@ FORMS = [
 ]
 PREFIXES = [None, 1, 255, 256, 300]
 INVALID = ["btype3", "nlen", "code286", "dist30", "far", "clen-over", "clen-repeat", "clen-first",
-           "near"]
-# The code-length code of `clen-repeat` and `clen-first` (RFC 1951 §3.2.7): HCLEN order, then
-# symbol 1 of length 1 (code 0), 16 and 18 of length 2 (codes 10 and 11).
+           "clen-sixteen", "near"]
+# The code-length codes of the complete dynamic blocks (RFC 1951 §3.2.7), in HCLEN order:
+# (code, bits) per symbol. `clen-repeat` and `clen-first`: symbol 1 of length 1 (code 0), 16 and
+# 18 of length 2 (codes 10 and 11); `clen-sixteen`: 0, 1, 16 and 18 of length 2 (00 to 11).
 CLEN_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1]
-CLEN_LENGTHS = {1: 1, 16: 2, 18: 2}
 CLEN_CODES = {1: (0, 1), 16: (2, 2), 18: (3, 2)}
+CLEN_SIXTEEN = {0: (0, 2), 1: (1, 2), 16: (2, 2), 18: (3, 2)}
+# The (symbol, extra value, extra bits) that write the 97 zero lengths before `a`.
+CLEN_LEADS = {
+    "clen-first": [(18, 97 - 11, 7)],
+    "clen-repeat": [(16, 0, 2), (18, 94 - 11, 7)],
+    "clen-sixteen": [(0, 0, 0), (16, 0, 2), (18, 93 - 11, 7)],
+}
 
 MUTOOL_JS = """var doc = Document.openDocument(scriptArgs[0]);
 var n = doc.countObjects();
@@ -227,6 +236,7 @@ def invalid(k, kind):
         w.value(0, 16)
         for b in b"abcde":
             w.value(b, 8)
+        decoded = prefix + b"abcde"
     elif kind in ("code286", "dist30", "far", "near"):
         w.value(1, 2)
         fixed_lit(w, 0x61)
@@ -258,13 +268,15 @@ def invalid(k, kind):
             # one distance length 1. `clen-first` writes the 97 zeros before `a` as an 18 (97
             # zeros); `clen-repeat` starts with a 16 (repeat the previous length 3 times), which
             # has no previous length, then an 18 of 94 zeros: a decoder that read the 16 as
-            # three zeros would finish the block as `clen-first` does.
+            # three zeros would finish the block as `clen-first` does. `clen-sixteen` writes a
+            # 0, then a 16 that repeats it 3 times, then an 18 of 93 zeros.
+            codes = CLEN_SIXTEEN if kind == "clen-sixteen" else CLEN_CODES
             w.value(len(CLEN_ORDER) - 4, 4)
             for sym in CLEN_ORDER:
-                w.value(CLEN_LENGTHS.get(sym, 0), 3)
-            lead = [(18, 97 - 11, 7)] if kind == "clen-first" else [(16, 0, 2), (18, 94 - 11, 7)]
-            for sym, extra, n in lead + [(1, 0, 0), (18, 127, 7), (18, 9, 7), (1, 0, 0), (1, 0, 0)]:
-                w.code(*CLEN_CODES[sym])
+                w.value(codes[sym][1] if sym in codes else 0, 3)
+            rest = [(1, 0, 0), (18, 127, 7), (18, 9, 7), (1, 0, 0), (1, 0, 0)]
+            for sym, extra, n in CLEN_LEADS[kind] + rest:
+                w.code(*codes[sym])
                 w.value(extra, n)
             w.code(0, 1)  # `a`
             w.code(1, 1)  # 256, the end of the block
@@ -336,7 +348,10 @@ def inputs():
             yield "flate-invalid", 0, "stored", invalid(k, kind)
     for k in PREFIXES:
         near = invalid(k, "near")
-        yield "flate-window", 0, "stored", bytes([0x08, right_flg(0x08)]) + near[2:]
+        data = bytes([0x08, right_flg(0x08)]) + near[2:]
+        if k is not None and k + 1 > 256:
+            PAST_WINDOW.add(data)
+        yield "flate-window", 0, "stored", data
     for form in range(1, len(FORMS)):
         for shape in shapes(text):
             yield "flate-form", form, "text", shape
@@ -429,6 +444,11 @@ def read(rows, scratch, script, name):
     return list(zip(qpdf(rows, path), mutool(rows, path, script)))
 
 
+# The `flate-window` inputs whose distance (the prefix's length plus one) is past the 256-byte
+# window their header declares: zlib doesn't check it, so `iso` refuses them by construction.
+PAST_WINDOW = set()
+
+
 def iso_flate(data):
     """§7.4.4's strict reading, by this Python's zlib: the whole zlib stream through its
     checked Adler-32; bytes after it are not read."""
@@ -470,7 +490,7 @@ def main():
           % (version(["qpdf", "--version"]), version(["mutool", "-v"]), zlib.ZLIB_RUNTIME_VERSION, len(rows)))
     print("family\tform\tpayload\tdata\tiso\tqpdf\tmutool")
     for (family, form, payload, data), (q, m) in zip(rows, readings):
-        print("%s\t%d\t%s\t%s\t%s\t%s\t%s" % (family, form, payload, data.hex(), cell(iso_flate(data), payload),
+        print("%s\t%d\t%s\t%s\t%s\t%s\t%s" % (family, form, payload, data.hex(), cell(None if data in PAST_WINDOW else iso_flate(data), payload),
                                               cell(q, payload), cell(m, payload)))
     shutil.rmtree(scratch)
 
