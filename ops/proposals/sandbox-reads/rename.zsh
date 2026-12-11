@@ -13,14 +13,15 @@ probe() {
   local last=$(print -r -- "$out" | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-100)
   print -r -- "PROBE $name | rc=$rc | err: ${err:-} | last: ${last:-}"
 }
+refs() { local b; for b; do git rev-parse -q --verify refs/heads/$b >/dev/null && print -n "$b:yes " || print -n "$b:no "; done; }
 MAIN=${$(git rev-parse --path-format=absolute --git-common-dir):h}
 print "== the session's own worktree"
 probe wt-branch 'git branch --show-current'
 probe wt-base 'h=$(git rev-parse HEAD); [ $h = $(git rev-parse main) ] && echo base-main; [ $h = $(git rev-parse origin/main) ] && echo base-origin-main'
 probe fetch 'git fetch -q origin && echo fetch-ok'
-probe branch-rename 'git branch -m t/1-rename && git branch --show-current'
+probe branch-rename 'git branch -m t/1-rename; echo "rc=$? head=$(git branch --show-current) $(refs worktree-w t/1-rename)"'
 probe switch-create 'git switch -q -c t/2-switch && git branch --show-current'
-probe switch-track 'git switch -q -c t/3-track origin/main; git branch --show-current'
+probe switch-track 'git switch -q -c t/3-track origin/main; echo "rc=$? head=$(git branch --show-current) $(refs t/3-track)"'
 probe switch-no-track 'git switch -q -c t/4-no-track --no-track origin/main && git branch --show-current'
 probe commit 'git -c user.name=p -c user.email=p@example.invalid commit -q --allow-empty -m probe && echo commit-ok'
 probe config-upstream 'git config branch.t/2-switch.remote origin && echo config-ok'

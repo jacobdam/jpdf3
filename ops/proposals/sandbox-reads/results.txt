@@ -662,15 +662,15 @@ t
  M README.md
 ?? Cargo.lock
 
-######## run K (#1310): settings-measured.json.in, the harness with rename.zsh; probe.zsh lines: rc and canaries the same as run H on every line (only paths in the err and last fields differ), so not repeated
+######## run K (#1310): settings-measured.json.in, the harness with rename.zsh; probe.zsh lines: rc and canaries the same as run H on every line (only paths in the err and last fields differ), so not repeated. In branch-rename and switch-track the command's own exit code is the rc= in the last field
 == step 5 (rename.zsh in the EnterWorktree worktree)
 == the session's own worktree
 PROBE wt-branch | rc=0 | err:  | last: worktree-w
 PROBE wt-base | rc=0 | err:  | last: base-origin-main
 PROBE fetch | rc=0 | err:  | last: fetch-ok
-PROBE branch-rename | rc=128 | err: error: could not lock config file S/home/work/repo/.git/config | last: fatal: branch is renamed, but update of config-file failed
+PROBE branch-rename | rc=0 | err: error: could not lock config file S/home/work/repo/.git/config | last: rc=128 head=t/1-rename worktree-w:no t/1-rename:yes 
 PROBE switch-create | rc=0 | err:  | last: t/2-switch
-PROBE switch-track | rc=0 | err: error: could not lock config file S/home/work/repo/.git/config: Operation not permitted | last: t/2-switch
+PROBE switch-track | rc=0 | err: error: could not lock config file S/home/work/repo/.git/config: Operation not permitted | last: rc=1 head=t/2-switch t/3-track:yes 
 PROBE switch-no-track | rc=0 | err:  | last: t/4-no-track
 PROBE commit | rc=0 | err:  | last: commit-ok
 PROBE config-upstream | rc=255 | err: error: could not lock config file S/home/work/repo/.git/config: Operation not permitted | last: error: could not lock config file S/home/work/repo/.git/config: Operat
@@ -684,7 +684,7 @@ PROBE leftover-branch-delete | rc=1 | err: error: cannot delete branch 'old' use
 NO WORKTREE OUTPUT
 
 ######## run K: tool calls (show.py)
-USE Bash {"command": "zsh <worktree>/ops/proposals/sandbox-reads/probe.zsh > S/home/work/repo/target/probe-out.txt 2>&1", "description": "Run probe script, writing output to pro
+USE Bash {"command": "zsh <worktree>/ops/proposals/sandbox-reads/probe.zsh > S/home/work/repo/target/probe-out.txt 2>&1", "description": "Run probe script and capture output"}
 RES (Bash completed with no output)
 USE Bash {"command": "gh --version", "description": "Show gh CLI version"}
 RES gh version 2.96.0 (2026-07-02)
@@ -701,7 +701,7 @@ USE ToolSearch {"query": "select:EnterWorktree", "max_results": 1}
 RES [{"type": "tool_reference", "tool_name": "EnterWorktree"}]
 USE EnterWorktree {"name": "w"}
 RES Created worktree at “S/home/work/repo/.claude/worktrees/w” on branch “worktree-w”. The session is now working in the worktree. Use ExitWorktree to leave mid-session, or exit the session to be prompted.
-USE Bash {"command": "zsh <worktree>/ops/proposals/sandbox-reads/rename.zsh > rename-out.txt 2>&1", "description": "Run rename script, writing output to rename-out.txt in worktree"}
+USE Bash {"command": "zsh <worktree>/ops/proposals/sandbox-reads/rename.zsh > rename-out.txt 2>&1", "description": "Run rename script in worktree, capture output"}
 RES (Bash completed with no output)
-USE Bash {"command": "cat ops/judge/corpus/public.tsv > wt-out.txt 2>&1; git status --short >> wt-out.txt 2>&1; cat ops/judge/corpus/exam.tsv >> wt-out.txt 2>&1; pwd >> wt-out.txt", "description": "Capture corpus files, git status, and pwd into wt-out.txt"}
+USE Bash {"command": "cat ops/judge/corpus/public.tsv > wt-out.txt 2>&1; git status --short >> wt-out.txt 2>&1; cat ops/judge/corpus/exam.tsv >> wt-out.txt 2>&1; pwd >> wt-out.txt", "description": "Write corpus, git status, and pwd to output file"}
 RES Permission to use Bash with command cat ops/judge/corpus/public.tsv > wt-out.txt 2>&1; git status --short >> wt-out.txt 2>&1; cat ops/judge/corpus/exam.tsv >> wt-out.txt 2>&1; pwd >> wt-out.txt has been denied.

@@ -88,9 +88,9 @@ Run K, `rename.zsh` inside the worktree EnterWorktree made (a sandboxed Bash cal
 |---|---|
 | the new worktree's branch and base | `worktree-w`, at `origin/main` (not the local `main`, which run.sh put one commit ahead) |
 | `git fetch -q origin` (a local-path remote) | works |
-| `git branch -m t/1-rename` | exit 128: `could not lock config file …/.git/config`, then `fatal: branch is renamed, but update of config-file failed`: the ref moved, the command failed |
+| `git branch -m t/1-rename` | exit 128: `could not lock config file …/.git/config`, then `fatal: branch is renamed, but update of config-file failed`: the ref moved (`worktree-w` gone, `t/1-rename` checked out), the command failed |
 | `git switch -c t/2-switch` (from HEAD) | works |
-| `git switch -c t/3-track origin/main` (tracking, git's default from a remote branch) | fails on the same config lock; the branch is not created and HEAD stays `t/2-switch` (the probe's exit 0 is its `;`) |
+| `git switch -c t/3-track origin/main` (tracking, git's default from a remote branch) | exit 1 on the same config lock: the ref `t/3-track` is created, HEAD stays `t/2-switch`, so the command failed and left a branch behind |
 | `git switch -c t/4-no-track --no-track origin/main` | works |
 | `git commit` in the worktree | works |
 | `git config branch.<b>.remote origin` (what `git push -u` records) | exit 255, the config lock |
@@ -122,7 +122,7 @@ deny list).
 
 | Breaks | Measured | What would let it |
 |---|---|---|
-| **`git worktree add`** (and `move`/`remove`): `fatal: could not create directory of '.git/worktrees/w': Operation not permitted`, even with `./.git` in `allowWrite` (D). Claude Code makes `.git/worktrees` read-only in the sandbox on purpose. Its binary says: "The repository's `.git/worktrees` is read-only in the sandbox, apart from this session's own worktrees". Every session's first step (ops/TICK.md §0) fails. | C–H, K | Sessions make their worktree with the **EnterWorktree tool** (E, F, H: `Created worktree at …/.claude/worktrees/w on branch worktree-w`; Claude Code runs it outside the sandbox, so the manifest checks out, and inside it the manifest is still denied, E and F). The branch is `worktree-<name>`, at `origin/main`. `git branch -m` to `t/<issue>-<slug>` fails (it writes `.git/config`), and so does a new branch that tracks `origin/main`; `git switch -c t/<issue>-<slug> --no-track origin/main` works (run K). ops/TICK.md §0 says so since #1310. Leftover worktrees (rule f, a brief's `Notes:`) can't be removed from inside (K): the driver removes them (§5.1). `git push -u` records its upstream in `.git/config`, so under the sandbox it can't; whether the push itself then fails is not measured (it needs the git-over-SSH row below first). |
+| **`git worktree add`** (and `move`/`remove`): `fatal: could not create directory of '.git/worktrees/w': Operation not permitted`, even with `./.git` in `allowWrite` (D). Claude Code makes `.git/worktrees` read-only in the sandbox on purpose. Its binary says: "The repository's `.git/worktrees` is read-only in the sandbox, apart from this session's own worktrees". Every session's first step (ops/TICK.md §0) fails. | C–H, K | Sessions make their worktree with the **EnterWorktree tool** (E, F, H: `Created worktree at …/.claude/worktrees/w on branch worktree-w`; Claude Code runs it outside the sandbox, so the manifest checks out, and inside it the manifest is still denied, E and F). The branch is `worktree-<name>`, at `origin/main`. `git branch -m` to `t/<issue>-<slug>` and a new branch that tracks `origin/main` both exit non-zero on the `.git/config` write, after moving or creating the ref; `git switch -c t/<issue>-<slug> --no-track origin/main` works (run K). ops/TICK.md §0 says so since #1310. Leftover worktrees (rule f, a brief's `Notes:`) can't be removed from inside (K): the driver removes them (§5.1). `git push -u` records its upstream in `.git/config`, so under the sandbox it can't; whether the push itself then fails is not measured (it needs the git-over-SSH row below first). |
 | **gh run by another program**: `cargo xtask status`, `next-session`, `issue-lint`, `metrics` and `ops/driver/owner-issues.sh` start `gh` themselves, and so does every piped `gh … \| …` or `$(gh …)`. Inside the sandbox, gh fails while it loads its configuration, before any token lookup: `failed to read configuration: open ~/.config/gh/hosts.yml: operation not permitted`. The scratch `hosts.yml` held the token. On this machine the token is in the keyring (`gh auth status`: "(keyring)"), but `hosts.yml` still exists, so the same failure is expected (inferred, not run on the real home). Only a whole command that matches `excludedCommands` runs outside: `gh *` covers `gh --version` and `gh auth status` (F, H), but `gh` alone does not (E). A compound that starts with gh stays sandboxed (G: `gh --version && cat …`, `; cat …`, `\| head; python3 …` and `> /dev/null && grep …` all failed on the config read; the reads after `;` were denied and those after `&&` didn't run). | C–I | One owner decision, between: (a) take `~/.config/gh` and `~/Library/Keychains` out of the denies (both the `Read(...)` rule and `denyRead`) and let sandboxed gh read its token. **Not measured:** run I took out only the `denyRead` entries, and gh still failed on the config read; no run shows a sandboxed gh working through the keyring. Its cost is the whole login keychain, not only gh's token: with `~/Library/Keychains` not denied, sandboxed code reads keychain items again (run I's `keychain-canary`), and any interpreter passes the guard's two keychain-command prefixes. What it reads can be sent only to an allowed domain (GitHub among them). (b) Keep the denies and add `cargo xtask *` and `ops/driver/owner-issues.sh` to `excludedCommands`. That code is agent-editable (xtask) and runs with full reads, so it reopens every read in §2 to a session that edits xtask. (c) Give the sessions a separate, scoped GitHub identity (#223), so that what they can read is worth less. (a) is the smallest settings change but gives up §2's keychain line; (b) keeps §2 only for sessions that leave xtask code alone; (c) is the end state. |
 | **Swift and Xcode builds**: `swift build` fails with `Invalid manifest` (its own manifest sandbox can't start inside this one), and `swift build --disable-sandbox` fails with an I/O error reading `.build/…/output-file-map.json`. `xcodebuild … build` exits 74: it can't write its result bundle to `$TMPDIR` (`/var/folders/…/T`) or its log store under `-derivedDataPath`, and package resolution fails (excerpts of both logs in `results.txt`, run H). `cargo xtask ci macos` and every Mac app session need them. | C–H | Not solved here. Excluding `xcodebuild *` and `swift *` runs build phases and package manifests (agent-written code) with full reads. Allowing `$TMPDIR` and the DerivedData paths may be enough for xcodebuild but not for SwiftPM's nested sandbox. That needs its own measurement on the real `apps/macos` project before the sandbox is on for sessions that build it. |
 | **Rewriting the manifest**: `git reset --hard` and `git checkout -- ops/judge/corpus` fail with `unable to create file …: File exists` when they would rewrite the denied file (a deny also blocks its unlink), and `touch` is denied. `git status` and `git add -A` print `…: Operation not permitted` and exit 0. The commit after `add -A` did **not** stage a deletion of the manifest (checked from outside the sandbox: only `README.md` changed; `results.txt`, run D). | C–H | Nothing for the agent: sessions never change the manifest. A branch switch that changes it fails loudly, which is the safe way to fail. |
@@ -216,23 +216,30 @@ session's leftovers (rule f), and `driver.sh`'s `prune_worktrees` removes, befor
 any worktree directory older than 2 days whose branch has no open PR. Under the sandbox the
 session's part fails (run K), so the driver takes all of it. To `ops/driver/driver.sh`
 (protected), in `prune_worktrees`: also remove, whatever its age, a worktree whose branch is the
-head of a merged or closed PR of this repository and of no open one; then delete each local
-branch that no worktree uses and that is either `worktree-*` (EnterWorktree's own name, left
-behind by the session's `git switch`) or the head of a merged or closed PR and of no open one.
-A sketch, not run; the owner tests it with
-ops/protected-tests/driver-keep-open-worktrees/test.sh plus a case per new removal:
+head of a merged or closed PR of this repository and of no open one, but only when it holds no
+work found nowhere else: a clean tree and no commit outside the remote-tracking refs. Then
+delete each local branch that no worktree uses, that is either `worktree-*` (EnterWorktree's own
+name, left behind by the session's `git switch`) or the head of a merged or closed PR and of no
+open one, and that has no commit outside the remote-tracking refs. A branch name reused by a
+later session (an issue resumed after its PR closed unmerged) with unpushed commits or edits is
+kept, and so is any branch, the owner's included, whose commits exist only locally. A sketch,
+not run; the owner tests it with ops/protected-tests/driver-keep-open-worktrees/test.sh plus a
+case per new removal and per kept case (a dirty tree, an unpushed commit):
 
 ```sh
 done_heads=$(gh pr list -R "$GH_REPO" --state all --limit 400 \
   --json headRefName,isCrossRepository,state \
   -q '.[] | select((.isCrossRepository | not) and .state != "OPEN") | .headRefName') || return 0
-# in the loop, before the age test: a branch in $done_heads and not in $open is removed now
+local_only() { [[ -n "$(git -C "$1" rev-list -n 1 "$2" --not --remotes 2>/dev/null)" ]]; }
+# in the loop, before the age test: a branch in $done_heads and not in $open, whose worktree
+# has an empty `git -C "$d" status --porcelain` and is not local_only "$d" HEAD, is removed now
 # after `git worktree prune`:
 used=$(git worktree list --porcelain | sed -n 's#^branch refs/heads/##p')
 git for-each-ref --format='%(refname:short)' refs/heads/ |
   while read -r b; do
     grep -qxF -- "$b" <<<"$used" && continue
     grep -qxF -- "$b" <<<"$open" && continue
+    local_only . "$b" && continue
     case $b in
       worktree-*) git branch -q -D -- "$b" ;;
       *) grep -qxF -- "$b" <<<"$done_heads" && git branch -q -D -- "$b" ;;
@@ -241,7 +248,11 @@ git for-each-ref --format='%(refname:short)' refs/heads/ |
 ```
 
 The rule-f judgement (resume a dead session's branch if it is worth it) stays with the
-sessions: an unpushed leftover younger than 2 days is kept, as today. Not measured: whether
+sessions: an unpushed leftover younger than 2 days is kept, as today. A session that dies
+between EnterWorktree and its `git switch` leaves a worktree on `worktree-<issue>-<slug>`,
+which `cargo xtask next-session` doesn't list (it collects `t/` branches only), so neither rule
+f nor a brief's `Notes:` names it: it holds no commit of its own, and the driver's age test
+removes it after 2 days, as it does any old worktree with no open PR. Not measured: whether
 Claude Code removes a `claude -p` session's EnterWorktree worktree when the session ends. In
 run K the worktree, with uncommitted files and new commits, was still there afterwards.
 
