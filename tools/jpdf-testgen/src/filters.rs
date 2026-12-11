@@ -78,14 +78,16 @@ pub fn run_length_encode(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Seeds for `filters`: plain text, a zero group, long runs and a byte ramp, each read raw and
-/// encoded by the template; and three whose raw part (after the 3-byte header) is LZWDecode
-/// data: ISO 32000-2 §7.4.4.2's example, 16,000 bytes that cross every code width and a clear,
-/// and PNG rows (`/Predictor 12`, 3 colors, 8 bits, 10 columns, which the header and the
-/// stream's first byte pick, [`crate::PredictorCase::from_fuzz_bytes`]).
+/// Seeds for `filters`, each read raw and encoded by the template, at most 4096 bytes
+/// (libFuzzer's default length, which a longer seed would raise): plain text, a zero group,
+/// long runs and a byte ramp; and three whose raw part (after the 3-byte header) is LZWDecode
+/// data: ISO 32000-2 §7.4.4.2's example, the encoding of 6000 bytes whose codes take every
+/// width (a clear mid-stream needs more than 4096 bytes of codes; the template makes one from
+/// 4096 varied bytes), and PNG rows (`/Predictor 12`, 3 colors, 8 bits, 10 columns, which the
+/// header and the stream's first byte pick, [`crate::PredictorCase::from_fuzz_bytes`]).
 pub fn filters_seeds() -> Vec<(&'static str, Vec<u8>)> {
     let mut x: u32 = 7;
-    let varied: Vec<u8> = (0..16_000)
+    let varied: Vec<u8> = (0..6000)
         .map(|_| {
             x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
             b"abcdefgh"
@@ -99,7 +101,7 @@ pub fn filters_seeds() -> Vec<(&'static str, Vec<u8>)> {
     let y = (1361u32.wrapping_add(8960).wrapping_sub(0x8000_0000 % 8960)) % 8960;
     let [h0, h1, h2, _] = y.to_le_bytes();
     let case = crate::PredictorCase::from_fuzz_bytes([h0, h1, h2, 0x80]);
-    let rows = case.rows_of(&varied);
+    let rows = case.rows_of(varied.get(..2000).unwrap_or_default());
     vec![
         ("text.bin", b"Hello world, ASCII85 and hex".to_vec()),
         ("zeros.bin", [&[0u8; 9][..], b"ab"].concat()),
@@ -186,6 +188,22 @@ mod tests {
         );
         assert_eq!(png[3], 0x80);
         assert_eq!(get("lzw-iso.bin")[3], 0x80);
-        assert!(get("lzw-widths.bin").len() > 3000);
+        let (widths, stats) = crate::lzw::lzw_codes(&varied_6000(), true, true);
+        assert_eq!(get("lzw-widths.bin").get(3..), Some(&widths[..]));
+        assert_eq!(stats.widths, 0b1_1110_0000_0000, "9 to 12 bits");
+        for (name, bytes) in &seeds {
+            assert!(bytes.len() <= 4096, "{name}: {}", bytes.len());
+        }
+    }
+
+    /// The bytes `lzw-widths.bin` encodes (filters_seeds's generator).
+    fn varied_6000() -> Vec<u8> {
+        let mut x: u32 = 7;
+        (0..6000)
+            .map(|_| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                b"abcdefgh"[usize::try_from(x.wrapping_shr(16) % 8).unwrap_or(0)]
+            })
+            .collect()
     }
 }

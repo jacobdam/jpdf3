@@ -51,12 +51,35 @@ impl Bits {
 /// at the width the decoder reads it with, a clear code whenever the table is full (4096
 /// entries), then the end-of-data code (257).
 pub fn lzw_encode(data: &[u8], early_change: bool) -> Vec<u8> {
+    lzw_codes(data, early_change, true).0
+}
+
+/// [`lzw_encode`] without the end-of-data code: every byte of `data` comes out, then the
+/// decoder finds fewer bits than a code left and refuses the stream.
+pub fn lzw_encode_unended(data: &[u8], early_change: bool) -> Vec<u8> {
+    lzw_codes(data, early_change, false).0
+}
+
+/// What [`lzw_codes`] wrote besides its bytes: each width its codes took (bit `w` set for
+/// `w` bits), and the clear codes after the first.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LzwStats {
+    pub(crate) widths: u16,
+    pub(crate) clears: usize,
+}
+
+/// The encoder: `end` writes the final 257.
+pub(crate) fn lzw_codes(data: &[u8], early_change: bool, end: bool) -> (Vec<u8>, LzwStats) {
     let mut table: HashMap<(u16, u8), u16> = HashMap::new();
     let mut bits = Bits::default();
+    let mut stats = LzwStats::default();
+    let mut clears = 0usize;
     // The encoder's next entry, and the decoder's, one code behind.
     let (mut enc_next, mut dec_next, mut had_prev) = (258u16, 258u16, false);
-    let emit = |bits: &mut Bits, code: u16, dec_next: &mut u16, had_prev: &mut bool| {
-        bits.put(code, width(*dec_next, early_change));
+    let mut emit = |bits: &mut Bits, code: u16, dec_next: &mut u16, had_prev: &mut bool| {
+        let w = width(*dec_next, early_change);
+        stats.widths |= 1u16.wrapping_shl(w);
+        bits.put(code, w);
         if *had_prev && *dec_next < 4096 {
             *dec_next = dec_next.wrapping_add(1);
         }
@@ -79,6 +102,7 @@ pub fn lzw_encode(data: &[u8], early_change: bool) -> Vec<u8> {
             enc_next = enc_next.wrapping_add(1);
         } else {
             bits.put(256, width(dec_next, early_change));
+            clears = clears.wrapping_add(1);
             table.clear();
             (enc_next, dec_next, had_prev) = (258, 258, false);
         }
@@ -87,8 +111,11 @@ pub fn lzw_encode(data: &[u8], early_change: bool) -> Vec<u8> {
     if let Some(c) = cur {
         emit(&mut bits, c, &mut dec_next, &mut had_prev);
     }
-    bits.put(257, width(dec_next, early_change));
-    bits.finish()
+    if end {
+        bits.put(257, width(dec_next, early_change));
+    }
+    stats.clears = clears;
+    (bits.finish(), stats)
 }
 
 /// A predictor's parameters (Table 8): `/Predictor` 2 (TIFF) or 10 to 15 (PNG), `/Colors`,
@@ -314,6 +341,29 @@ mod tests {
         bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
         })
+    }
+
+    /// 4096 bytes of the template's length (a libFuzzer input's default) clear the table
+    /// mid-stream when they vary enough, for both `/EarlyChange` values; without the 257 the
+    /// stream is the same up to its last data code.
+    #[test]
+    fn lzw_clears_within_a_default_fuzz_input() {
+        let mut x: u32 = 1;
+        let data: Vec<u8> = (0..4096)
+            .map(|_| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                x.to_be_bytes()[1]
+            })
+            .collect();
+        for e in [true, false] {
+            let (bytes, stats) = lzw_codes(&data, e, true);
+            assert_eq!(stats.clears, 1, "EarlyChange {e}");
+            assert_eq!(stats.widths, 0b1_1110_0000_0000, "EarlyChange {e}");
+            let unended = lzw_encode_unended(&data, e);
+            assert!(
+                unended.len() < bytes.len() && bytes.starts_with(&unended[..unended.len() - 1])
+            );
+        }
     }
 
     /// ISO 32000-2 §7.4.4.2's example comes out as its codes 256 45 258 258 65 259 66 257.
