@@ -43,10 +43,20 @@ pub trait StreamDecoder: fmt::Debug + Send {
         limits: &Limits,
         budget: &DecodeBudget,
     ) -> Result<Vec<u8>, SyntaxError>;
+
+    /// The error this decoder gives every stream of kind `kind`, whatever its data, if it
+    /// decodes none: the reader returns it before it reads the data, so such a decoder costs no
+    /// chunk, copy or charge (`NoDecoder`: the reader's answer before the seam, given as soon
+    /// as the `/Filter` is read). `None`, the default: the data is read whole and decoded.
+    fn refusal(&self, kind: StreamKind) -> Option<SyntaxError> {
+        let _ = kind;
+        None
+    }
 }
 
 /// The decoder of the tests and tools that read unfiltered streams only (ADR 0049 point 3): it
-/// decodes nothing and charges nothing, and answers by kind the `Unsupported` the reader
+/// decodes nothing, reads nothing and charges nothing ([`StreamDecoder::refusal`]), and answers
+/// by kind the `Unsupported` the reader
 /// returned before the seam (`filtered cross-reference streams`, `filtered object streams`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoDecoder;
@@ -61,13 +71,24 @@ impl StreamDecoder for NoDecoder {
         _limits: &Limits,
         _budget: &DecodeBudget,
     ) -> Result<Vec<u8>, SyntaxError> {
-        Err(match kind {
+        Err(Self::answer(kind))
+    }
+
+    fn refusal(&self, kind: StreamKind) -> Option<SyntaxError> {
+        Some(Self::answer(kind))
+    }
+}
+
+impl NoDecoder {
+    /// Its answer to a stream of kind `kind`.
+    fn answer(kind: StreamKind) -> SyntaxError {
+        match kind {
             StreamKind::XrefStream => xref_stream::FILTERED,
             StreamKind::ObjectStream => objstm::FILTERED,
-        })
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "decode_tests.rs"]
-mod tests;
+pub(crate) mod tests;

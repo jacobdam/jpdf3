@@ -1,7 +1,8 @@
 //! The decoder seam (ADR 0049 task 1, Verification; specs/core/xref.md, Filtered
 //! cross-reference streams): a fake [`StreamDecoder`] that records its arguments and decodes a
-//! `/Filter /Fake` stream as its raw bytes, or fails with a chosen error, through the chain read
-//! at a section offset and at an `/XRefStm`; the document's one decode budget; `NoDecoder`.
+//! `/Filter /Fake` stream by taking a prefix off its raw bytes, or fails with a chosen error,
+//! through the chain read at a section offset and at an `/XRefStm`; the document's one decode
+//! budget; `NoDecoder`.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
@@ -20,7 +21,7 @@ use crate::{
 
 /// What the fake was called with.
 #[derive(Debug, Clone, PartialEq)]
-struct Call {
+pub(crate) struct Call {
     kind: StreamKind,
     /// The dictionary's `/Filter`.
     filter: Option<Object>,
@@ -36,14 +37,14 @@ struct Call {
 /// it; or fails with `fail`, charging `charge` first. A reader that read the raw bytes as the
 /// records would misread every file here.
 #[derive(Debug, Clone)]
-struct Fake {
+pub(crate) struct Fake {
     fail: Option<SyntaxError>,
     charge: usize,
     calls: Arc<Mutex<Vec<Call>>>,
 }
 
 impl Fake {
-    fn identity() -> Self {
+    pub(crate) fn identity() -> Self {
         Self {
             fail: None,
             charge: 0,
@@ -63,11 +64,11 @@ impl Fake {
         Self { charge, ..self }
     }
 
-    fn calls(&self) -> Vec<Call> {
+    pub(crate) fn calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().clone()
     }
 
-    fn boxed(&self) -> Box<dyn StreamDecoder> {
+    pub(crate) fn boxed(&self) -> Box<dyn StreamDecoder> {
         Box::new(self.clone())
     }
 }
@@ -100,9 +101,9 @@ impl StreamDecoder for Fake {
                 offset,
             });
         };
-        let left = usize::try_from(budget.remaining()).unwrap();
-        if decoded.len() > left {
-            budget.charge(left);
+        let left = budget.remaining();
+        if u(decoded.len()) > left {
+            budget.charge(usize::try_from(left).unwrap_or(usize::MAX));
             return Err(PER_JOB);
         }
         budget.charge(decoded.len());
@@ -111,12 +112,12 @@ impl StreamDecoder for Fake {
 }
 
 const PER_JOB: SyntaxError = SyntaxError::LimitExceeded("decoded bytes per job");
-const FAKE: &str = "/Filter /Fake";
+pub(crate) const FAKE: &str = "/Filter /Fake";
 /// What the fake takes off the raw bytes.
 const PREFIX: &[u8] = b"fake:";
 
 /// `data` as the fake's raw bytes when `dict` names it, else as it is.
-fn encode(dict: &str, data: Vec<u8>) -> Vec<u8> {
+pub(crate) fn encode(dict: &str, data: Vec<u8>) -> Vec<u8> {
     if dict.contains("/Fake") {
         [PREFIX, &data].concat()
     } else {
@@ -246,17 +247,31 @@ fn a_filtered_section_decodes_through_the_seam() {
         }]
     );
     assert_eq!(doc.decode_remaining(), u(1000 - data.len()));
+    // `open` hands the decoder and the limits on as `parse` does.
+    let fake = Fake::identity();
+    let Ok(crate::Opened::Plain(doc)) = XrefDocument::open(&file, &l, fake.boxed()) else {
+        panic!("opens plain");
+    };
+    assert_eq!(value(&doc, 2), Some(Object::String(b"two".to_vec())));
+    assert_eq!(doc.decode_remaining(), u(1000 - data.len()));
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls.first().map(|c| (&c.raw, &c.limits)),
+        Some((&encode(FAKE, data.clone()), &l))
+    );
+    let fake = Fake::identity();
     // A `/Filter` array with a stage is filtered too; null and an empty array are not, and
     // are read as before, with no call.
     let (file, _) = single("/Filter [/Fake]");
     assert!(parse_with(&file, &Limits::default(), &fake).is_ok());
-    assert_eq!(fake.calls().len(), 2);
+    assert_eq!(fake.calls().len(), 1);
     for unfiltered in ["", "/Filter null", "/Filter []"] {
         let (file, _) = single(unfiltered);
         let doc = parse_with(&file, &l, &fake).expect("opens");
         assert_eq!(doc.decode_remaining(), 1000, "{unfiltered:?}");
     }
-    assert_eq!(fake.calls().len(), 2);
+    assert_eq!(fake.calls().len(), 1);
 }
 
 /// Bytes after the records of decoded data are malformed (no engine table measured them), as
@@ -321,18 +336,26 @@ fn a_decode_error_at_an_xrefstm_is_ignored_only_when_it_cant_be_read() {
     assert_eq!(fake.calls().len(), 1);
     for e in errors() {
         let fake = Fake::failing(e.clone(), 3);
-        let opened = parse_with(&file, &l, &fake);
+        let open = || {
+            parse_with(&file, &l, &fake)
+                .map(|doc| (value(&doc, 2), doc.recovery(), doc.decode_remaining()))
+        };
+        let opened = open();
         match e {
             SyntaxError::Malformed { .. } | SyntaxError::Unsupported(_) => {
-                let doc = opened.expect("opens");
-                assert_eq!(value(&doc, 2), Some(Object::Null), "{e}");
                 let ignored = Tolerances::NONE.with(Tolerance::XRefStmIgnored);
-                assert_eq!(doc.recovery().tolerances(), ignored, "{e}");
-                assert_eq!(doc.decode_remaining(), l.max_decoded_bytes_per_job - 3);
+                let want = (
+                    Some(Object::Null),
+                    crate::Recovery::with_tolerances(ignored),
+                    l.max_decoded_bytes_per_job - 3,
+                );
+                assert_eq!(opened, Ok(want), "{e}");
             }
-            _ => assert_eq!(opened.map(|_| ()), Err(e.clone())),
+            _ => assert_eq!(opened, Err(e.clone())),
         }
-        assert_eq!(fake.calls().len(), 1, "{e}");
+        // A second open decodes again and answers the same: nothing of the first was kept.
+        assert_eq!(open(), opened, "{e}");
+        assert_eq!(fake.calls().len(), 2, "{e}");
     }
 }
 
@@ -500,4 +523,134 @@ fn the_documents_budget_is_restored_with_the_other_counters() {
     state.budget().decode().charge(4);
     state.begin(Operation::new(3)).unwrap();
     assert_eq!(decode(&state), 90);
+}
+
+/// A starved older stream after a newer one decoded (ADR 0049 point 2; S1.2 of PR #1383): the
+/// first run decodes the newest section, then is `NeedData` at the older one's data, before its
+/// decode. The rerun after the supply starts the budget full again: its two decodes see what an
+/// open with every chunk sees, and it opens at the exact sum of their charges and fails one
+/// byte under it, as that open does.
+#[test]
+fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
+    // Chunk 0: the header and the catalog (1). The older stream (2) starts in chunk 1, and its
+    // data, over 2 × `CHUNK` bytes of records, fills chunk 2. Two comments put the newest
+    // stream (3, `/Prev` the older) and `startxref` past the 64 KiB window of chunk 2.
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let one = put(&mut out, 1, CATALOG);
+    pad(&mut out);
+    let older = out.len();
+    let n = CHUNK.saturating_mul(2) / 6 + 1;
+    let mut d = recs(&[(0, 0, 255), (1, one, 0), (1, older, 0)]);
+    d.resize(n.saturating_mul(6), 0);
+    put_stream(
+        &mut out,
+        2,
+        &format!("/Size {n} /W [1 4 1] {FAKE}"),
+        &encode(FAKE, d.clone()),
+    );
+    pad(&mut out);
+    pad(&mut out);
+    let newest = out.len();
+    let size = n.saturating_add(1);
+    let dict = format!("/Size {size} /W [1 4 1] /Index [{n} 1] /Prev {older} /Root 1 0 R {FAKE}");
+    put_stream(&mut out, 3, &dict, &encode(FAKE, recs(&[(1, newest, 0)])));
+    tail(&mut out, newest);
+    assert_eq!(older / CHUNK, 1);
+    assert!(newest.saturating_sub(64 * 1024) > 3 * CHUNK);
+    let sum = d.len().saturating_add(6);
+    for (budget, opens) in [(sum, true), (sum.saturating_sub(1), false)] {
+        let l = limits_per_job(budget);
+        let whole = Fake::identity();
+        let want = parse_with(&out, &l, &whole).map(|doc| (value(&doc, 2), doc.decode_remaining()));
+        assert_eq!(want.is_ok(), opens, "{budget}");
+        let mut store = FileBytes::new(u(out.len()), &l).unwrap();
+        for (i, chunk) in out.chunks(CHUNK).enumerate() {
+            if i != 2 {
+                store.supply(i, chunk).unwrap();
+            }
+        }
+        let fake = Fake::identity();
+        let failure = XrefDocument::parse_keeping(store, &l, Cancel::never(), fake.boxed())
+            .expect_err("chunk 2 is missing");
+        assert!(
+            matches!(&failure.error, SyntaxError::NeedData(set) if set.as_slice() == [2]),
+            "{failure:?}"
+        );
+        let first: Vec<u64> = fake.calls().iter().map(|c| c.remaining).collect();
+        assert_eq!(first, [u(budget)], "the newest section decoded first");
+        let mut store = failure.bytes;
+        store.supply(2, out.chunks(CHUNK).nth(2).unwrap()).unwrap();
+        let rerun = Fake::identity();
+        let got = XrefDocument::parse_keeping(store, &l, Cancel::never(), rerun.boxed())
+            .map(|doc| (value(&doc, 2), doc.decode_remaining()))
+            .map_err(|f| f.error);
+        assert_eq!(got, want, "{budget}");
+        let starts = |f: &Fake| f.calls().iter().map(|c| c.remaining).collect::<Vec<u64>>();
+        assert_eq!(starts(&rerun), starts(&whole), "{budget}");
+        assert_eq!(starts(&rerun), [u(budget), u(budget) - 6], "{budget}");
+    }
+}
+
+/// `NoDecoder` answers a filtered section before its data is read (R1.1, S1.1 of PR #1383): a
+/// section whose data lies in a missing chunk is `Unsupported`, not `NeedData`, and an
+/// `/XRefStm` there is ignored with no chunk asked for, as before the seam.
+#[test]
+fn no_decoder_answers_before_the_data_is_read() {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let one = put(&mut out, 1, CATALOG);
+    pad(&mut out);
+    let at = out.len();
+    let n = CHUNK.saturating_mul(2) / 6 + 1;
+    let mut d = recs(&[(0, 0, 255), (1, one, 0), (1, at, 0)]);
+    d.resize(n.saturating_mul(6), 0);
+    put_stream(
+        &mut out,
+        2,
+        &format!("/Size {n} /W [1 4 1] /Root 1 0 R {FAKE}"),
+        &d,
+    );
+    pad(&mut out);
+    pad(&mut out);
+    let section = out.clone();
+    let mut section = section;
+    tail(&mut section, at);
+    let mut hybrid = out;
+    let table = put_table(
+        &mut hybrid,
+        0,
+        &[one],
+        b"",
+        &format!("/Size 2 /Root 1 0 R /XRefStm {at}"),
+    );
+    tail(&mut hybrid, table);
+    let l = Limits::default();
+    let starved = |data: &[u8]| {
+        let mut store = FileBytes::new(u(data.len()), &l).unwrap();
+        for (i, chunk) in data.chunks(CHUNK).enumerate() {
+            if i != 2 {
+                store.supply(i, chunk).unwrap();
+            }
+        }
+        XrefDocument::parse_keeping(store, &l, Cancel::never(), Box::new(NoDecoder))
+    };
+    assert_eq!(
+        starved(&section).map(|_| ()).map_err(|f| f.error),
+        Err(xref_stream::FILTERED)
+    );
+    let doc = starved(&hybrid).expect("the table is read alone");
+    let ignored = Tolerances::NONE.with(Tolerance::XRefStmIgnored);
+    assert_eq!(doc.recovery().tolerances(), ignored);
+    assert_eq!(doc.decode_remaining(), l.max_decoded_bytes_per_job);
+    // The same files with the fake, which decodes: the data's chunk is asked for.
+    for data in [&section, &hybrid] {
+        let fake = Fake::identity();
+        let mut store = FileBytes::new(u(data.len()), &l).unwrap();
+        for (i, chunk) in data.chunks(CHUNK).enumerate() {
+            if i != 2 {
+                store.supply(i, chunk).unwrap();
+            }
+        }
+        let got = XrefDocument::parse_keeping(store, &l, Cancel::never(), fake.boxed());
+        assert!(matches!(got, Err(f) if matches!(&f.error, SyntaxError::NeedData(_))));
+    }
 }

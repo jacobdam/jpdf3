@@ -182,10 +182,10 @@ impl LexBudget {
 ///
 /// Neither `Copy` nor `Clone`: a copy charged in place of the original would lose the charge.
 ///
-/// It also holds the job's cancel signal (ADR 0046 point 7; specs/core/cancel.md): every
-/// stage's budget checkpoint, where the stage reads its cap from the budget before it does any
-/// work, checks the signal first, and a set signal ends the decode with nothing charged for
-/// that stage.
+/// It also holds the job's cancel signal (ADR 0046 point 7; specs/core/cancel.md), which it
+/// reports through [`Self::is_cancelled`]: the decoder's checkpoint at each stage (jpdf-filters'
+/// `checkpoint`, before the stage reads its cap from the budget) reads it first and, when it
+/// is set, ends the decode with nothing charged for that stage.
 #[derive(Debug)]
 pub struct DecodeBudget {
     remaining: Cell<u64>,

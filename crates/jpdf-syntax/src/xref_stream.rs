@@ -111,6 +111,10 @@ pub(crate) fn read_body_and_entries(
         read_entries(raw, dict, offset, limits, budget, entries, total_entries)?;
         return Ok(end);
     }
+    // A decoder that decodes nothing answers before the data is read (`NoDecoder`).
+    if let Some(e) = decoder.refusal(StreamKind::XrefStream) {
+        return Err(e);
+    }
     // Read whole before the decode starts, so a missing chunk is `NeedData` before any charge
     // (ADR 0045, Requirements on future callers 2): a rerun charges no decode twice.
     let raw = data
