@@ -209,7 +209,7 @@ Reading FILE (#77), in order:
    last one named, in ascending order, then those from chunk 0, until it has supplied
    `max(chunks named, chunks held before it, floor − chunks held before it)` or every chunk is
    held. So the first answer brings the store to the floor or the whole file, each answer at
-   least doubles the chunks held, and an open of a non-empty file takes at most
+   least doubles the chunks held or holds every chunk, and an open of a non-empty file takes at most
    `1 + ceil(log2(ceil(chunk count / floor)))` answers for a positive floor (1 when the file
    has at most `floor` chunks), each followed by one rerun; an empty file has no chunk, so its
    one run reads nothing and it takes no answer. The bound is on
@@ -217,7 +217,9 @@ Reading FILE (#77), in order:
    every chunk is read at most once.
    **The floor is the whole file** (`READ_AHEAD_FLOOR` = `usize::MAX` chunks) until the open
    can resume: for a non-empty file the first run stops at once at the `startxref` window, the
-   answer supplies every chunk, and the second run is the open with every chunk held. So
+   answer supplies every chunk, and the second run is the open with every chunk held, unless
+   the answer fails (a copy the memory cap refuses, an I/O error), which ends the open with
+   that error and no second run. So
    `info` reads the whole file, once, and costs what it did before #1260. ADR 0045 point 11
    lets a small file be supplied whole; supplying every file whole, up to `max_file_size`, is
    an interim choice past that, which the measurements below support, until #1435 lowers the
@@ -225,9 +227,13 @@ Reading FILE (#77), in order:
    **Why** (#1260, measured with `cargo xtask limits` on the Mac mini, macOS 26.5.1, against
    main 2f1719bd on the same machine, whose 15 cases all pass at 64 and 500 MiB): a rerun
    after the open has parsed large objects costs that parse's time again, and libmalloc keeps
-   the memory each earlier run freed, which the macOS footprint counts. In the doubling, factor
-   and 64 MiB floor runs below, every case's counted peak but `memory-cap`'s stayed within
-   0.2 MB of main's (`memory-cap`'s: last item).
+   the memory each earlier run freed, which the macOS footprint counts. Counted peaks against
+   main's, in every run below: at most 0.4 MB above (the per-chunk copies: 28 to 49 KB for the
+   64 MiB files, 246 KB for `re-resolve`, which the harness pads to 320 MiB whatever `--mib`
+   is, 374 to 385 KB for the 500 MiB files), except `memory-cap`'s (about 0.99 MB above, last
+   item) and those of cases whose unread chunks were never held, which fell: `re-resolve` by
+   67 MB under doubling at 64 MiB, and under the 64 MiB floor at 500 MiB `xref-entries`,
+   `many-small` and `re-resolve` by 457, 390 and 256 MB.
    - Doubling alone (floor 1, about 11 answers for 1024 chunks), at 64 MiB: 7 of 15 cases
      `over_footprint` (`many-small` 1539 MB against main's 739 MB, `cache-history` 1001 MB
      against 331 MB), times 1.5 to 3.5 times main's (`cache-history` 2230 ms against 647 ms).
@@ -242,8 +248,8 @@ Reading FILE (#77), in order:
      against 3177 ms).
    - The whole file at the first answer (this floor), at 64 and 500 MiB: every case passes,
      times within 10 % of main's, footprints within 1 % of main's (`cache-history` at 500 MiB
-     20 % below), every counted peak but `memory-cap`'s 49 KB (64) and 385 KB (500) above
-     main's: each chunk is now an allocation of its own (`FileBytes::supply`'s copy and its
+     20 % below), every counted peak but `memory-cap`'s 28 to 49 KB above main's at 64 MiB
+     (246 KB for `re-resolve`'s 320 MiB) and 374 to 385 KB at 500: each chunk is now an allocation of its own (`FileBytes::supply`'s copy and its
      `Arc`) where `from_vec`'s chunks shared one buffer, and the first `NeedData` adds the read
      log. `memory-cap`'s counted peak rose from about 2 KB to about 0.99 MB (994 632 bytes at
      64 MiB, 985 737 at 500), under its baseline's tolerance (`B + B / 10 + 1 MiB`): chunks are
