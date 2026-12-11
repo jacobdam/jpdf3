@@ -970,8 +970,9 @@ fn string_room_stops_a_long_string_at_the_byte_loops_count() {
 }
 
 /// #1456: the bytes that end a span read as before (ISO 32000-2 §7.3.4.2): CR LF and a lone CR
-/// as LF, a nested pair of parentheses, escapes and a line continuation, the first two right
-/// after runs of plain bytes of 65 535 and 65 537 bytes, one byte either side of 64 KiB.
+/// as LF, a nested pair of parentheses, escapes and a line continuation; the CR LF right after
+/// a run of 65 535 plain bytes and the nested `(` right after one of 65 537, one byte either
+/// side of 64 KiB.
 #[test]
 fn a_long_string_with_specials_after_its_spans_decodes_as_before() {
     let a = vec![b'a'; 65_535];

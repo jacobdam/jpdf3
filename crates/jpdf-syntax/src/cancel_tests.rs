@@ -203,23 +203,25 @@ fn a_spent_budget_wins_over_the_signal() {
     );
 }
 
-/// The checks of one parse of `src`, a slice (one run, no chunk boundary to stop a span), with
-/// a signal that never fires.
-fn checks_of_slice(src: &[u8]) -> usize {
+/// One parse of `src`, a slice (one run, no chunk boundary to stop a span), with a signal set at
+/// its `at`-th check only: the parse's result, the bytes lexed when it answered, and the checks
+/// the signal saw.
+fn parse_slice_firing_at(src: &[u8], at: usize) -> (Result<Object, SyntaxError>, usize, usize) {
     let limits = Limits::default();
     let mut budget = LexBudget::new(src.len(), &limits);
-    let (signal, cancel) = fires_at(usize::MAX);
+    let (signal, cancel) = fires_at(at);
     budget.set_cancel(cancel);
-    let parsed = crate::lexer::Parser::new(src, 0, &limits, &budget).parse_object();
-    assert!(parsed.is_ok(), "{parsed:?}");
-    signal.checks.load(SeqCst)
+    let parsed = crate::lexer::Parser::new(src, 0, &limits, &budget)
+        .parse_object()
+        .map_err(SyntaxError::from);
+    (parsed, budget.used(), signal.checks.load(SeqCst))
 }
 
-/// The iterations of the literal string loop over `n` plain bytes (#1456): a byte that finds
-/// the buffer full is pushed, which doubles the capacity (to at least 8); otherwise one span
-/// fills the room left, at most 64 KiB of it.
-fn plain_iterations(n: usize) -> usize {
-    let (mut len, mut cap, mut iterations) = (0_usize, 0_usize, 0_usize);
+/// The bytes each iteration of the literal string loop takes from `n` plain bytes (#1456): a
+/// byte that finds the buffer full is pushed, which doubles the capacity (to at least 8);
+/// otherwise one span fills the room left, at most 64 KiB of it.
+fn plain_steps(n: usize) -> Vec<usize> {
+    let (mut len, mut cap, mut steps) = (0_usize, 0_usize, Vec::new());
     while len < n {
         let step = if cap == len {
             cap = cap.saturating_mul(2).max(8);
@@ -230,26 +232,45 @@ fn plain_iterations(n: usize) -> usize {
                 .min(n.saturating_sub(len))
         };
         len = len.saturating_add(step);
-        iterations = iterations.saturating_add(1);
+        steps.push(step);
     }
-    iterations
+    steps
 }
 
-/// #1456: a literal string's plain bytes are taken a span of at most 64 KiB (`PLAIN_SPAN`) at a
-/// time, and each span is checked, so the cancel signal (and the memory checkpoint with it)
-/// runs at least once per 64 KiB of a plain run, also on a slice input, where the run held is
-/// the whole slice. One check per iteration: against a 1-byte string, a string of `n` bytes
-/// takes `plain_iterations(n) − 1` more checks. The lengths put the span bound to the test:
-/// after the push at 131 072 bytes 131 071 bytes of room are left, so 196 609 and 196 610 bytes
-/// end one byte either side of a 64 KiB span, and 262 144 bytes need two spans. `PLAIN_SPAN`
-/// at 65 535, 65 537 or `usize::MAX` fails it.
+/// #1456 (R1.1, S2.1 of PR #1458): a literal string's plain bytes are taken a span of at most
+/// 64 KiB (`PLAIN_SPAN`) at a time, each span checked, so the cancel signal (and the memory
+/// checkpoint, the same check) runs at least once per 64 KiB of a plain run, also on a slice
+/// input, where the run held is the whole slice. The signal set at each check in turn stops the
+/// parse there, so the bytes lexed at consecutive checks differ by what one iteration took:
+/// those differences hold, in order, exactly the steps of [`plain_steps`] (1-byte pushes at
+/// each full buffer, spans filling the room left up to 64 KiB). On 300 000 plain bytes, after
+/// the push at 131 072 bytes the 131 071 bytes of room are taken as 65 536 and 65 535, and
+/// after the push at 262 144 the last 37 855 bytes as one span. A span of any other length (a
+/// larger or smaller bound, or one that grows with the run) changes a difference.
 #[test]
-fn a_plain_run_is_checked_once_per_64_kib_span() {
-    let plain = |n: usize| [&b"("[..], &vec![b'p'; n], b")"].concat();
-    let one = checks_of_slice(&plain(1));
-    for n in "65536 131072 196609 196610 262144 300000".split(' ') {
-        let n: usize = n.parse().expect("a number");
-        let extra = checks_of_slice(&plain(n)) - one;
-        assert_eq!(extra, plain_iterations(n) - 1, "{n}");
-    }
+fn a_plain_runs_spans_are_each_checked_and_at_most_64_kib() {
+    let n = 300_000;
+    let src = [&b"("[..], &vec![b'p'; n], b")"].concat();
+    let (whole, _, checks) = parse_slice_firing_at(&src, usize::MAX);
+    assert_eq!(whole, Ok(Object::String(vec![b'p'; n])));
+    let lexed: Vec<usize> = (1..=checks)
+        .map(|at| {
+            let (r, used, _) = parse_slice_firing_at(&src, at);
+            assert_eq!(r, Err(SyntaxError::Cancelled), "check {at}");
+            used
+        })
+        .collect();
+    let taken: Vec<usize> = lexed
+        .windows(2)
+        .map(|w| w[1].saturating_sub(w[0]))
+        .collect();
+    let steps = plain_steps(n);
+    assert!(
+        steps.contains(&(64 * 1024)) && steps.contains(&65_535),
+        "{steps:?}"
+    );
+    assert!(
+        taken.windows(steps.len()).any(|w| w == steps.as_slice()),
+        "{taken:?} lacks {steps:?}"
+    );
 }

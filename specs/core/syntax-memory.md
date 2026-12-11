@@ -186,9 +186,9 @@ The same on every platform. The literals in the boundary tests assume 64-bit lay
 first; they pass on aarch64 and x86_64.
 
 ## Performance
-One checkpoint per iteration (item 3): per lexed byte, except a literal string's plain span,
-which has one for the span: a gauge read and an atomic load when a gauge is installed, a
-`OnceLock` read otherwise. With the lexing
+One checkpoint per iteration of item 3 (one byte, the few bytes of an escape or the CR LF
+fold, or a literal string's plain span): a gauge read and an atomic load when a gauge is
+installed, a `OnceLock` read otherwise. With the lexing
 budget's check (its trace event, cancel signal and refusal) it took about 10 ns a byte, so
 `re-resolve` (specs/tooling/limits.md, about 1164 MiB of strings lexed) ran 12.8 s on the Mac
 mini; in spans of up to 64 KiB, 0.9 s, with every limits case's counted peak within 4 bytes of
@@ -208,19 +208,23 @@ of `shrink_to_fit`.
   more (#1456; through `FileBytes` a span also ends at each 64 KiB chunk and the doublings read
   the gauge, so this doesn't pin `PLAIN_SPAN`); 60 more zeros in the generation of
   `1 <generation> R` (the reference look-ahead) give at least 60 more.
-- `cancel_tests::a_plain_run_is_checked_once_per_64_kib_span` (#1456): on a slice input (one
-  run, no chunk boundary), a plain string of 65 536, 131 072, 196 609, 196 610, 262 144 and
-  300 000 bytes takes one check per iteration more than one of 1 byte, the iterations counted
-  by a model of item 3 (a byte at full capacity pushed, doubling it to at least 8; else a span
-  filling the room left, at most 64 KiB); `PLAIN_SPAN` at 65 535, 65 537 or `usize::MAX` fails
-  it.
+- `cancel_tests::a_plain_runs_spans_are_each_checked_and_at_most_64_kib` (#1456): on a slice
+  input (one run, no chunk boundary), 300 000 plain bytes parsed with the cancel signal set at
+  each check in turn: the bytes lexed at consecutive checks differ, in order, by exactly the
+  steps of a model of item 3 (a byte at full capacity pushed, doubling it to at least 8; else
+  a span filling the room left, at most 64 KiB), among them a 65 536-byte and a 65 535-byte
+  span; `PLAIN_SPAN` at 65 537 or `usize::MAX`, or a bound that grows with the run, fails it.
+- `mem_tests::each_span_reads_the_gauge` (#1456): on a slice, 196 609 and 196 610 plain bytes
+  grow the buffer alike and the second takes one more span: exactly one gauge read more.
 - `mem_tests::a_refused_string_growth_leaves_its_bytes_charged` (#1456): 5000 plain bytes on a
   slice with room for every growth but the one from 4096 to 8192 bytes: the memory error with
-  the `(` and 4097 string bytes lexed, as the byte loop left them (it fails when a span grows
-  the buffer for itself before it is charged); lifted, the string parses.
+  the `(` and 4097 string bytes lexed, as the byte loop left them; the room lifted, the retry
+  in the same job parses at a lexing budget of 9100 bytes and is `bytes lexed per job` at 9099
+  (a span that grew the buffer before it was charged left 1 byte lexed).
 - `mem_tests::a_long_strings_spans_are_in_its_record` (#1456): the resolve record of a
-  140 000-byte string has as many events as a 1-byte string's and 139 999 more bytes lexed in
-  them, so a cached replay charges a later job for the spans.
+  300 000-byte string, one of whose spans is a full 64 KiB chunk, has as many events as a
+  1-byte string's and 299 999 more bytes lexed in them, so a cached replay charges a later job
+  for the spans.
 - In `boundary_tests.rs` (#1456), each passing on the per-byte loop before the spans too:
   `lexing_budget_stops_a_long_string_at_the_byte_loops_count` (a 140 000-byte string at
   budgets around 65 536 and 131 072 and at its end: `bytes lexed per job` after `max + 1`

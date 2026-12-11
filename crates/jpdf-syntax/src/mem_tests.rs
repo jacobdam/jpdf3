@@ -509,7 +509,9 @@ fn every_allocation_site_is_a_charge() {
         1,
         "generation"
     );
-    // One decoded byte is one push, on every path that produces one.
+    // One charge per decoded byte, on every path that produces one: a `push`, except a literal
+    // string's plain bytes after its first (#1456), which are taken as one `extend_from_slice`
+    // per span (in `(ab)`, `a` is a push and `b` a span; every span here is one byte).
     let limits = Limits::default();
     for (src, pushes) in [
         (&b"(ab)"[..], 2),
@@ -1001,34 +1003,47 @@ fn the_compressed_resolve_propagates_a_refusal() {
     );
 }
 
-/// #1456 (S1.1 of PR #1458): a literal string's buffer grows at the plain byte that finds it
-/// full, after that byte is charged, as one push per byte did, also inside a run copied a span
-/// at a time. A string of 5000 plain bytes on a slice, with room for every growth but the one
-/// from 4096 to 8192 bytes: the memory error, with the `(` and 4097 string bytes lexed, so a
-/// retry in the same job pays for them. Copying a span before charging it, and growing for the
-/// span as a whole, left 1 byte lexed. With the room lifted the whole string parses.
+/// #1456 (S1.1, S2.4 of PR #1458): a literal string's buffer grows at the plain byte that finds
+/// it full, after that byte is charged, as one push per byte did, also inside a run copied a
+/// span at a time. A string of 5000 plain bytes on a slice, with room for every growth but the
+/// one from 4096 to 8192 bytes: the memory error, with the `(` and 4097 string bytes lexed.
+/// The room lifted, the retry in the same job pays the whole 5002 bytes again: a lexing budget
+/// of 4098 + 5002 = 9100 bytes parses it, 9099 is `bytes lexed per job`. Copying a span before
+/// charging it, and growing for the span as a whole, left 1 byte lexed, so 5003 would have done.
 #[test]
 fn a_refused_string_growth_leaves_its_bytes_charged() {
     let gauge = fake();
     let src = [&b"("[..], &b"x".repeat(5000), b")"].concat();
-    let limits = Limits::default();
-    let parse = |room: usize| {
-        gauge.set_room(room);
+    let job = |max: usize| {
+        let limits = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: max,
+            ..Limits::default()
+        };
         let budget = LexBudget::new(src.len(), &limits);
-        let r = Parser::new(&src, 0, &limits, &budget)
-            .parse_object()
-            .map_err(SyntaxError::from);
-        (r.map(|_| ()), budget.used())
+        let parse = || {
+            Parser::new(&src, 0, &limits, &budget)
+                .parse_object()
+                .map(|_| ())
+                .map_err(SyntaxError::from)
+        };
+        gauge.set_room(4095);
+        let refused = (parse(), budget.used());
+        gauge.set_room(usize::MAX);
+        (refused, parse())
     };
-    assert_eq!(parse(4095), (Err(MEMORY), 1 + 4097));
-    assert_eq!(parse(usize::MAX), (Ok(()), src.len()));
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
+    assert_eq!(job(9100), ((Err(MEMORY), 1 + 4097), Ok(())));
+    assert_eq!(job(9099), ((Err(MEMORY), 1 + 4097), spent));
 }
 
-/// #1456 (S1.4 of PR #1458): a long string's spans are in the resolve's record, which a cached
-/// object's replay charges to a later job (specs/core/resolve-cache.md item 2), as its bytes
-/// were byte by byte: the record of a 140 000-byte string has the events of a 1-byte one, with
-/// 139 999 more bytes lexed in them. A span charged to the job's count but not to the record
-/// would leave the two totals equal.
+/// #1456 (S1.4, S2.3 of PR #1458): a long string's spans are in the resolve's record, which a
+/// cached object's replay charges to a later job (specs/core/resolve-cache.md item 2), as its
+/// bytes were byte by byte: the record of a 300 000-byte string has the events of a 1-byte
+/// one, with 299 999 more bytes lexed in them. The string starts at byte 18 of the file, so the
+/// chunk from 196 608 starts at 196 590 bytes of it, with 65 554 bytes of room in its 262 144
+/// buffer: that chunk is taken as one full 64 KiB span. A span charged to the job's count but
+/// not to the record would leave the long total short by the span's bytes.
 #[test]
 fn a_long_strings_spans_are_in_its_record() {
     let lexed_in = |e: &Event| match *e {
@@ -1037,6 +1052,8 @@ fn a_long_strings_spans_are_in_its_record() {
     };
     let record = |n: usize| {
         let data = file(&[&[&b"("[..], &b"p".repeat(n), b")"].concat()]);
+        let at = data.iter().position(|&b| b == b'(');
+        assert_eq!(at, Some(17), "the string's first byte is at 18");
         let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
         doc.resolve(obj(1)).unwrap();
         let events = doc
@@ -1049,6 +1066,24 @@ fn a_long_strings_spans_are_in_its_record() {
         let total: usize = events.iter().map(lexed_in).sum();
         (events.len(), total)
     };
-    let (short, long) = (record(1), record(140_000));
-    assert_eq!(long, (short.0, short.1 + 139_999));
+    let (short, long) = (record(1), record(300_000));
+    assert_eq!(long, (short.0, short.1 + 299_999));
+}
+
+/// #1456 (S2.2 of PR #1458): each span runs the memory checkpoint. On a slice, 196 609 and
+/// 196 610 plain bytes grow the buffer alike (to 262 144 bytes), and the second takes one
+/// iteration more, a 1-byte span after a full 64 KiB one: exactly one gauge read more.
+#[test]
+fn each_span_reads_the_gauge() {
+    let gauge = fake();
+    let reads = |n: usize| {
+        let src = [&b"("[..], &b"p".repeat(n), b")"].concat();
+        let limits = Limits::default();
+        let budget = LexBudget::new(src.len(), &limits);
+        gauge.set_room(usize::MAX);
+        let parsed = Parser::new(&src, 0, &limits, &budget).parse_object();
+        assert!(parsed.is_ok(), "{parsed:?}");
+        gauge.reads()
+    };
+    assert_eq!(reads(196_610), reads(196_609) + 1);
 }
