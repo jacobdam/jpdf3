@@ -938,6 +938,24 @@ fn no_decoder_copies_no_filtered_data() {
     let ignored = crate::Tolerances::NONE.with(crate::Tolerance::XRefStmIgnored);
     assert_eq!(hybrid.0, Ok(ignored));
     assert_eq!(crossing, within);
+    // Data larger than the room a whole read needs (S3.2 of PR #1383): with every chunk in the
+    // store and room for 2 × `CHUNK` bytes in one allocation, `NoDecoder` answers as before the
+    // seam, and the fake decoder, which reads the data whole, meets the memory limit.
+    let room = crate::CHUNK.saturating_mul(2);
+    for (data, want) in crate::decode::tests::starved_files()
+        .iter()
+        .zip([Err(crate::xref_stream::FILTERED), Ok(ignored)])
+    {
+        gauge.set_room(usize::MAX);
+        let bytes = || crate::FileBytes::whole(data, &Limits::default()).expect("stored");
+        let (no, fake) = (bytes(), bytes());
+        gauge.set_room(room);
+        let got = XrefDocument::parse_bytes(no, &Limits::default(), Box::new(crate::NoDecoder));
+        assert_eq!(got.map(|doc| doc.recovery().tolerances()), want);
+        let decoder = crate::decode::tests::Fake::identity().boxed();
+        let got = XrefDocument::parse_bytes(fake, &Limits::default(), decoder).map(|_| ());
+        assert_eq!(got, Err(MEMORY));
+    }
 }
 
 /// #720: the encrypted open (`XrefDocument::open`: the chain read, the encryption dictionary's

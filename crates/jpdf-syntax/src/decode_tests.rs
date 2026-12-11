@@ -530,19 +530,22 @@ fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
     let read = |doc: XrefDocument| {
         let newest = u32::try_from(n).unwrap();
         let listed = matches!(value(&doc, newest), Some(Object::Stream(_)));
-        (value(&doc, 1).is_some(), listed, doc.decode_remaining())
+        let catalog = matches!(value(&doc, 1), Some(Object::Dict(_)));
+        (catalog, value(&doc, 2), listed, doc.decode_remaining())
     };
     for (budget, opens) in [(sum, true), (sum.saturating_sub(1), false)] {
         let l = limits_per_job(budget);
         let whole = Fake::identity();
         let want = parse_with(&out, &l, &whole).map(read);
+        if opens {
+            assert!(matches!(
+                &want,
+                Ok((true, Some(Object::Stream(_)), true, 0))
+            ));
+        }
         assert_eq!(
-            want,
-            if opens {
-                Ok((true, true, 0))
-            } else {
-                Err(PER_JOB)
-            }
+            want.as_ref().map(|_| ()),
+            if opens { Ok(()) } else { Err(&PER_JOB) }
         );
         let fake = Fake::identity();
         let failure = read_starved(&out, &l, fake.boxed()).expect_err("chunk 2 is missing");
@@ -566,14 +569,7 @@ fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
 /// decodes, asks for the chunk on the same files.
 #[test]
 fn no_decoder_answers_before_the_data_is_read() {
-    let (out, at, _, _) = starved_start("/Root 1 0 R");
-    let mut section = out.clone();
-    tail(&mut section, at);
-    let mut hybrid = out;
-    let one = 9;
-    let trailer = format!("/Size 2 /Root 1 0 R /XRefStm {at}");
-    let table = put_table(&mut hybrid, 0, &[one], b"", &trailer);
-    tail(&mut hybrid, table);
+    let [section, hybrid] = starved_files();
     let l = Limits::default();
     let got = read_starved(&section, &l, Box::new(NoDecoder)).map(|_| ());
     assert_eq!(got.map_err(|f| f.error), Err(xref_stream::FILTERED));
@@ -585,4 +581,17 @@ fn no_decoder_answers_before_the_data_is_read() {
         let got = read_starved(data, &l, Fake::identity().boxed()).map(|_| ());
         assert!(matches!(got, Err(f) if needs_chunk_2(&f.error)));
     }
+}
+
+/// The [`starved_start`] stream as the only section, and as the `/XRefStm` of a table listing
+/// object 1: its data, 2 × `CHUNK` + 11 bytes with the prefix, fills chunk 2.
+pub(crate) fn starved_files() -> [Vec<u8>; 2] {
+    let (out, at, _, _) = starved_start("/Root 1 0 R");
+    let mut section = out.clone();
+    tail(&mut section, at);
+    let mut hybrid = out;
+    let trailer = format!("/Size 2 /Root 1 0 R /XRefStm {at}");
+    let table = put_table(&mut hybrid, 0, &[9], b"", &trailer);
+    tail(&mut hybrid, table);
+    [section, hybrid]
 }

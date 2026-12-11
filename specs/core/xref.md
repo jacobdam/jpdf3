@@ -31,9 +31,11 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
 3. **The filter** (ADR 0049 points 1 to 3 and 6; crates/jpdf-syntax/src/decode.rs). `/Filter`
    absent, null or `[]`: the data is read as it is. Anything else (a name, a non-empty array,
    any other object) is filtered. A decoder that decodes nothing (`StreamDecoder::refusal`:
-   `NoDecoder`) answers after the body's framing (item 2, which may search the data for
-   `endstream`, as before the seam) and before the data is read whole, so it costs no whole
-   read, no copy and no decode charge (`no_decoder_copies_no_filtered_data`).
+   `NoDecoder`) answers after the body's framing and before the data is read whole, so it
+   costs no whole read, no copy of the data and no decode charge
+   (`no_decoder_copies_no_filtered_data`); the framing (item 2) still reads, and may copy, the
+   bytes it looks at (the `endstream` search, an end-of-line across a chunk boundary), as
+   before the seam.
    Otherwise the body is read whole (`Input::read`, so a missing chunk is `NeedData` before the
    decode starts and a rerun charges no decode twice), then handed to the
    document's `StreamDecoder` with the kind `StreamKind::XrefStream`, the dictionary, the
