@@ -17,9 +17,10 @@ use jpdf_backends::MinizFlate;
 use jpdf_fsio::RepoInput;
 
 use crate::Error;
-use crate::build::{Group, Row};
+use crate::build::Group;
 use crate::fetch::{self, Options};
-use crate::manifest::{Entry, MAX_MEMBER_BYTES, MAX_MEMBER_CSIZE, MAX_ROWS, Member, Method};
+use crate::manifest::{Entry, MAX_MEMBER_BYTES, MAX_MEMBER_CSIZE, MAX_ROWS, Member};
+use crate::resume::{self, CheckFail, Kept, Store};
 use crate::sha1::git_blob_id;
 use crate::sources::ArchiveSource;
 use crate::zip::{self, CdEntry, Eocd, Skips, TAIL_LEN};
@@ -337,8 +338,9 @@ fn plan(
     })
 }
 
-/// Reads one member's local header and bytes and returns its row.
-fn member_row(r: &dyn Ranges, p: &Planned, e: &CdEntry) -> Result<Row, String> {
+/// Reads one member's local header and bytes, checks its CRC-32, keeps its decoded bytes in
+/// the tier's fetch cache and returns what its archive's record keeps of it.
+fn read_member(r: &dyn Ranges, store: &Store, p: &Planned, e: &CdEntry) -> Result<Kept, String> {
     let header = r.read(&p.url, e.header_offset, zip::local_header_len(e))?;
     let m: Member = zip::member(&header, e, &p.eocd)?;
     let body = r.read(&p.url, m.data, m.csize)?;
@@ -359,19 +361,179 @@ fn member_row(r: &dyn Ranges, p: &Planned, e: &CdEntry) -> Result<Row, String> {
             e.crc32
         ));
     }
-    let method = match m.method {
-        Method::Stored => 0,
-        Method::Deflate => 8,
-    };
-    let url = format!(
-        "{}#zip={};data={};csize={};method={method}",
-        p.url, m.name, m.data, m.csize
-    );
-    Ok(Row {
-        blob: git_blob_id(&bytes),
-        size: e.size,
-        url,
+    let blob = git_blob_id(&bytes);
+    store.keep(&blob, &bytes)?;
+    Ok(Kept {
+        name: e.name.clone(),
+        header: e.header_offset,
+        data: m.data,
+        blob,
     })
+}
+
+/// A run's deadline (ADR 0050 point 4): once `now()` (seconds since the run started; tests
+/// inject a clock) reaches `at`, no member of an archive none of whose members has started is
+/// started.
+pub struct Deadline<'a> {
+    pub at: u64,
+    pub now: &'a (dyn Fn() -> u64 + Sync),
+}
+
+impl std::fmt::Debug for Deadline<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Deadline").field("at", &self.at).finish()
+    }
+}
+
+impl Deadline<'_> {
+    fn passed(&self) -> bool {
+        (self.now)() >= self.at
+    }
+}
+
+/// What [`sample_at`] gives: the groups and pins to publish, or, when its deadline left an
+/// archive without a record, how many of the planned archives have one.
+#[derive(Debug)]
+pub enum Sampled {
+    Done(Vec<Group>, Vec<Pin>),
+    Partial { done: usize, planned: usize },
+}
+
+/// One archive's state while its members are read.
+#[derive(Default)]
+struct Reading {
+    /// Whether its first claimed member started (`Some(false)`: the deadline had passed).
+    started: Option<bool>,
+    left: usize,
+    kept: Vec<Option<Kept>>,
+    /// Its record is written.
+    done: bool,
+}
+
+/// Reads every planned member of the archives `which` (indices into `planned`, in plan
+/// order) on `jobs` threads, members claimed in plan order, and writes each archive's record
+/// once all its members are kept. After the first error no worker starts another member; the
+/// first error in plan order is returned. Returns which of `which` have a record.
+fn read_archives(
+    r: &dyn Ranges,
+    store: &Store,
+    planned: &[Planned],
+    which: &[usize],
+    jobs: usize,
+    deadline: Option<&Deadline>,
+) -> Result<Vec<bool>, String> {
+    let mut state: Vec<Reading> = planned.iter().map(|_| Reading::default()).collect();
+    let mut work = Vec::new();
+    for &a in which {
+        let p = planned.get(a).ok_or("no archive")?;
+        if p.members.is_empty() {
+            store.write(p, &[])?;
+        }
+        let s = state.get_mut(a).ok_or("no archive")?;
+        s.left = p.members.len();
+        s.kept = vec![None; p.members.len()];
+        s.done = p.members.is_empty();
+        work.extend((0..p.members.len()).map(|m| (a, m)));
+    }
+    let total = work.len();
+    let next = AtomicUsize::new(0);
+    let finished = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let state = Mutex::new(state);
+    let errors: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; total]);
+    let lock = || state.lock().unwrap_or_else(PoisonError::into_inner);
+    std::thread::scope(|sc| {
+        for _ in 0..jobs.clamp(1, fetch::MAX_JOBS).min(total.max(1)) {
+            sc.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::SeqCst);
+                    if failed.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Some(&(a, m)) = work.get(k) else { break };
+                    let (Some(p), Some(e)) = (
+                        planned.get(a),
+                        planned.get(a).and_then(|p| p.members.get(m)),
+                    ) else {
+                        break;
+                    };
+                    {
+                        let mut st = lock();
+                        let Some(s) = st.get_mut(a) else { break };
+                        let go = *s
+                            .started
+                            .get_or_insert_with(|| !deadline.is_some_and(Deadline::passed));
+                        if !go {
+                            continue;
+                        }
+                    }
+                    let got = read_member(r, store, p, e).and_then(|kept| {
+                        let members = {
+                            let mut st = lock();
+                            let s = st.get_mut(a).ok_or("no archive")?;
+                            if let Some(slot) = s.kept.get_mut(m) {
+                                *slot = Some(kept);
+                            }
+                            s.left = s.left.saturating_sub(1);
+                            if s.left > 0 {
+                                return Ok(());
+                            }
+                            s.kept.iter().cloned().collect::<Option<Vec<Kept>>>()
+                        };
+                        store.write(p, &members.ok_or("a member is missing")?)?;
+                        if let Some(s) = lock().get_mut(a) {
+                            s.done = true;
+                        }
+                        Ok(())
+                    });
+                    if let Err(msg) = got {
+                        failed.store(true, Ordering::SeqCst);
+                        let mut errs = errors.lock().unwrap_or_else(PoisonError::into_inner);
+                        if let Some(slot) = errs.get_mut(k) {
+                            *slot = Some(format!("{}: {}: {msg}", p.url, e.name));
+                        }
+                        continue;
+                    }
+                    let n = finished.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+                    if n.is_multiple_of(1000) {
+                        eprintln!("archives: {n}/{total} members");
+                    }
+                }
+            });
+        }
+    });
+    let errors = errors.into_inner().unwrap_or_else(PoisonError::into_inner);
+    if let Some(first) = errors.into_iter().flatten().next() {
+        return Err(first);
+    }
+    let state = state.into_inner().unwrap_or_else(PoisonError::into_inner);
+    Ok(which
+        .iter()
+        .map(|&a| state.get(a).is_some_and(|s| s.done))
+        .collect())
+}
+
+/// An archive is read at most this many times in one run: a record this run wrote that fails
+/// the publish check again after its archive was read again means the host changed it while
+/// the run read it, and the build fails.
+const READS_PER_RUN: u8 = 2;
+
+/// The skip check of every planned archive's record (ADR 0050 point 6): `true` for an
+/// archive to read. A record not used is printed with its reason and deleted.
+fn to_read(store: &Store, planned: &[Planned]) -> Result<Vec<bool>, String> {
+    let mut need = Vec::with_capacity(planned.len());
+    for p in planned {
+        need.push(match store.load(p) {
+            Ok(Some(_)) => false,
+            Ok(None) => true,
+            Err(why) => {
+                eprintln!("record not used: {}: {why}", p.url);
+                store.discard(p)?;
+                true
+            }
+        });
+    }
+    Ok(need)
 }
 
 /// The CRC-32 of zip members (APPNOTE 4.4.7: ISO 3309, reflected polynomial `0xEDB88320`,
@@ -529,63 +691,121 @@ pub fn source_counts(sources: &[ArchiveSource], planned: &[Planned]) -> Vec<Coun
     counts
 }
 
-/// Samples `sources` (ADR 0023 item 6): [`plan_sample`], then each planned member read
-/// ([`member_row`], up to `jobs` at once, stopping after the first error as the plan does).
-/// Returns one [`Group`] per source (its rows in archive, then directory order, and its header
-/// line's counts) and the pins as served (`--repin` writes them; equal to `pins` otherwise).
+/// Samples the regress archives ([`sample_at`] with [`PINS_REL`]).
 pub fn sample(
     r: &dyn Ranges,
     sources: &[ArchiveSource],
     pins: Option<&[Pin]>,
     jobs: usize,
-) -> Result<(Vec<Group>, Vec<Pin>), Error> {
-    sample_at(r, sources, pins, PINS_REL, jobs)
+    store: &Store,
+    deadline: Option<&Deadline>,
+) -> Result<Sampled, Error> {
+    sample_at(r, sources, pins, PINS_REL, jobs, store, deadline)
 }
 
-/// [`sample`] with pins read from `pins_rel`, which its errors name (a `wide` shard's pins).
+/// Samples `sources` (ADR 0023 item 6, ADR 0050): [`plan_sample_at`], then each archive's
+/// record in `store` checked against the plan, the archives without a usable one read
+/// ([`read_archives`], up to `jobs` members at once, under `deadline`), and, once every
+/// archive has a record, every record checked again for publishing ([`resume::check`]); an
+/// archive whose record fails is read again. Returns one [`Group`] per source (its rows in
+/// archive, then directory order, and its header line's counts) and the pins as served
+/// (`--repin` writes them; equal to `pins` otherwise), or [`Sampled::Partial`].
 pub fn sample_at(
     r: &dyn Ranges,
     sources: &[ArchiveSource],
     pins: Option<&[Pin]>,
     pins_rel: &str,
     jobs: usize,
-) -> Result<(Vec<Group>, Vec<Pin>), Error> {
+    store: &Store,
+    deadline: Option<&Deadline>,
+) -> Result<Sampled, Error> {
     let planned = plan_sample_at(r, sources, pins, pins_rel, jobs)?;
-    let work: Vec<(&Planned, &CdEntry)> = planned
-        .iter()
-        .flat_map(|p| p.members.iter().map(move |e| (p, e)))
-        .collect();
-    eprintln!(
-        "archives: {} planned, {} members to read",
-        planned.len(),
-        work.len()
-    );
-    let done = AtomicUsize::new(0);
-    let rows = par_map(&work, jobs, |(p, e)| {
-        let row = member_row(r, p, e).map_err(|m| format!("{}: {}: {m}", p.url, e.name))?;
-        let n = done.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-        if n.is_multiple_of(1000) {
-            eprintln!("archives: {n}/{} members", work.len());
+    let mut need = to_read(store, &planned).map_err(Error::Build)?;
+    let mut reads = vec![0u8; planned.len()];
+    loop {
+        let which: Vec<usize> = (0..planned.len())
+            .filter(|&i| need.get(i) == Some(&true))
+            .collect();
+        let members: usize = which
+            .iter()
+            .filter_map(|&i| planned.get(i))
+            .map(|p| p.members.len())
+            .sum();
+        eprintln!(
+            "archives: {} planned, {} to read ({members} members)",
+            planned.len(),
+            which.len()
+        );
+        for &i in &which {
+            let (Some(n), Some(p)) = (reads.get_mut(i), planned.get(i)) else {
+                continue;
+            };
+            *n = n.saturating_add(1);
+            if *n > READS_PER_RUN {
+                return Err(Error::Build(format!(
+                    "{}: its record failed the publish check after this run read it again",
+                    p.url
+                )));
+            }
+            eprintln!("archive read: {}", p.url);
         }
-        Ok(row)
-    })
-    .map_err(Error::Build)?;
-    let mut groups: Vec<Group> = sources
-        .iter()
-        .zip(source_counts(sources, &planned))
-        .map(|(src, c)| Group {
-            head: format!("source {} {}", src.name, src.base),
-            tail: c.header_tail(src),
-            rows: Vec::new(),
+        let done =
+            read_archives(r, store, &planned, &which, jobs, deadline).map_err(Error::Build)?;
+        let left = done.iter().filter(|d| !**d).count();
+        if left > 0 {
+            let planned = planned.len();
+            return Ok(Sampled::Partial {
+                done: planned.saturating_sub(left),
+                planned,
+            });
+        }
+        // The publish check, on every record, those this run wrote included.
+        let checked = par_map(&planned, jobs, |p| match store.load(p) {
+            Ok(Some(rec)) => match resume::check(r, store, p, &rec) {
+                Ok(c) => Ok(Ok(c)),
+                Err(CheckFail::Unused(why)) => Ok(Err(why)),
+                Err(CheckFail::Request(m)) => Err(m),
+            },
+            Ok(None) => Ok(Err("no record".to_string())),
+            Err(why) => Ok(Err(why)),
         })
-        .collect();
-    for ((p, _), row) in work.iter().zip(rows) {
-        if let Some(g) = groups.get_mut(p.source) {
-            g.rows.push(row);
+        .map_err(Error::Build)?;
+        let mut rows = Vec::with_capacity(planned.len());
+        let mut again = false;
+        for ((p, got), n) in planned.iter().zip(checked).zip(need.iter_mut()) {
+            match got {
+                Ok(c) => {
+                    *n = false;
+                    rows.push(c.into_rows());
+                }
+                Err(why) => {
+                    eprintln!("record not used: {}: {why}", p.url);
+                    store.discard(p).map_err(Error::Build)?;
+                    *n = true;
+                    again = true;
+                }
+            }
         }
+        if again {
+            continue;
+        }
+        let mut groups: Vec<Group> = sources
+            .iter()
+            .zip(source_counts(sources, &planned))
+            .map(|(src, c)| Group {
+                head: format!("source {} {}", src.name, src.base),
+                tail: c.header_tail(src),
+                rows: Vec::new(),
+            })
+            .collect();
+        for (p, rows) in planned.iter().zip(rows) {
+            if let Some(g) = groups.get_mut(p.source) {
+                g.rows.extend(rows);
+            }
+        }
+        let pins = planned.into_iter().map(|p| p.pin).collect();
+        return Ok(Sampled::Done(groups, pins));
     }
-    let pins = planned.into_iter().map(|p| p.pin).collect();
-    Ok((groups, pins))
 }
 
 #[cfg(test)]

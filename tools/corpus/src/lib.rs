@@ -15,6 +15,7 @@ pub mod archive;
 pub mod build;
 pub mod fetch;
 pub mod manifest;
+pub mod resume;
 pub mod sha1;
 pub mod sources;
 pub mod zip;
