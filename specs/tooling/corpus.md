@@ -432,10 +432,8 @@ weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see P
    - **Cost:** a shard is about 62 000 members (62 162 planned for `0001` on 2026-12-08) and
      about 60 GB to read once (ADR 0023 item 8). The
      archive host gave about 2.1 MB/s in total on the Mac mini on 2026-12-08 (16 parallel
-     ranged reads), so a build takes about 8 hours, done as several runs with a deadline
-     (item 10's records, #1386's `--deadline`; ADR 0050 Requirements on future callers, #1182). The cache keeps
-     about 60 GB per built shard in `<cache>/wide-NNNN/` and its records in
-     `<cache>/build/wide-NNNN/`; `fetch wide-NNNN` on that machine then downloads nothing.
+     ranged reads), so a build takes about 8 hours, as several runs with #1386's `--deadline`
+     (ADR 0050 Requirements on future callers, #1182), keeping about 60 GB per shard.
    - `fetch wide-NNNN` fetches a committed shard like any tier (item 6), into
      `<cache>/wide-NNNN/`.
 
@@ -486,10 +484,9 @@ Not applicable (development tool).
   `build: <pins file>: not UTF-8`, or the repository-input read's error as for a manifest.
   The URL and the measured length and blob id come from the code and the host; none is a
   byte of the pins file (ADR 0044 clause 4). Records (item 10): `build: <archive URL>: its
-  record failed the publish check after this run read it again`, or a failed record write,
-  kept-file write or removal (`writing its record`, `keeping <path>`, `removing it`), exit 1.
-  The lock: `<lock path>: another build of <tier> holds the lock` or `<lock path>: not a
-  regular file; remove it (one build per tier at a time)`, exit 2; its OS error, exit 1. Outputs (item 5): `build: <path>: a symbolic link`,
+  record failed the publish check after this run read it again` or a failed write or removal,
+  exit 1; the lock: `<lock path>: another build of <tier> holds the lock` or `<lock path>: not
+  a regular file; remove it (one build per tier at a time)`, exit 2, its OS error, exit 1. Outputs (item 5): `build: <path>: a symbolic link`,
   `not a directory` or `not a regular file`, each followed by `; outputs are written only
   through plain directories (ADR 0044 clause 3)`, or `<path>: <OS error>` for a failed check,
   stage or rename; after a failed pins rename, `; the previous manifest was not written back
@@ -527,11 +524,9 @@ read is a `get` (none can panic). No
 panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints). A `wide`
 shard (item 11): about 62 000 rows (under the 200 000-row cap) and about 14 MB of manifest
 (under 32 MiB); its build also holds `regress.tsv` and every earlier shard's manifest parsed
-(each within the same caps). Records (item 10): at most 32 MiB each (ADR 0050 point 2),
-read to the cap + 1 byte, one held per job. The publish check holds per job one kept file of at
-most 16 MiB + 1 byte and one local header. Disk: the kept files, about 60 GB per `wide` shard
-and 11 GB for `regress`'s archive rows, and the records, about 4 MB per shard; no run removes
-them (ADR 0050 Requirements on future callers). An archive is read at most twice in a run.
+(each within the same caps). Records (item 10): at most 32 MiB each, one held per job, plus
+one kept file (≤ 16 MiB + 1 byte) per job in the publish check; on disk about 60 GB of kept
+files per `wide` shard. An archive is read at most twice in a run.
 
 ## Security
 - **Sealed tier:** fetch takes a tier name, never a path, and the table holds no sealed entry,
@@ -617,13 +612,8 @@ them (ADR 0050 Requirements on future callers). An archive is read at most twice
   `csize ≥ 1`), and `csize + 1` is `saturating_add`.
 - **Records (ADR 0050, P35):** hostile input (item 10; a blob id is checked as 40 lowercase
   hex digits before it names a kept file's path), trusted only for its blob ids, and only
-  after the publish check; every other row field is this run's own. Hand mutations, each
-  failing a test: the deadline compared with `>` (the at-the-deadline cases of (a) and (b)),
-  the publish check's data offset comparison dropped (the changed local
-  header case). Still passes: a record and a kept file both replaced consistently (right size,
-  blob id and CRC-32 for other bytes) by a writer of the user's cache (ADR 0050 Verification),
-  and a link swapped in at a kept file's name after its check (the bytes are verified again by
-  each later `fetch`).
+  after the publish check; every other row field is this run's own. Still passes: a record and
+  kept file replaced consistently by a writer of the user's cache (ADR 0050 Verification).
 
 ## Accessibility
 Not applicable (command-line development tool).
@@ -770,24 +760,17 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - cache rules: inside the repository (also via `..`, nothing created), inside another git
   working tree, through a symlinked root, a symlinked tier directory, precedence;
 - CLI parsing: usage errors (exit 2), unknown tier.
-- records and resumed runs (`resume_tests.rs`, ADR 0050 Verification; three archives of two,
-  one and one members served from memory, one job, a clock counting member data reads; each
-  test's doc comment lists its cases): (a) stopped before each archive, the next run publishes
-  one run's manifest and pins reading only the archives left, and `fetch` on a built cache
-  downloads nothing (`a_run_stopped_at_each_archive_boundary_resumes_to_one_runs_output`; a
-  `wide` shard through its build entry is #1386's); (b) a started archive finishes past the
-  deadline, and an archive's first member starts one read before it and not at it
-  (`a_deadline_finishes_started_archives_and_starts_none_at_it`); (c) each of fifteen spoiled
-  records or kept files makes only its archive be read again, with one `record not used:` line
-  giving its reason and one `archive read:` line (`a_record_not_used_is_read_again`); a record of
-  32 MiB is read and one byte more refused (`a_record_over_the_cap_is_refused_and_one_at_it_is_read`);
-  a local header grown on the host with the same directory sends its archive back, and a host
-  that flips it at each read fails the build after the second read
-  (`a_local_header_changed_on_the_host_sends_its_archive_back`); (d) a failure in the third
-  archive keeps the first two records and the next run reads only the third, as its printed
-  lines say (`a_failure_keeps_the_finished_archives`); (e) `--repin` reads again only the archive
-  the host changed (`repin_reads_again_only_the_archive_the_host_changed`); (f) the lock and the
-  staged names (`one_run_per_tier_and_staged_records_are_removed`).
+- records and resumed runs (`resume_tests.rs`, ADR 0050 Verification; three archives served
+  from memory, one job, a clock counting member data reads; each test's doc comment lists its
+  cases): (a) stopped before each archive, the next run publishes one run's files reading only
+  the archives left, and `fetch` on a built cache downloads nothing (a `wide` shard through its
+  build entry is #1386's); (b) a started archive finishes past the deadline, and a first member
+  starts one read before it and not at it; (c) fifteen spoiled records or kept files, each
+  read again with its `record not used:` reason printed; a record at 32 MiB read, one byte
+  more refused; a local header changed on the host sends its archive back, once (two reads,
+  then the run publishes) or at every read (the build fails after two); (d) a failure keeps the
+  finished archives' records; (e) `--repin` reads again only a changed archive; (f) the lock
+  and the staged names.
 - archive sample's member reads (`archive_tests.rs`): two archives read end to end (a stored
   and a deflated member's rows with their exact URLs, every request logged: per member its
   44-byte local header and its data, nothing for the members left out; the header line; a

@@ -385,12 +385,6 @@ impl std::fmt::Debug for Deadline<'_> {
     }
 }
 
-impl Deadline<'_> {
-    fn passed(&self) -> bool {
-        (self.now)() >= self.at
-    }
-}
-
 /// What [`sample_at`] gives: the groups and pins to publish, or, when its deadline left an
 /// archive without a record, how many of the planned archives have one.
 #[derive(Debug)]
@@ -433,7 +427,7 @@ fn read_archives(
         s.left = p.members.len();
         s.kept = vec![None; p.members.len()];
         s.done = p.members.is_empty();
-        work.extend((0..p.members.len()).map(|m| (a, m)));
+        work.extend(p.members.iter().enumerate().map(|(m, e)| (a, p, m, e)));
     }
     let total = work.len();
     let next = AtomicUsize::new(0);
@@ -450,11 +444,7 @@ fn read_archives(
                     if failed.load(Ordering::SeqCst) {
                         break;
                     }
-                    let Some(&(a, m)) = work.get(k) else { break };
-                    let (Some(p), Some(e)) = (
-                        planned.get(a),
-                        planned.get(a).and_then(|p| p.members.get(m)),
-                    ) else {
+                    let Some(&(a, p, m, e)) = work.get(k) else {
                         break;
                     };
                     {
@@ -462,7 +452,7 @@ fn read_archives(
                         let Some(s) = st.get_mut(a) else { break };
                         let go = *s
                             .started
-                            .get_or_insert_with(|| !deadline.is_some_and(Deadline::passed));
+                            .get_or_insert_with(|| !deadline.is_some_and(|d| (d.now)() >= d.at));
                         if !go {
                             continue;
                         }

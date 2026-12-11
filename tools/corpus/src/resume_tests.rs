@@ -8,23 +8,19 @@ use std::path::PathBuf;
 use super::*;
 
 /// Three archives of `source(3)`: `000.zip` with two sampled members, `001.zip` and `002.zip`
-/// with one each. Every member's bytes are 13 or 14 long (no request but a data read has
-/// that length).
+/// with one each; no member's data is 41 or 44 bytes long (a local header read's length).
 fn three() -> Served {
     let mut s = Served::default();
-    for (n, members) in [
-        (
-            "000",
-            vec![
-                stored("000/000002.pdf", b"%PDF-1.4 zero"),
-                deflated("000/000004.pdf", b"%PDF-1.4 four"),
-            ],
-        ),
-        ("001", vec![stored("001/000010.pdf", b"%PDF-1.4 ten")]),
-        ("002", vec![stored("002/000012.pdf", b"%PDF-1.4 twelve")]),
-    ] {
-        s.files.insert(url(n), archive(&members, 0));
-    }
+    let one = |name, data: &[u8]| archive(&[stored(name, data)], 0);
+    let first = [
+        stored("000/000002.pdf", b"%PDF-1.4 zero"),
+        deflated("000/000004.pdf", b"%PDF-1.4 four"),
+    ];
+    s.files.insert(url("000"), archive(&first, 0));
+    s.files
+        .insert(url("001"), one("001/000010.pdf", b"%PDF-1.4 ten"));
+    s.files
+        .insert(url("002"), one("002/000012.pdf", b"%PDF-1.4 twelve"));
     s
 }
 
@@ -431,11 +427,21 @@ fn a_local_header_changed_on_the_host_sends_its_archive_back() {
     clear(&s);
     assert_eq!(published(run(&s, &c, None, None).unwrap()), want);
     assert_eq!(read_archives_of(&s), [url("001")]);
-    // A host that serves the other version at each read of that local header: the archive is
-    // read twice in the run, and its second record failing the check fails the build.
-    let flip = Flip(&s, AtomicUsize::new(0), [gap, extra]);
+    // A host that changes that local header once, between the read and the check: the archive
+    // is read twice (the bound) and the run publishes the new offset. One that changes it at
+    // each read: the second record this run wrote fails the check too, and the build fails.
+    let once = Flip(&s, AtomicUsize::new(0), [gap.clone(), extra.clone()], 1);
+    let c = Cache::new("once", "regress");
+    let store = c.store();
+    let got = sample(&once, &[source(3)], None, 1, &store, None).unwrap();
+    assert_eq!(published(got), want);
+    let read = format!("archive read: {}", url("001"));
+    assert_eq!(lines(&store.said(), &read).len(), 2);
+    let flip = Flip(&s, AtomicUsize::new(0), [gap, extra], usize::MAX);
     let c = Cache::new("flip", "regress");
-    let e = sample(&flip, &[source(3)], None, 1, &c.store(), None).unwrap_err();
+    let store = c.store();
+    let e = sample(&flip, &[source(3)], None, 1, &store, None).unwrap_err();
+    assert_eq!(lines(&store.said(), &read).len(), 2);
     let want = format!(
         "{}: its record failed the publish check after this run",
         url("001")
@@ -444,8 +450,8 @@ fn a_local_header_changed_on_the_host_sends_its_archive_back() {
 }
 
 /// Serves `.0`, except `001.zip`, answered from the two versions in `.2` in turn, switching at
-/// each read of its local header (offset 0).
-struct Flip<'a>(&'a Served, AtomicUsize, [Vec<u8>; 2]);
+/// each read of its local header (offset 0) up to its `.3`-th read, then staying.
+struct Flip<'a>(&'a Served, AtomicUsize, [Vec<u8>; 2], usize);
 
 impl Ranges for Flip<'_> {
     fn length(&self, url: &str) -> Result<u64, String> {
@@ -462,7 +468,7 @@ impl Ranges for Flip<'_> {
         } else {
             self.1.load(Ordering::SeqCst).saturating_sub(1)
         };
-        let f = &self.2[side % 2];
+        let f = &self.2[side.min(self.3) % 2];
         Ok(f[n(start)..add(n(start), n(len))].to_vec())
     }
 }
@@ -508,7 +514,7 @@ fn one_run_per_tier_and_staged_records_are_removed() {
     }
     // A staged record (its name ends `.tmp`) is removed; a record and other names stay.
     let dir = c.dir.join("build/regress");
-    for n in ["a.rec.123.0.tmp", "x.rec", "x.tmpl"] {
+    for n in ["0123.4567.0.tmp", "x.rec", "x.tmpl"] {
         std::fs::write(dir.join(n), b"x").unwrap();
     }
     drop(c.store());

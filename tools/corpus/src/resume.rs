@@ -134,7 +134,7 @@ impl Store {
         };
         for entry in std::fs::read_dir(&dir).map_err(at(&dir))? {
             let p = entry.map_err(at(&dir))?.path();
-            if p.to_string_lossy().ends_with(STAGED) {
+            if p.to_string_lossy().ends_with(STAGED) && !p.is_dir() {
                 std::fs::remove_file(&p).map_err(at(&p))?;
             }
         }
@@ -427,6 +427,10 @@ pub fn check(
     p: &Planned,
     rec: &[Kept],
 ) -> Result<Checked, CheckFail> {
+    let planned = p.members.iter().map(|e| (e.name.as_str(), e.header_offset));
+    if !planned.eq(rec.iter().map(|k| (k.name.as_str(), k.header))) {
+        return Err(CheckFail::Unused("its members differ from the plan".into()));
+    }
     let mut rows = Vec::with_capacity(rec.len());
     for (e, k) in p.members.iter().zip(rec) {
         check_kept(&store.kept_path(&k.blob), e.size, &k.blob, e.crc32)

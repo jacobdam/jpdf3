@@ -882,7 +882,16 @@ mod tests {
             assert!(!c.join("git").exists(), "{tier}: a git source was fetched");
             drop(held);
         }
-        let a = p(&["build", "wide-0001", "--repin", "--cache", &cache]).unwrap();
+        let a = p(&[
+            "build",
+            "wide-0001",
+            "--repin",
+            "--jobs",
+            "1",
+            "--cache",
+            &cache,
+        ])
+        .unwrap();
         let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
         let host = NoHost::default();
         assert!(build_tier(&a, &c, &root, &host).is_err());
@@ -941,6 +950,13 @@ mod tests {
 
     #[test]
     fn a_failed_pins_publish_writes_the_old_manifest_back() {
+        // A missing `wide` directory is made by the publish (ADR 0050 point 4), not before.
+        let wide = scratch("outputs-wide");
+        std::fs::create_dir_all(wide.join("tools/corpus/manifests")).unwrap();
+        let out = Outputs::check(&wide, Tier::Wide(1)).unwrap();
+        assert!(!wide.join(jpdf_corpus::WIDE_DIR_REL).exists());
+        out.publish("m", Some("p")).unwrap();
+        assert_eq!(std::fs::read_to_string(&out.manifest).unwrap(), "m");
         let root = scratch("outputs");
         std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
         let out = Outputs::check(&root, Tier::Regress).unwrap();
