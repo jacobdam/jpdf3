@@ -55,6 +55,7 @@ fn case(id: &'static str, status: &'static str) -> CaseResult {
         baseline: None,
         footprint: None,
         footprint_baseline: None,
+        footprint_first: None,
         stderr: Some("SECRET-STDERR".into()),
     }
 }
