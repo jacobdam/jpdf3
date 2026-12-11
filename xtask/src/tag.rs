@@ -7,6 +7,10 @@
 //! owner text here (#217, audit 0005 AS.1, audit 0008 AS.2). Readers must strip at least what
 //! the guard strips: then every body the guard lets through is tagged here.
 
+/// The owner's GitHub login. The agent works through the same account (CONSTITUTION 1), so
+/// agent text is tagged and written by this login; text by any other login is a stranger's.
+pub const OWNER: &str = "jacobdam";
+
 /// The tag every agent issue, PR body and comment starts with.
 pub const TAG: &str = "🤖 jpdf-agent";
 

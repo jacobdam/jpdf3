@@ -117,9 +117,12 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
        final check and design final check rounds below. A light PR that a light-lane round 2
        moved to strict without a reviewer's answer (ops/tick/review.md step 5) still reads as
        light unless its description was changed.
-     - Only comments whose body starts (after leading whitespace, as the guard strips it:
-       `xtask/src/tag.rs`, #217) with `🤖 jpdf-agent` count;
-       the agent and the owner share one account, so the author can't tell them apart.
+     - Only comments by the owner's account (`author.login` exactly `jacobdam`, `OWNER` in
+       `xtask/src/tag.rs`) whose body starts (after leading whitespace, as the guard strips it,
+       #217) with `🤖 jpdf-agent` count. The agent and the owner share that account, so the
+       tag tells them apart and the author tells them from a stranger (#816, audit 0006 AS.3):
+       a stranger's tagged review, triage or `lane: strict` answer counts for nothing, nor
+       does a comment with no author (`null`, a deleted account).
      - Headers are read only at the start of the first line, right after the tag and any
        whitespace: a tagged reply that quotes a header later on its first line is no header
        (audit 0007 AC.113). Rounds: the highest K in a
@@ -318,9 +321,10 @@ by anyone who can comment or push a branch; this tool only counts lines in it an
 titles, job names and conclusions into the markdown report, with `|` replaced and control
 characters and U+2028/U+2029 turned into spaces, so a value can't break a table or list. In
 `metrics.json` every string is escaped (Behavior), so a value can't end its string early.
-- **What could go wrong:** a stranger's comment starting with the agent tag would be counted
-  as a review, and a description edited to `Lane: light` would move a PR's cap to 2. Accepted: the report is retro input, not a gate, and a forged comment can only
-  change numbers in a report that a session reads as data (CONSTITUTION 1).
+- **What could go wrong:** a description edited to `Lane: light` would move a PR's cap to 2.
+  Accepted: the report is retro input, not a gate, and only the PR's author or a maintainer
+  can edit its description. A stranger's comment starting with the agent tag is not counted
+  (Behavior, Review; #816): it could otherwise add rounds, findings or a strict answer.
 - **Commands:** fixed argument lists, no shell (the follow-up search is a constant); the only
   interpolated values are the two validated dates and run ids parsed as `u64` (digits only, so `jobs-<id>.json` can't name
   another path).
@@ -369,7 +373,7 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   the default `--since` over two records with no `Kind:` line, including a record added two
   days after `--until` skipped and one added the day after it seen), index rows (malformed rows, impossible times included, skipped and
   counted; period edges; a signed exit code or duration), timestamps (nothing after the `Z`,
-  time bounds), review parsing (tag check, header on the first line only, round K from review headers
+  time bounds), review parsing (tag check, author check (a stranger's tagged review, second review, triage or `lane: strict` answer, by another login, a login differing only in case, an empty, `null` or missing login, a string, `null`, empty or missing author, alone or beside the owner's review; near miss: the same comments by the owner's account), header on the first line only, round K from review headers
   only, final check in round 5 only, design final check from round 5 on and counted apart
   (near misses: round 4, other wordings, a missing space, not the first line), the lane line
   (light with the tag on its own line, bare `Lane: light`; near misses: `Lane: strict`,

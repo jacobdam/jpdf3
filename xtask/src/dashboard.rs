@@ -884,7 +884,7 @@ mod tests {
     fn pr(n: u64, merged: &str, rounds: Option<u64>) -> String {
         let comments = rounds.map_or_else(String::new, |k| {
             format!(
-                r#"{{"body": "🤖 jpdf-agent **AI review, round {k}** of abc\n\nR{k}.1 [minor] a:1: x"}}"#
+                r#"{{"author": {{"login": "jacobdam"}}, "body": "🤖 jpdf-agent **AI review, round {k}** of abc\n\nR{k}.1 [minor] a:1: x"}}"#
             )
         });
         format!(r#"{{"number": {n}, "mergedAt": "{merged}T12:00:00Z", "comments": [{comments}]}}"#)
