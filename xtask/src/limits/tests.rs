@@ -610,6 +610,17 @@ fn run_with_a_fake_cli_writes_the_results() {
         let memory = results.iter().find(|r| r.id == "memory-cap").unwrap();
         assert_eq!(memory.status, "over_footprint", "{memory:?}");
         assert!(memory.footprint > Some(footprint_limit(1)), "{memory:?}");
+        // Over on its first run too, so it ran again, with that footprint kept.
+        assert!(
+            memory.footprint_first > Some(footprint_limit(1)),
+            "{memory:?}"
+        );
+        let json = std::fs::read_to_string(out.join("limits.json")).unwrap();
+        let first = memory.footprint_first.unwrap();
+        assert!(
+            json.contains(&format!(",\"footprint_first\":{first},\"stderr\"")),
+            "{json}"
+        );
     }
     // With no entry for the platform at this target, nothing is checked against a baseline.
     let results = run_results(&root, &cli, mem, &out, MIN_MIB + 1).unwrap();
@@ -841,9 +852,10 @@ fn macos_footprint_rules_hold_at_their_exact_boundaries() {
 }
 
 /// A case that opens, measured on macOS against a baseline of `counted` and footprint 0 (so
-/// the footprint limit is 16 MiB), its runs exiting 0 with the counted peak `peak` and the
-/// footprints `seq` in turn (then 0): its result and how many times it ran.
-fn opens_with_footprints(peak: u64, counted: u64, seq: &[u64]) -> (CaseResult, usize) {
+/// the footprint limit is 16 MiB), its runs reporting the counted peak `peak` and the
+/// footprints and exit codes of `seq` in turn (then 0 and 0), run `n` (from 1) taking `n` ms:
+/// its result and how many times it ran.
+fn opens_with_footprints(peak: u64, counted: u64, seq: &[(u64, i32)]) -> (CaseResult, usize) {
     let case = CASES
         .iter()
         .copied()
@@ -861,15 +873,18 @@ fn opens_with_footprints(peak: u64, counted: u64, seq: &[u64]) -> (CaseResult, u
     );
     let mut calls = 0;
     let r = measure(case, 9, Host::Macos, &base, &mut || {
-        let f = seq.get(calls).copied().unwrap_or(0);
+        let (f, code) = seq.get(calls).copied().unwrap_or((0, 0));
         calls = calls.saturating_add(1);
-        Some(outcome(
-            Status::Ok,
-            Some(0),
-            &format!(
-                "jpdf-cli: memory: peak {peak} bytes, cap 1610612736 bytes\n  {f}  peak memory footprint\n"
-            ),
-        ))
+        Some(Outcome {
+            took: Duration::from_millis(calls as u64),
+            ..outcome(
+                if code == 0 { Status::Ok } else { Status::Error },
+                Some(code),
+                &format!(
+                    "jpdf-cli: memory: peak {peak} bytes, cap 1610612736 bytes\n  {f}  peak memory footprint\n"
+                ),
+            )
+        })
     });
     (r, calls)
 }
@@ -880,32 +895,43 @@ fn opens_with_footprints(peak: u64, counted: u64, seq: &[u64]) -> (CaseResult, u
 #[test]
 fn an_over_footprint_case_runs_again_once() {
     let over = 16 * MIB + 1;
-    // Over, then within: passes on the second run.
-    let (r, calls) = opens_with_footprints(5, 1 << 40, &[over, 16 * MIB]);
+    // Over, then within: passes on the second run, whose time is the case's.
+    let (r, calls) = opens_with_footprints(5, 1 << 40, &[(over, 0), (16 * MIB, 0)]);
     assert_eq!(
-        (r.status, r.footprint, r.footprint_first, calls),
-        ("pass", Some(16 * MIB), Some(over), 2),
+        (r.status, r.footprint, r.footprint_first, r.ms, calls),
+        ("pass", Some(16 * MIB), Some(over), Some(2), 2),
         "{r:?}"
     );
     assert_eq!(r.stderr, None);
     // Over twice: fails with both footprints, and no third run.
-    let (r, calls) = opens_with_footprints(5, 1 << 40, &[over, over + 7]);
+    let (r, calls) = opens_with_footprints(5, 1 << 40, &[(over, 0), (over + 7, 0)]);
     assert_eq!(
-        (r.status, r.footprint, r.footprint_first, calls),
-        ("over_footprint", Some(over + 7), Some(over), 2),
+        (r.status, r.footprint, r.footprint_first, r.ms, calls),
+        ("over_footprint", Some(over + 7), Some(over), Some(2), 2),
         "{r:?}"
     );
     assert!(r.stderr.is_some());
-    // Within the first time: one run, no first footprint.
-    let (r, calls) = opens_with_footprints(5, 1 << 40, &[16 * MIB]);
+    // Over, then a wrong exit: the second run's verdict, exit and stderr are the case's.
+    let (r, calls) = opens_with_footprints(5, 1 << 40, &[(over, 0), (16 * MIB, 3)]);
     assert_eq!(
-        (r.status, r.footprint, r.footprint_first, calls),
-        ("pass", Some(16 * MIB), None, 1),
+        (r.status, r.exit, r.footprint_first, r.ms, calls),
+        ("wrong_exit", Some(3), Some(over), Some(2), 2),
+        "{r:?}"
+    );
+    assert!(
+        r.stderr
+            .is_some_and(|e| e.contains(&format!("  {}  peak", 16 * MIB)))
+    );
+    // Within the first time: one run, no first footprint.
+    let (r, calls) = opens_with_footprints(5, 1 << 40, &[(16 * MIB, 0)]);
+    assert_eq!(
+        (r.status, r.footprint, r.footprint_first, r.ms, calls),
+        ("pass", Some(16 * MIB), None, Some(1), 1),
         "{r:?}"
     );
     // Over the counted baseline (checked before the footprint): one run, even with the
     // footprint over too.
-    let (r, calls) = opens_with_footprints(MIB + 1, 0, &[over, 0]);
+    let (r, calls) = opens_with_footprints(MIB + 1, 0, &[(over, 0), (0, 0)]);
     assert_eq!(
         (r.status, r.footprint, r.footprint_first, calls),
         ("over_baseline", Some(over), None, 1),

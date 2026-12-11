@@ -96,7 +96,8 @@ Status: implemented
    reallocation's growth only, so the copy's overlap shows only in the OS peak, which every
    case checks. The case is #839, deferred until the first code that grows such a buffer
    (ADR 0017, Requirements on future callers 3).
-5. **Runs and verdicts.** Each file gets one run, `jpdf-cli info <absolute path>` (on macOS
+5. **Runs and verdicts.** Each file gets one run (two when the first ends `over_footprint`,
+   item 6), `jpdf-cli info <absolute path>` (on macOS
    `/usr/bin/time -l jpdf-cli info <absolute path>`: `time` exits with `jpdf-cli`'s code, and
    when a signal ended `jpdf-cli` it writes its lines and then ends by the same signal, so the
    run is still a `crash` with that `signal`), with
@@ -170,7 +171,9 @@ Status: implemented
    at 449 121 664 bytes, over its limit, with its counted peak the same to the byte as the
    baseline run's, while five other runs of the same code on the same runner image measured
    316 to 326 MB, its rerun included. A regression that grows the footprint fails both runs; a
-   one-run outlier like that one doesn't fail main.
+   one-run outlier like that one doesn't fail main. A footprint over its bound in only one of
+   two runs passes (Limits, What broken implementation still passes). ADR 0017 §4 sets the
+   bound and not how many runs measure it: this re-run is this spec's.
    With no entry for the platform at this `--mib` (a local run at another size, or a macOS
    version the file doesn't hold), the last three are not checked and stderr says so first. The
    committed file holds `linux` and `macos-26` at 64 and 500 and `macos-15` at 64 for every case
@@ -294,8 +297,11 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   footprint. The re-run (`an_over_footprint_case_runs_again_once`, item 6): a first footprint
   of 16 MiB + 1 over a footprint baseline of 0 runs the case again, and a second footprint of
   exactly 16 MiB passes with the first kept, while one over again is `over_footprint` with both
-  kept and no third run; a first footprint of exactly 16 MiB runs once; and an `over_baseline`
-  run with the footprint over too runs once. The lookup under the wrong platform or `--mib` key
+  kept and no third run, and a second run that exits 3 is `wrong_exit` with its exit and
+  stderr; in each the case's time is the second run's; a first footprint of exactly 16 MiB runs
+  once; and an `over_baseline` run with the footprint over too runs once. End to end on macOS,
+  `run_with_a_fake_cli_writes_the_results`' `memory-cap`, over a footprint baseline of 1 on
+  both runs, keeps its first footprint in the result and in `limits.json`. The lookup under the wrong platform or `--mib` key
   (`baselines_are_keyed_by_platform_and_target`: `macos-15` and `macos-26` each get their own
   entry, and `macos-14`, `macos-27` and the bare `macos` none; it also refuses another platform
   key (`macos`, `macos-`, `macos-0`, `macos-015`, `macos-26.5`, `Macos-26`, a space or a
@@ -342,7 +348,9 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   plus the runs); the three memory cases add about 3.5 s of runs (2.3 s, 1.3 s and 0.02 s in a
   Linux container on the Mac mini). The four `rebuild-` cases add about 10 s of runs at 500
   (3.1 s, 3.1 s, 2.0 s and 1.9 s in that container; 3.5 s, 3.5 s, 1.8 s and 1.9 s on the Mac
-  mini), and about 2 s at 64 (#588). Each run is bounded by its 20 s limit.
+  mini), and about 2 s at 64 (#588). Each run is bounded by its 20 s limit; on macOS a case
+  whose first run ends `over_footprint` runs once more (item 6), so a run takes at most one
+  more run per case.
 
 ## Security
 - Inputs: the two flags, the baseline file (a repository file, parsed strictly: item 6) and
@@ -398,8 +406,10 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
     `the_footprint_line_is_parsed_exactly`. A `re-resolve` whose object came to fit the cache
     (fewer fillers, a smaller object) fails `re_resolve_parses_its_object_once_per_page` at the
     scaled sizes and `re_resolve_sizes_sit_where_the_spec_says` at the release ones.
-  - Still passing on macOS: a footprint that grows by less than a quarter + 16 MiB, and
-    libmalloc retention on a path no case takes.
+  - Still passing on macOS: a footprint that grows by less than a quarter + 16 MiB,
+    libmalloc retention on a path no case takes, and a footprint over its bound in one run of
+    two (retention that depends on allocator or runner state and shows only now and then),
+    since an `over_footprint` run runs again and the second run decides (item 6).
 - What the tests can't see: the real peaks and times under the release build. The `ci linux`
   run at 64 MiB on each PR and the nightly at 500 MiB (both on Linux under the 2 GiB limit)
   measure them against the baseline and the ceiling; `ci macos` at 64 MiB on pushes to main

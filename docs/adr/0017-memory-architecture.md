@@ -183,9 +183,7 @@ measurement catches what is left.
   - on Linux, its OS peak passes 2 GiB − 64 MiB (exactly that passes, one byte more fails);
   - on macOS, its footprint passes 2 GiB − 64 MiB or `baseline + baseline / 4 + 16 MiB` (the
     same integer rule): the counter sees only live bytes, and memory libmalloc
-    keeps after a free (#165) shows only in the footprint; a case over its footprint baseline
-    alone runs once more, and the second run decides (#1452: one hosted-runner run measured a
-    footprint 38 % over five others of the same code);
+    keeps after a free (#165) shows only in the footprint;
   - its counted peak is 0 (no allocator installed).
 
   The counted peak of single-threaded code is the same on every run, so its tolerance is tight;
