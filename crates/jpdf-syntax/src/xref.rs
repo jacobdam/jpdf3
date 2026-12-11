@@ -998,6 +998,16 @@ impl XrefDocument {
         got
     }
 
+    /// The production of the object `r`: parsed where its entry puts it.
+    fn produce_object(&self, r: ObjRef) -> Result<(Value, Made), SyntaxError> {
+        let (value, span) = match self.locate(r) {
+            Location::At(offset) => self.parse_at(r, offset)?,
+            Location::Compressed { stream, index } => self.compressed(r, stream, index, true)?,
+            Location::Null => (mem::arc(Object::Null)?, None),
+        };
+        Ok((Value::Object(value), span))
+    }
+
     /// Produces `key` with its record (a miss of [`Self::read_key`]), then caches it if it
     /// fits. An object is parsed where its entry puts it; a table is read from its object
     /// stream ([`Self::objstm_table`]). A failure takes back the span the production added.
@@ -1010,12 +1020,7 @@ impl XrefDocument {
         let budget = self.state.budget();
         budget.begin_frame(true)?;
         let made = match key {
-            Key::Object(r) => match self.locate(r) {
-                Location::At(offset) => self.parse_at(r, offset),
-                Location::Compressed { stream, index } => self.compressed(r, stream, index, true),
-                Location::Null => mem::arc(Object::Null).map(|v| (v, None)),
-            }
-            .map(|(value, span)| (Value::Object(value), span)),
+            Key::Object(r) => self.produce_object(r),
             Key::Table(stream) => self.objstm_table(stream).map(|t| (Value::Table(t), None)),
         };
         // A production that fails keeps no record: its frame is dropped, with nothing copied.
