@@ -812,6 +812,23 @@ fn cases() -> Option<Vec<Case>> {
             swap(stream_file("", "", None), "/Length 49", "/Length 59", 0)?,
             vec![StreamLengthRecovered],
         ),
+        // #1025: a `/Length` one byte over the records takes the LF before `endstream` into
+        // the data, which the records don't read; in a hybrid file's `/XRefStm` too.
+        (
+            "xref-stream-data-long",
+            swap(stream_file("", "", None), "/Length 49", "/Length 50", 0)?,
+            vec![XrefStreamDataLong],
+        ),
+        (
+            "xrefstm-data-long",
+            swap(
+                stream_file("", "", Some("/Size 7 /Root 1 0 R /XRefStm XREFSTM")),
+                "/Length 49",
+                "/Length 50",
+                0,
+            )?,
+            vec![XrefStreamDataLong],
+        ),
         (
             "repeat-xref-type",
             stream_file("", "/Type /XRef", None),

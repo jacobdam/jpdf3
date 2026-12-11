@@ -10,6 +10,7 @@ use crate::input::Input;
 use crate::lexer::{LexBudget, Parser, Token};
 use crate::mem;
 use crate::object::{Dict, Object};
+use crate::recovery::Tolerance;
 use crate::stream;
 use crate::xref::Entry;
 
@@ -175,9 +176,10 @@ pub(crate) fn read_entries(
         }
     }
     if cursor != body.end {
-        // Longer data than the entries take: qpdf warns and reads on; a tolerance needs its
-        // engine table first (P14, #1025).
-        return Err(malformed("cross-reference stream data too long", offset));
+        // Bytes after the last subsection's records: qpdf (with a warning) and mutool read the
+        // records `/Index` names and nothing after, whatever the bytes are and however many
+        // (P14; #1025, crates/jpdf-cos/tests/engines/xref_stream_long.tsv).
+        budget.note(Tolerance::XrefStreamDataLong);
     }
     Ok(())
 }

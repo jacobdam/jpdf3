@@ -4,7 +4,9 @@
 
 use crate::xref::chain_only;
 use crate::xref_stream::{FILTERED, MAX_FIELD_WIDTH};
-use crate::{Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, Tolerances, XrefDocument};
+use crate::{
+    Limits, ObjRef, Object, Opened, Recovery, SyntaxError, Tolerance, Tolerances, XrefDocument,
+};
 
 const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
 const NONE: Tolerances = Tolerances::NONE;
@@ -261,28 +263,39 @@ fn index_pairs_are_checked() {
     }
 }
 
-/// The data holds exactly the records `/Index` asks for: one byte short or one over is
-/// malformed (qpdf reads the longer one with a warning; #1025 measures it).
+/// The data holds at least the records `/Index` asks for: one byte short is malformed. Bytes
+/// after them are not read, with `XrefStreamDataLong` (#1025: qpdf and mutool read the same
+/// entries on every input of crates/jpdf-cos/tests/engines/xref_stream_long.tsv): one byte, and
+/// a whole extra record that would list object 3 at object 1's offset, which stays missing.
 #[test]
-fn data_length_must_match_the_records() {
-    let with = |extra: &[u8], cut: usize| {
+fn data_length_must_cover_the_records() {
+    // `extra`: the bytes after the records; `None` for a record of object 3 at object 1.
+    let with = |extra: Option<&[u8]>, cut: usize| {
         stream_file(&[CATALOG], "/Size 3 /W [1 4 1]", |o, at| {
             let mut d = records(o, at);
             d.truncate(d.len().saturating_sub(cut));
-            d.extend(extra);
+            d.extend(extra.map_or_else(|| recs(&[(1, o[0], 0)]), <[u8]>::to_vec));
             d
         })
     };
-    assert!(parse(&with(b"", 0)).is_ok());
+    let read = |data: &[u8]| {
+        let doc = parse(data).expect("opens");
+        ((value(&doc, 1), value(&doc, 3)), doc.recovery())
+    };
+    let catalog = value_in(&with(Some(b""), 0), 1);
+    assert!(matches!(catalog, Ok(Object::Dict(_))), "{catalog:?}");
+    let objects = (catalog, Ok(Object::Null));
+    let long = Recovery::with_tolerances(NONE.with(Tolerance::XrefStreamDataLong));
+    assert_eq!(
+        read(&with(Some(b""), 0)),
+        (objects.clone(), Recovery::default())
+    );
+    assert_eq!(read(&with(Some(b"\x00"), 0)), (objects.clone(), long));
+    assert_eq!(read(&with(None, 0)), (objects, long));
     assert_bad(
-        &with(b"", 1),
+        &with(Some(b""), 1),
         "cross-reference stream data too short",
         "short",
-    );
-    assert_bad(
-        &with(b"\x00", 0),
-        "cross-reference stream data too long",
-        "long",
     );
 }
 
@@ -507,7 +520,10 @@ fn prev_chains_mix_tables_and_streams() {
 /// A hybrid file: objects 1 (catalog), 2 and 4 (written twice, `(stream)` then `(table)`); the
 /// table lists 1 and 2, and object 4 by `table4` (`""` not, `"free"`, `"used"` the second
 /// copy); the stream (object 5, `/Index [4 2]`) lists the first copy of 4, then itself, with
-/// `data` `"ok"`, `"long"` (one byte over), `"short"` (one byte in all), `"escape"` or `"huge"` (`/Index [4 2097000]`). `xrefstm` goes in
+/// `data` `"ok"`, `"late"` (`/W [1 4 0]`: its second record is type 2, which needs a third
+/// field, so it fails after the first is read), `"long"` (one byte over, read with
+/// `XrefStreamDataLong`), `"short"` (one byte in all), `"escape"` (`late`
+/// with a name the lexer reads by a tolerance) or `"huge"` (`/Index [4 2097000]`). `xrefstm` goes in
 /// the trailer, `{at}` replaced by the stream's offset. Its offsets don't depend on the
 /// trailer.
 pub(crate) fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
@@ -518,13 +534,20 @@ pub(crate) fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
     let alt = put(&mut out, 4, b"(table)");
     let at = out.len();
     let mut d = recs(&[(1, four, 0), (1, at, 0)]);
-    // `escape`: one byte over, with a name the lexer reads by a tolerance (`NameEscape`).
     let mut dict = "/Size 6 /W [1 4 1] /Index [4 2]".to_string();
+    // Two records of `/W [1 4 0]`: object 4 in use, then a type 2 entry with no index field.
+    let late = || {
+        let mut d = recs(&[(1, four, 0), (2, at, 0)]);
+        d.remove(5);
+        d.pop();
+        (d, "/Size 6 /W [1 4 0] /Index [4 2]".to_string())
+    };
     match data {
+        "late" => (d, dict) = late(),
         "long" => d.push(0),
         "short" => d.truncate(1),
         "escape" => {
-            d.push(0);
+            (d, dict) = late();
             dict.push_str(" /N#zz 1");
         }
         "huge" => dict = "/Size 6 /W [1 4 1] /Index [4 2097000]".to_string(),
@@ -562,8 +585,11 @@ fn a_hybrid_files_stream_comes_after_its_table() {
     assert_eq!(read("", stm, "ok"), (string("stream"), NONE));
     assert_eq!(read("free", stm, "ok"), (null.clone(), NONE));
     assert_eq!(read("used", stm, "ok"), (string("table"), NONE));
+    // A stream one byte over is read, its extra byte not (#1025).
+    let long = NONE.with(Tolerance::XrefStreamDataLong);
+    assert_eq!(read("", stm, "long"), (string("stream"), long));
     // Each `/XRefStm` that isn't a readable stream: the table alone, the kind set. A stream that
-    // fails after its records are read (`long`) contributes nothing, its records included. An
+    // fails after its first record is read (`late`) contributes nothing, that record included. An
     // offset at the white space before the stream's header is refused until #1027
     // measures it (qpdf, mutool and pdfinfo read the stream from one LF early).
     let at = stream_at(&hybrid("", "", "ok"));
@@ -576,7 +602,7 @@ fn a_hybrid_files_stream_comes_after_its_table() {
         ("/XRefStm 999999", "ok"),
         ("/XRefStm -1", "ok"),
         ("/XRefStm ({at})", "ok"),
-        (stm, "long"),
+        (stm, "late"),
         (stm, "short"),
         // What the failed read noted is taken back: no `NameEscape`.
         (stm, "escape"),
@@ -659,13 +685,13 @@ fn a_prev_stream_is_read_by_its_last_type() {
 
 /// A failed `/XRefStm` keeps its records' count, so `max_xref_entries` bounds every record read
 /// (R2.1 of PR #1026), and an ignored one counts as no section (R1.1): the table (3 entries),
-/// the `long` stream (2, counted, then failed) and an older table (1) at `/Prev` open at
+/// the `late` stream (2, counted, then failed) and an older table (1) at `/Prev` open at
 /// `max_xref_entries` 6 and fail at 5. An `/XRefStm` past the end or at an object that is no
 /// stream opens at `max_xref_sections` 1. A failed stream two tables name is read once: with
 /// the older table naming it too, 6 still opens.
 #[test]
 fn an_ignored_xrefstm_counts_nothing() {
-    let with_prev = |prev: usize| hybrid("", &format!("/XRefStm {{at}} /Prev {prev:010}"), "long");
+    let with_prev = |prev: usize| hybrid("", &format!("/XRefStm {{at}} /Prev {prev:010}"), "late");
     let older = with_prev(0).len();
     let mut data = with_prev(older);
     assert_eq!(data.len(), older);
@@ -1070,7 +1096,7 @@ fn the_chain_reads_stream_kinds_stay_with_the_view() {
     }
 }
 
-/// PR #1320 R1.3: an `/XRefStm` stream read and then ignored (`long`: it fails after its body
+/// PR #1320 R1.3: an `/XRefStm` stream read and then ignored (`late`: it fails after its body
 /// is read) takes back the stream kinds its body noted, as it takes back `NameEscape`: with a
 /// lone CR after `stream`, the table is read alone with `XRefStmIgnored` only. The control: the
 /// same start on a readable stream (`ok`) reports `StreamDataStart`.
@@ -1089,7 +1115,7 @@ fn an_ignored_xrefstm_takes_back_its_stream_kinds() {
         (value(&doc, 4), doc.recovery().tolerances())
     };
     assert_eq!(
-        cr("long"),
+        cr("late"),
         (Ok(Object::Null), NONE.with(Tolerance::XRefStmIgnored))
     );
     assert_eq!(
