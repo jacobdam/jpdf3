@@ -190,6 +190,12 @@ impl EncryptedDocument {
         self.doc.lexed()
     }
 
+    /// [`XrefDocument::entry_extra`] (tests).
+    #[cfg(test)]
+    pub(crate) fn entry_extra(&self, r: crate::ObjRef) -> u64 {
+        self.doc.entry_extra(r)
+    }
+
     /// The document, which from now on gives every object it parses to `decryptor` (ADR 0022
     /// point 7), the encryption dictionary and the objects referenced in it included.
     pub fn attach(mut self, decryptor: Box<dyn Decryptor>) -> XrefDocument {

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
-use crate::doc_state::{DocState, LexBudget, Operation};
+use crate::doc_state::{Cached, DocState, LexBudget, Operation, Record};
 use crate::object::{ObjRef, Object};
 use crate::objstm_tests::{USUAL, objstm};
 use crate::recovery::{Recovery, Tolerance};
@@ -171,8 +171,8 @@ fn a_restore_undoes_an_object_stream_table() {
     assert!(doc.objstm_cost(1).is_some());
     assert_eq!(
         doc.state().log_len(),
-        3,
-        "the object, its table, the stream's span"
+        4,
+        "the object, its admission, its table, the stream's span"
     );
     doc.restore().unwrap();
     assert_eq!(doc.objstm_cost(1), None);
@@ -207,9 +207,9 @@ fn a_key_written_many_times_is_one_entry() {
     // Object 2's `/Length` is compressed: its table is read, cached, then taken back.
     doc.resolve(obj(2)).unwrap();
     assert!(table(&doc).is_none());
-    // Object 2's span and cache entry, and the table's key, which keeps no value.
+    // Object 2's span, cache entry and admission, and the table's key, which keeps no value.
     let entries = doc.state().log_len();
-    assert_eq!(entries, 3);
+    assert_eq!(entries, 4);
     let t = table_of(&parse(&data));
     for _ in 0..3 {
         doc.state().cache_table(1, &t).unwrap();
@@ -299,8 +299,8 @@ fn begin_reruns_the_same_operation_and_cancels_another() {
     assert_eq!(seen(&doc), written);
     assert_eq!(
         doc.state().log_len(),
-        2,
-        "the span and the cache entry stay logged"
+        3,
+        "the span, the cache entry and the admission stay logged"
     );
     doc.restore().unwrap();
     assert_eq!(seen(&doc), start);
@@ -332,8 +332,8 @@ fn only_an_operation_logs_and_charges_its_log() {
     let (plain, plain_log) = charges(false);
     assert_eq!(plain_log, 0);
     let (logged, _) = charges(true);
-    // Objects 2 and 3: a span and a cache entry each.
-    assert_eq!(logged, plain + 4);
+    // Objects 2 and 3: a span, a cache entry and an admission each.
+    assert_eq!(logged, plain + 6);
 }
 
 /// A gauge that refuses exactly its `refuse`-th read (0-based), as `mem_tests`'s `Fake` does.
@@ -386,7 +386,7 @@ fn state() -> DocState {
 #[test]
 fn a_refused_log_charge_refuses_the_write() {
     let gauge = refusing();
-    let value = Arc::new(Object::Null);
+    let value = null_entry();
     let table = || {
         let (dict, body) = objstm(&USUAL);
         let data = crate::objstm_tests::file(&dict, &body, "null", &[(4, 1, 0)]);
@@ -423,14 +423,14 @@ fn a_refused_log_charge_refuses_the_write() {
 fn clearing_the_caches_ends_the_operation() {
     let mut state = state();
     state.begin(OPEN).unwrap();
-    state.cache_object(obj(1), &Arc::new(Object::Null)).unwrap();
+    state.cache_object(obj(1), &null_entry()).unwrap();
     state.set_retained(7);
     state.clear_caches();
     assert_eq!(
         (state.cache_len(), state.retained(), state.log_len()),
         (0, 0, 0)
     );
-    state.cache_object(obj(2), &Arc::new(Object::Null)).unwrap();
+    state.cache_object(obj(2), &null_entry()).unwrap();
     state.restore().unwrap();
     assert!(state.is_cached(obj(2)));
 }
@@ -522,4 +522,9 @@ fn begin_is_the_commit_point_after_earlier_writes() {
     doc.resolve(obj(1)).unwrap();
     doc.restore().unwrap();
     assert_eq!(seen(&doc), again);
+}
+
+/// A cache entry holding the null object with an empty record.
+fn null_entry() -> Arc<Cached> {
+    Arc::new(Cached::new(Arc::new(Object::Null), Record::default(), 0))
 }

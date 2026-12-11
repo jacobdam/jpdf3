@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
+use crate::doc_state::{Event, Record};
 use crate::lexer::{LexBudget, Parser};
 use crate::{FileBytes, Limits, ObjRef, Object, Opened, SyntaxError, XrefDocument};
 
@@ -195,7 +196,8 @@ fn a_decoded_token_needs_its_growth_exactly() {
 
 /// The containers grow the same way: an array of 200 objects (32 bytes each) last grows from
 /// 128 to 256 items, admitting 128 × 32 = 4096 bytes; a dictionary of 100 entries (56 bytes
-/// each) from 64 to 128, admitting 64 × 56 = 3584.
+/// each) from 64 to 128, admitting 64 × 56 = 3584. The record the resolve keeps (a 24-byte
+/// event per check and per object) is larger, so its exact copy is the room each file needs.
 #[test]
 fn a_container_needs_its_growth_exactly() {
     assert_eq!(size_of::<Object>(), 32, "the literals below assume it");
@@ -204,11 +206,23 @@ fn a_container_needs_its_growth_exactly() {
         56,
         "the literals below assume it"
     );
+    assert_eq!(size_of::<Event>(), 24, "the literals below assume it");
     let gauge = fake();
     let array = [&b"["[..], &b"1 ".repeat(200), b"]"].concat();
     let dict = [&b"<<"[..], &b"/k 1 ".repeat(100), b">>"].concat();
-    assert_boundary(gauge, &file(&[&array]), 1, 4096, "array");
-    assert_boundary(gauge, &file(&[&dict]), 1, 3584, "dictionary");
+    // Since the resolve keeps its record (specs/core/resolve-cache.md item 2), the largest
+    // admission is the record's exact copy: a check and an object per value, and the header's
+    // check, the closing check and the span (404 and 204 events of 24 bytes).
+    let record_len = |data: &[u8]| {
+        gauge.set_room(usize::MAX);
+        let doc = XrefDocument::parse(data, &Limits::default()).unwrap();
+        doc.resolve(obj(1)).unwrap();
+        doc.state().cached(obj(1)).unwrap().record().events().len()
+    };
+    let (array, dict) = (file(&[&array]), file(&[&dict]));
+    assert_eq!((record_len(&array), record_len(&dict)), (404, 204));
+    assert_boundary(gauge, &array, 1, 404 * 24, "array");
+    assert_boundary(gauge, &dict, 1, 204 * 24, "dictionary");
 }
 
 /// The stable sort of the xref entries admits its scratch bound, `len` entries of 12 bytes:
@@ -443,8 +457,24 @@ fn every_allocation_site_is_a_charge() {
         4 + 1 + 1 + 2 + (4 + 4 + 2) + 1 + 2 * 2 + (1 + 2) + 1,
         "open"
     );
-    // Name `A`, string `b`, 1 entry; the object's span; its `Arc`; its cache entry.
-    assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 6, "resolve");
+    // Name `A`, string `b`, 1 entry; the object's span; its `Arc`; its cache entry. Then its
+    // record (specs/core/resolve-cache.md item 2): the production's frame, one charge per
+    // event (each adds one, none is taken out), the exact copy (sized and extended), the
+    // entry's `Arc` and the admission.
+    let (_, n) = charges_of(|| doc.resolve(obj(1)).unwrap());
+    let record = doc.state().cached(obj(1)).unwrap().record().clone();
+    assert_eq!(
+        record,
+        Record::of(&[
+            Event::Checked(10),
+            Event::Objects(1),
+            Event::Checked(7),
+            Event::Objects(1),
+            Event::Checked(10),
+            Event::Span(9, 29),
+        ])
+    );
+    assert_eq!(n, 6 + 1 + record.events().len() + 2 + 1 + 1, "resolve");
     assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 0, "cached");
     // A free object and a missing one: one `Arc` each.
     assert_eq!(charges_of(|| doc.resolve(obj(0)).unwrap()).1, 1, "free");
@@ -884,10 +914,11 @@ fn the_encrypted_open_propagates_a_refusal() {
 
 /// The gauge reads the encrypted open adds to the plain open of the same file, as measured:
 /// for the indirect dictionary its resolve (the lexing budget's checks, the token after the
-/// value that tells a stream, the `Arc`, the span and the cache entry) and the exempt set; for
+/// value that tells a stream, the `Arc`, the span, its record (the frame, the event buffer's growth and
+/// its exact copy), the cache entry's `Arc`, the cache entry and its admission) and the exempt set; for
 /// the direct one its `Arc` and the exempt set (a checkpoint and an insert per reference).
 /// Removing the direct `Arc`'s charge or the walk's checkpoint changes them.
-const EXTRA_INDIRECT: usize = 139;
+const EXTRA_INDIRECT: usize = 146;
 const EXTRA_DIRECT: usize = 6;
 
 /// #576: a compressed resolve (the object stream's read, its offset table, the object
