@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for ops/proposals/grep-glob-root.md (#1208): the guard reads a Grep `glob` the way
+"""Tests for ops/proposals/guard-grep-glob-root.md (#1208): the guard reads a Grep `glob` the way
 Claude Code passes it and ripgrep reads it, so a glob that can select the sealed manifest is
 blocked from any root that holds a corpus, the checkout's parent and higher included.
 

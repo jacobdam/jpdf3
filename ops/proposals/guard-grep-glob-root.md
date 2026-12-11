@@ -1,10 +1,10 @@
 # Proposal: the guard reads a Grep `glob` as ripgrep reads it (#1208)
 
 Status: proposed for #1208 (audit 0011 finding AS.1), 2026-12-11. The diff
-[`grep-glob-root/guard.diff`](grep-glob-root/guard.diff) is against main 7156b14
+[`guard-grep-glob-root/guard.diff`](guard-grep-glob-root/guard.diff) is against main 7156b14
 (`.claude/hooks/guard.py` last changed in 1d28625, the guard-push-delete apply). The test is
-[`grep-glob-root/test-grep-glob-root.py`](grep-glob-root/test-grep-glob-root.py), with its hand
-mutants in [`grep-glob-root/mutants.py`](grep-glob-root/mutants.py).
+[`guard-grep-glob-root/test-grep-glob-root.py`](guard-grep-glob-root/test-grep-glob-root.py), with its hand
+mutants in [`guard-grep-glob-root/mutants.py`](guard-grep-glob-root/mutants.py).
 
 ## Problem
 `check_search` in `.claude/hooks/guard.py` blocks a Grep of the sealed corpus when its root holds
@@ -108,7 +108,7 @@ globs (`*.{rs,toml}`, two words `crates/**/*.rs docs/*`, a wrong middle director
   at it and one past it.
 
 ## Tests (ADR 0014)
-`ops/proposals/grep-glob-root/test-grep-glob-root.py PATH` copies the guard at `PATH` into a
+`ops/proposals/guard-grep-glob-root/test-grep-glob-root.py PATH` copies the guard at `PATH` into a
 fresh tree (`w/repo` with a `.git` directory, an empty `ops/judge/corpus` and
 `.claude/hooks/guard.py`; a worktree `w/repo/.claude/worktrees/x` with a `.git` file; a sibling
 `w/other`; under `$SCRATCH` or the system temp directory), runs it exactly as the PreToolUse hook
@@ -141,11 +141,11 @@ only the last component compared, components aligned from the start, `re.error` 
 they apply in any order.
 
 ## Apply steps (the owner, one signed commit on main)
-1. `git apply ops/proposals/grep-glob-root/guard.diff` (with offsets if another guard proposal
+1. `git apply ops/proposals/guard-grep-glob-root/guard.diff` (with offsets if another guard proposal
    went first; anything else, ask for a rebased diff).
 2. `python3 -I .claude/hooks/guard.py --selftest` passes (590 cases on 7156b14's guard, more
    after the other proposals).
-3. `git mv ops/proposals/grep-glob-root/test-grep-glob-root.py ops/protected-tests/guard-grep-glob-root/test-grep-glob-root.py`
+3. `git mv ops/proposals/guard-grep-glob-root/test-grep-glob-root.py ops/protected-tests/guard-grep-glob-root/test-grep-glob-root.py`
    (committed as 100755, which `git mv` keeps) and append to `ops/protected-tests/manifest.toml`:
 
    ```toml
@@ -163,7 +163,7 @@ they apply in any order.
    `specs/tooling/protected-tests.md`, "**The entries on main** are eighteen" becomes nineteen,
    and a paragraph names this entry as the others are named: `guard-grep-glob-root`
    (`guard-grep-glob-root/test-grep-glob-root.py`, on `.claude/hooks/guard.py`) is the test
-   written with its proposal, `ops/proposals/grep-glob-root.md`, applied for #1208; it was not
+   written with its proposal, `ops/proposals/guard-grep-glob-root.md`, applied for #1208; it was not
    moved from an applied one.
 5. ADR 0014 invariant 5: replace this file's `Status:` line with one naming the applying commit
    and the manifest entry `guard-grep-glob-root`, and point the test link at its new path;

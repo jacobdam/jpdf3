@@ -1,4 +1,4 @@
-"""Hand mutants of the Grep glob rule of ops/proposals/grep-glob-root.md (#1208): each mutant is
+"""Hand mutants of the Grep glob rule of ops/proposals/guard-grep-glob-root.md (#1208): each mutant is
 the patched copy with one replacement, run through the test; the test must fail on each.
 
 usage: SCRATCH=<dir> python3 -I mutants.py COPY TEST [FIRST LAST]   (COPY: the guard with
