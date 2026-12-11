@@ -200,14 +200,17 @@ Status: implemented
    value), which raised the counted peaks of `nested-strings`, `max-per-object`, `dense-kids`,
    `cache-history` and `many-small` (at 64 on Linux by 14.2, 50.3, 17.7, 50.2 and 108.9 MB):
    all but `dense-kids` past the counted rule at 64, `many-small` also at 500, and the
-   `macos-26` footprints of `dense-kids` at 64 and `nested-strings` at 500 past the footprint
-   rule; #1392 is to bring them down. Those five cases'
-   entries were measured again at #1237's PR head: `linux` at 64 and 500 in the
-   `rust:1.100.0` container on the Mac mini, `macos-26` at 64 and 500 on the Mac mini (macOS
-   26.5.1). `macos-15` can't be measured from a PR (`ci macos` runs on main only), so its
-   counted entries for them are the Mac mini's at 64 (within 100 bytes of the runner's, above)
-   and its footprints each the old entry plus the case's counted growth, an estimate
-   #1393 replaces with the first `ci macos` run on main.
+   `macos-26` footprints of `max-per-object`, `dense-kids` and `cache-history` at 64 and of
+   `nested-strings` at 500 past the footprint rule (at 64 those footprints grew 1.6 to 5.5
+   times the counted growth: `cache-history` by 276.3 MB); #1392 is to bring them down. Those
+   five cases' entries were measured again at #1237's PR head, as a whole: `linux` at 64 and
+   500 in the `rust:1.100.0` container on the Mac mini, `macos-26` at 64 and 500 on the Mac
+   mini (macOS 26.5.1). `macos-15` can't be measured from a PR (`ci macos` runs on main
+   only), so its counted entries for them are the Mac mini's at 64 (within 100 bytes of the
+   runner's, above) and its footprints each the old entry plus the larger of the case's
+   counted growth and its `macos-26` footprint growth at 64: an estimate, which the first
+   `ci macos` run on main may still fail (then main is red, and its `limits.json` gives the
+   numbers); #1393 replaces it with those runs' numbers.
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
    ```json
