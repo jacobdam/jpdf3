@@ -10,7 +10,9 @@ streams, fonts and images are filtered)
 Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; fuzz parts #986, #996, #1005);
 ASCIIHexDecode's missing `>` is #985 (part 1 of 3); ASCII85Decode's lenient readings are #1323,
 RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324; LZWDecode's were measured
-in #997 (part 1 of 3: none admitted), the predictors' are #1336 and Table 8's entries' #1337
+in #997 (part 1 of 3: none admitted), the predictors' are #1336 and Table 8's entries' #1337;
+FlateDecode's were measured in #1006 (part 1 of 2: none admitted), and the refusal of a wrong
+Adler-32 is #1356 (part 2 of 2)
 
 ## Behavior
 Issue #572 (PLAN.md §8, M1 "all filters"). Before it, `crates/jpdf-filters` was an empty crate
@@ -61,9 +63,11 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      allocated through `jpdf-mem`. The previous stage's buffer is dropped once the new one is
      written.
 3. **The decoders.** Each follows its clause exactly; what follows its end-of-data marker is not
-   read. Every deviation is `Malformed` with the offset in the stage's input, except two
-   tolerances (Consensus behavior): ASCIIHexDecode's missing `>` below, the only measured one,
-   and FlateDecode's wrong Adler-32, which is accepted unmeasured.
+   read. Every deviation is `Malformed` with the offset in the stage's input, except
+   (Consensus behavior) ASCIIHexDecode's missing `>` below, the one admitted tolerance, and two
+   FlateDecode readings with no kind: a wrong Adler-32, which the engines don't agree on and
+   #1356 will refuse, and a distance past the window the zlib header declares, which both
+   engines read alike (#1358).
    - **ASCIIHexDecode** (§7.4.2): pairs of hexadecimal digits (`0`–`9`, `a`–`f`, `A`–`F`), white
      space (Table 1: NUL, HT, LF, FF, CR, SP) ignored anywhere, `>` ends the data. An odd final
      digit is followed by an implied `0` (`4>` gives 0x40). `Malformed`: any other byte (VT,
@@ -124,7 +128,11 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
        the limits).
      - A wrong Adler-32 keeps every byte: the miniz adapter doesn't compare it
        (specs/core/backend-flate.md), and `Inflate` lets a backend ignore it but never change
-       the bytes for it. That is an accepted tolerance not yet measured (Consensus behavior).
+       the bytes for it. The engines don't agree on it (The Flate engine table), so it is a
+       tolerance P14 doesn't admit, accepted until #1356 refuses it (Consensus behavior).
+     - Bytes after the Adler-32 trailer are not read: the stream ends there (RFC 1950), and the
+       miniz adapter stops at it. The Flate engine table measures them (`flate-after`): both
+       engines read every such input as this stage does.
 4. **Parameters and predictors** (LZWDecode and FlateDecode read the same entries;
    `/EarlyChange` is checked for both and used by LZWDecode only):
    - **Table 8's entries** are read from the stage's `/DecodeParms` dictionary (none: every
@@ -187,14 +195,18 @@ mistyped Table 8 entry (#1337), are `Malformed` until measured. Every accepted i
 the tests that qpdf and mutool were run on (tests_lzw.rs names them) is read as both engines read
 it. Issue #572's text asked for `<~` to
 be read leniently; it is refused here for that reason (ADR 0025; the same choice as PR #947's
-lesson, ops/lessons/engine.md). The same holds for FlateDecode (part 3): a stream the backend
-reports as cut short is `Malformed` even with bytes decoded before the cut, and so is one with no
-zlib header; their measurement is #1006. Issue #574's text asked for a truncated stream to keep
-the bytes decoded so far; it is refused for the same reason. One FlateDecode deviation is
-accepted unmeasured: a wrong Adler-32 (§7.4.4.1, RFC 1950) decodes to the bytes, because the
-miniz adapter doesn't compare it and the stage can't see it (item 3). It is a tolerance (P11)
-without its P14 table, listed in specs/core/recovery.md's tolerances with no kind yet; #1006
-measures it, and refuses it if the engines don't agree on it. Nothing on the open path decodes
+lesson, ops/lessons/engine.md). #1006 measured FlateDecode (The Flate engine table, below):
+where ISO 32000-2 refuses an input, the engines agree on none but a distance past the window the
+zlib header declares, so a stream the backend reports as cut short stays `Malformed` even with
+bytes decoded before the cut, and so do a bad zlib header, raw deflate and invalid data. Issue
+#574's text asked for a truncated stream to keep the bytes decoded so far; mutool warns on every
+one, so it is refused. Of the inputs the table measures, the reader decodes one kind that the
+engines split on: a wrong Adler-32 (§7.4.4.1, RFC 1950) decodes to the bytes, because the miniz
+adapter doesn't compare it and the stage can't see it (item 3). The table shows qpdf reading it and mutool warning, so P14 doesn't admit it;
+it is listed in specs/core/recovery.md's tolerances with no kind, and #1356 will refuse it,
+which needs `jpdf_traits::Inflate` to report the mismatch. A distance past the window the zlib
+header declares (CINFO, RFC 1950 §2.2) is read by both engines and the reader alike
+(`flate-window`), with no kind; whether it needs one is #1358. Nothing on the open path decodes
 streams yet.
 
 #### The engine table (#985)
@@ -280,6 +292,54 @@ not read (item 3): the table measures only a second 257 (each row ending `257 25
 both engines and this decoder as the bytes before the first 257); other bytes after it are
 unmeasured, and read the same way. Not covered (refused, unmeasured): codes past the table at next free entries
 other than those of the families above.
+
+#### The Flate engine table (#1006)
+`crates/jpdf-filters/tests/engines/flate.py` builds each input as a FlateDecode stream, reads it
+with the same engines and rule as `filters.py` (a mutool reading with a warning is no reading),
+and computes §7.4.4's strict reading on its own with Python's zlib 1.2.12 (the `iso` column: a
+zlib header with the check bits right, CM 8, CINFO 7 or less and no preset dictionary, the
+deflate data to its final block, and an Adler-32 that matches; bytes after the trailer not
+read; zlib doesn't check a distance against the header's window, so the script writes `x` for
+the two `flate-window` inputs whose distance is past it, which it knows by construction). The
+base streams are zlib's: `text` (a sentence 8 times, 360 bytes, fixed Huffman codes),
+`dyn` (400 bytes, dynamic codes), `stored` (300 bytes, stored blocks) and `multi` (`text` in a
+fixed block, an empty stored block and a fixed block). Its output `flate.tsv` (2026-12-11, 1,617
+inputs) is read by `crates/jpdf-filters/tests/flate_table.rs`, which takes the four base streams
+from the table (so it can't tell whether they are the bytes zlib wrote; their `iso`, `qpdf` and
+`mutool` cells must be the whole payload) and rebuilds every other input from them, the gzip
+members and the hand-built blocks with its own encoders, then decodes each through the miniz
+adapter: an input `iso` reads gives that reading and no kind, and both engines' cells must
+equal it; a `flate-window` input past its window gives the bytes both engines read, with no
+kind (#1358); every other one is `Malformed`, but for a wrong Adler-32, which gives the payload
+with no kind (item 3, until #1356); and the counts pin the inputs `iso` refuses that both
+engines decode alike (the two past the window, 0 elsewhere).
+
+| Family | Inputs | `iso` reads | Agreed where `iso` refuses |
+|---|---|---|---|
+| `flate-base` | the four base streams | 4 | 0 |
+| `flate-cut` | each base stream cut at every length below its own: inside a block, after the last block with no trailer, inside the trailer, empty, a header alone | 0 | 0 |
+| `flate-flg` | `text` with each value of its header's second byte (the check bits, FDICT, FLEVEL) | 4 | 0 |
+| `flate-cmf` | `text` with each value of its first byte (CM, CINFO), the second byte the lowest with FDICT clear and the check bits right | 8 | 0 |
+| `flate-dict` | FDICT set with a DICTID (the Adler-32 of no bytes, of `text`) | 0 | 0 |
+| `flate-raw` | each base stream's deflate data with no header, with and without its trailer, and in a gzip member (RFC 1952, its CRC-32 and length right) | 0 | 0 |
+| `flate-adler` | `text` and `stored` with each trailer bit flipped, a zero trailer, the Adler-32 of no bytes | 0 | 0 |
+| `flate-after` | `text` then each byte value, `text` again, CR LF, 300 zero bytes | 259 | 0 |
+| `flate-invalid` | no block or a non-final stored block of 1, 255, 256 or 300 bytes, then a final block with type 3, a stored length not matching its complement, a fixed code 286, a distance code 30, a distance one past the start or exactly at it, a dynamic header whose code-length code is over-subscribed, or a complete dynamic block whose 97 zero code lengths before `a` start with a 16 (a repeat with no previous length), or, its neighbors, are one 18 (a run of zeros) or an explicit 0, a 16 that repeats it, then an 18; or a complete dynamic block whose 16 repeats a length 3 (`abcd`) | 20 | 0 |
+| `flate-window` | the `flate-invalid` rows with a distance exactly at the start, under a header with CINFO 0 (a 256-byte window): the 256- and 300-byte prefixes copy from 257 and 301 bytes back | 3 | 2 |
+| `flate-form` | `text` complete, cut at half, with no trailer, half a trailer, a wrong Adler-32, a byte after it, as raw deflate, and empty, under `/DecodeParms` null, `<< >>`, `<< /Predictor 1 >>`, `[/FlateDecode]` alone and with `[null]`, and after ASCIIHexDecode | 12 | 0 |
+
+**Where `iso` refuses**, the engines agree nowhere but on the two `flate-window` inputs past the
+window, which both read, as the reader does (#1358): a stream cut short (with no trailer, inside
+it, or empty) qpdf decodes to the bytes before the cut (with a warning on stderr, but none for
+the empty stream, which it reads as no bytes), while mutool warns ("premature end of data in
+flate filter"); a bad header (check bits, a CM other than 8, a CINFO above 7, FDICT set), raw
+deflate, gzip, and invalid data after valid blocks both refuse (qpdf keeps the stream
+unfiltered; mutool's reading is none). A wrong Adler-32 qpdf reads with
+no warning and mutool reads with one ("ignoring zlib error: incorrect data check"), so it is not
+agreed either: the 74 such rows (`flate-adler`, and the form rows with one) are the ones this
+reader decodes where `iso` refuses besides those two, and #1356 will refuse them. The miniz
+adapter reads every input `iso` reads alike, CINFO 0 to 6 and each FLEVEL included. Not covered
+(unmeasured): other block shapes, and cuts of the hand-built inputs (ADR 0025 Verification).
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
@@ -584,6 +644,9 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
 - `crates/jpdf-filters/tests/lzw_table.rs` (`rows_read_as_iso_and_no_reading_past_it_is_agreed`):
   every row of #997's LZW engine table, the inputs and the counts per family pinned; it shares
   the file and read helpers with `engine_table.rs` (`tests/support/mod.rs`).
+- `crates/jpdf-filters/tests/flate_table.rs` (`rows_read_as_iso_and_no_reading_past_it_is_agreed`):
+  every row of #1006's Flate engine table, the inputs (but the base streams, taken from the
+  table) and the counts per family pinned.
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: the `filters` target (`fuzz/fuzz_targets/filters.rs`, #986, part 2 of #572), with a
