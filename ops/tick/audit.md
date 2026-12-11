@@ -11,7 +11,9 @@ g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 
   the last audit, plus a Codex security review of the same range (`ops/driver/codex-review.sh`,
   brief = the security reviewer's brief in `target/scratch/`). Findings are filed as Filing
   below says (protected-file findings without `owner-todo`, ops/TICK.md §0); mark Codex ones
-  `(codex)`. The audit re-checks the labels of open `security` issues. Tell each reviewer what ops/tick/review.md tells its reviewer (public,
+  `(codex)`. Every security finding's `security` issue gets its `sev:*` label from ADR 0009's
+  table, in its milestone (medium/low → M10), and the audit re-checks the labels of open
+  `security` issues. Tell each reviewer what ops/tick/review.md tells its reviewer (public,
   repo-relative paths, one line per finding), with IDs `AS.<n>` (security) or `AC.<n>` (code).
   Post each report verbatim on the audit PR (draft it early) with ops/tick/review.md's mechanics, headed `🤖 jpdf-agent **Audit review (security)**` or `**Audit review
   (code)**` (no round number, so ops/tick/review.md's K is unaffected). Then post `**Audit findings → issues**`,
@@ -29,7 +31,7 @@ g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 
   are those ADR 0009, ops/tick/record.md's Discoveries and ADR 0011 §4 give.
 - **Groups** (ADR 0030 invariant 2): the record's Main findings names each root-cause group
   the audit sees, by its issues. File a `design` issue for a group, without `ready` (the
-  Planner gates it) and listing the group, only when it meets ops/tick/planner.md step 2a's
+  Planner readies it, ops/tick/planner.md step 2a) and listing the group, only when it meets ops/tick/planner.md step 2a's
   test: a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with
   no open `design` issue or merged design ADR covering it (else name the open one covering it).
   A group below that test stays plain issues, and no finding is held back for a design.

@@ -29,7 +29,8 @@ line lists them, and steps 1a, 1b, 2, 2b and 2c are what they need). The Planner
 milestone's backlog workable; it is **the only gate into `ready`** besides the owner. Other
 sessions file Worker issues (a split's parts, review deferrals, discoveries, a design ADR's
 tasks) without `ready`, and the next Planner run adds it. Issues for the design queue (`design`
-plus `ready`, ops/tick/design-technical.md) are still filed ready by the sessions ADR 0011 §1 names, and so are issues for
+plus `ready`, ops/tick/design-technical.md) are still filed ready by the sessions ADR 0011 §1 names, except an
+audit's (ADR 0030 invariant 2: filed without `ready`, step 2a readies it), and so are issues for
 the product queue (`design-product` plus `ready`, ops/tick/design-product.md; any milestone or none): this step doesn't
 gate them.
 1. **Load:** `ops/QUEUE.md`, the current milestone's open issues
@@ -184,7 +185,9 @@ gate them.
 2a. **Issue groups by judgement** (ADR 0012 §3, until #247's area threshold is built): when you
    see a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with no
    open `design` issue or merged design ADR covering it, file a `design` issue labeled `ready`
-   that lists the group, and name it in `ops/QUEUE.md`.
+   that lists the group, and name it in `ops/QUEUE.md`. An open `design` issue an audit filed
+   without `ready` (ADR 0030 invariant 2; ops/tick/audit.md, Groups): add `ready` when its group
+   meets this test, else say why in a tagged comment on it.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it

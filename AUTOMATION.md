@@ -499,7 +499,7 @@ These run every 10 product merges (ADR 0011 §3) or 7 days and do no feature wor
 - duplicated and dead code
 - dependency refresh through admission
 - findings filed by the change that fixes them (one issue per change, or the audit PR; a security
-  finding in another issue also gets its own `security` issue), mapped by ID in the record, whose
+  finding in an issue that is not a `security` issue of its grade also gets its own), mapped by ID in the record, whose
   Main findings name each root-cause group by its issues; a group gets a `design` issue only by
   the Planner's group test (ADR 0030)
 
