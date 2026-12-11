@@ -396,3 +396,62 @@ fn a_hit_sets_the_missed_entry_its_production_set() {
     doc.resolve(obj(2)).unwrap();
     assert!(doc.state.missed(), "the hit replays the miss");
 }
+
+/// R2.1 and S2.1 of PR #1388: a kind noted, taken back and noted again is recorded again after
+/// the take-back, so a replay ends with the kind its production ended with.
+#[test]
+fn a_kind_noted_after_a_take_back_is_recorded_again() {
+    let budget = LexBudget::new(0, &limits(usize::MAX / 2, usize::MAX / 2));
+    budget.begin_frame(true).unwrap();
+    let mark = budget.mark().unwrap();
+    budget.note(Tolerance::NameEscape);
+    budget.note(Tolerance::NameEscape);
+    budget.take_back(mark);
+    budget.note(Tolerance::NameEscape);
+    let record = budget.end_frame().unwrap();
+    let kind = Tolerances::NONE.with(Tolerance::NameEscape);
+    assert_eq!(
+        record.events(),
+        [
+            Event::Mark,
+            Event::Noted(kind),
+            Event::TakeBack(0),
+            Event::Noted(kind)
+        ]
+    );
+    // Its replay ends with the kind noted, as the production did.
+    let data = mixed();
+    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    doc.begin(JOB).unwrap();
+    doc.replay(&record).unwrap();
+    assert!(doc.recovery().tolerances().contains(Tolerance::NameEscape));
+}
+
+/// S2.2 of PR #1388: a restore goes back to the last commit point, keeping what the job
+/// admitted before it and taking back what it admitted after.
+#[test]
+fn a_restore_keeps_the_admissions_before_its_commit_point() {
+    let data = mixed();
+    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    doc.begin(WARM).unwrap();
+    doc.resolve(obj(2)).unwrap();
+    doc.resolve(obj(5)).unwrap();
+    doc.end();
+    doc.begin(JOB).unwrap();
+    doc.resolve(obj(2)).unwrap();
+    let committed = doc.state.admitted_total();
+    assert!(committed > 0);
+    doc.commit();
+    let at_commit = tally(&seen(&doc));
+    doc.resolve(obj(5)).unwrap();
+    assert!(doc.state.admitted_total() > committed);
+    doc.restore().unwrap();
+    assert!(doc.state.is_admitted(obj(2)) && !doc.state.is_admitted(obj(5)));
+    assert_eq!(doc.state.admitted_total(), committed);
+    assert_eq!(tally(&seen(&doc)), at_commit);
+    // The rerun: 2 stays free, 5 is replayed again.
+    doc.resolve(obj(2)).unwrap();
+    assert_eq!(tally(&seen(&doc)), at_commit);
+    doc.resolve(obj(5)).unwrap();
+    assert!(seen(&doc).used > at_commit.0);
+}

@@ -108,8 +108,9 @@ with the limit error its production would give.
   at the fresh charge with a warm cache and fails one below
   (`each_per_job_limit_holds_at_the_fresh_charge_with_a_warm_cache`).
 - Memory: a record costs 24 bytes per event: about two per value built (a check and an object),
-  plus one per mark, take-back, span, value read and missed entry, and one per kind noted
-  (again after each take-back), so a name noted per escape stays a few events
+  plus up to three per mark, take-back, span, value read, missed entry and kind noted (the
+  event and the check it splits; a kind again after each take-back), so a name noted per
+  escape stays a few events
   (`a_kind_noted_again_is_recorded_once`); its exact
   copy is the largest allocation of a large array's read
   (`a_container_needs_its_growth_exactly`). The frame stack holds one frame per read nesting
@@ -153,7 +154,9 @@ unadmitted hit walks its record; an admitted hit is a lookup.
   length and a cut one), `a_replay_reads_a_value_read_event_through_read_key`,
   `a_record_merges_only_what_no_check_tells_apart`, `every_read_ends_its_productions`,
   `a_kind_noted_again_is_recorded_once`, `a_restore_takes_back_the_jobs_admissions`,
-  `a_hit_sets_the_missed_entry_its_production_set`.
+  `a_hit_sets_the_missed_entry_its_production_set`,
+  `a_kind_noted_after_a_take_back_is_recorded_again`,
+  `a_restore_keeps_the_admissions_before_its_commit_point`.
 - `crates/jpdf-syntax/src/xref.rs`: the retained-budget tests above,
   `shared_object_resolved_many_times_fits_the_default_budget`,
   `null_references_and_errors_are_not_cached`, `object_rejected_for_overlap_is_not_cached`,
