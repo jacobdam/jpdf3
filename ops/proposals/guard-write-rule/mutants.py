@@ -100,6 +100,21 @@ MUTANTS = [
     ("a larger word cap (R1.4)", "WORD_MAX = 256", "WORD_MAX = 384"),
     ("no in-command git alias test (R3.1)", '    if "git" in names and _GIT_CONFIG_WORDS.search(t):', "    if False:"),
     ("patch not always", "        if name in ALWAYS:\n", "        if False:\n"),
+    ("no environment write names (#1296)",
+     '    env = bool(_ENV_WRITE.search(_ENV_READ.sub(" ", t)))', "    env = False"),
+    ("an environment name adds no operand (#1296)",
+     "    first, tree, implicit = (-1 if env else None), False, False", "    first, tree, implicit = None, False, False"),
+    ("the first word not read with an environment name (#1296)",
+     "    for w in raw[first + 1:]:", "    for w in raw[max(first, 0) + 1:]:"),
+    ("environment prefixes exact (#1296)", r'(?:%s)[A-Za-z0-9_]*)" % (', r'(?:%s))" % ('),
+    ("plain expansions counted (#1296)", '_ENV_WRITE.search(_ENV_READ.sub(" ", t))', "_ENV_WRITE.search(t)"),
+    ("an expansion with a default not counted (#1296)",
+     r'_ENV_READ = re.compile(r"\$\{%s\}|', r'_ENV_READ = re.compile(r"\$\{%s[^}]*\}|'),
+    ("environment names folded (#1296)", r'_ENV_WRITE = re.compile(r"(?<!', r'_ENV_WRITE = re.compile(r"(?i)(?<!'),
+    ("no identifier boundary (#1296)", r'_ENV_WRITE = re.compile(r"(?<![A-Za-z0-9_])%s', r'_ENV_WRITE = re.compile(r"%s'),
+    ("trace2 keys in exact case (#1296)", r'(?![A-Za-z0-9_])|(?i:%s)" % (', r'(?![A-Za-z0-9_])|(?:%s)" % ('),
+    ("no trace2 keys (#1296)", '"|".join(re.escape(k) for k in GIT_WRITE_KEYS)',
+     '"|".join(re.escape(k) + "-" for k in GIT_WRITE_KEYS)'),
 ]
 
 

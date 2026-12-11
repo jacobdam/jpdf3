@@ -12,7 +12,7 @@
  
  Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
  because hooks inherit the Claude process environment, not a Bash command's environment.
-@@ -624,22 +625,252 @@
+@@ -624,20 +625,264 @@
  
  
  # ---------------------------------------------------------------- bash
@@ -63,6 +63,19 @@
 +# git config set inside the command (an alias, an include, the GIT_CONFIG variables) can rename a
 +# writer subcommand, so a command holding one of these and a `git` word blocks (R3.1)
 +_GIT_CONFIG_WORDS = re.compile(r"(?i:alias\.|include\.|includeif\.)|GIT_CONFIG")
++# Names that make a program that only reads write a file or directory they name (#1296): an
++# environment variable (git's index and object store, the temporary directory) or one starting
++# with a prefix (git's traces, the XDG base directories), held as an identifier in exact case other
++# than in a plain expansion (`$TMPDIR`, `${TMPDIR}`, which read it), and git's trace2 settings, in
++# any case. A command holding one is read as if its first word were a writer: every word is an
++# operand (clause 2), wherever the value stands.
++ENV_WRITE_NAMES = frozenset("GIT_INDEX_FILE GIT_OBJECT_DIRECTORY TMPDIR TMP TEMP TEMPDIR".split())
++ENV_WRITE_PREFIXES = ("GIT_TRACE", "XDG_")
++GIT_WRITE_KEYS = ("trace2.",)
++_ENV_NAME = r"(?:%s|(?:%s)[A-Za-z0-9_]*)" % ("|".join(sorted(ENV_WRITE_NAMES)), "|".join(ENV_WRITE_PREFIXES))
++_ENV_READ = re.compile(r"\$\{%s\}|\$%s(?![A-Za-z0-9_])" % (_ENV_NAME, _ENV_NAME))
++_ENV_WRITE = re.compile(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])|(?i:%s)" % (
++    _ENV_NAME, "|".join(re.escape(k) for k in GIT_WRITE_KEYS)))
 +_EXPAND = re.compile(r"\$\{(HOME|PWD)\}|\$(HOME|PWD)(?![A-Za-z0-9_])")
 +# Words: split at whitespace and ; & | ( ) { } < > ` (so `$(` too); a redirection that writes is
 +# the word ">", a duplication (>&1, >&-) is dropped.
@@ -86,8 +99,8 @@
 +        elif c and c != ".":
 +            out.append(c)
      return out
- 
- 
++
++
 +_FIRM = _components(FIRMLINK)
 +_ENTRIES = [(tuple(_components(fold(p))), p.endswith("/")) for p in PROTECTED]
 +_DIR_ENTRIES = {e for e, d in _ENTRIES if d}
@@ -189,6 +202,7 @@
 +    if (len(_EXPAND.findall(t)) + t.count("~")) * max(len(cwd), len(HOME)) > WRITE_MAX:
 +        raise Block("too many home and directory expansions to check (ADR 0047 clause 4)")
 +    dirs = bool(_DIR_NAMES.search(_EXPAND.sub(" ", t)))
++    env = bool(_ENV_WRITE.search(_ENV_READ.sub(" ", t)))
 +    t = _EXPAND.sub(lambda m: HOME if "HOME" in m.group(0) else cwd, t)
 +    user = os.path.basename(HOME)
 +    orig, raw, names = [], [], []  # each word as written (quotes removed), expanded, its name
@@ -212,7 +226,7 @@
 +        perl_after[i] = perl_after[i + 1] or _perl_inplace(orig[i])
 +        next_git[i] = i if names[i] == "git" else next_git[i + 1]
 +    shell, sudo = any(x in SHELLS for x in names), "sudo" in names
-+    first, tree, implicit = None, False, False
++    first, tree, implicit = (-1 if env else None), False, False  # -1: every word is an operand
 +    for i in range(n):
 +        name = names[i]
 +        dirs = dirs or _dir_word(orig[i], name, shell, sudo)
@@ -270,12 +284,10 @@
 +        for s in cands:
 +            if ctx.reaches(s):
 +                raise Block("modifying protected paths is not allowed (CONSTITUTION 12): '%s'" % w[:200])
-+
-+
+ 
+ 
  def flat_view(cmd):
-     """The command with backslash-newlines, quotes and backslashes removed and whitespace
-     collapsed (#182). The shell drops them from a word, so `"gh"`, `g\\h` and `g''h` read as gh
-@@ -705,6 +936,10 @@
+@@ -705,6 +950,10 @@
  
  
  def check_bash(cmd, cwd):
@@ -286,7 +298,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -727,51 +962,11 @@
+@@ -727,51 +976,11 @@
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
@@ -343,7 +355,7 @@
  
  
  # ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
-@@ -937,13 +1132,20 @@
+@@ -937,12 +1146,19 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -357,16 +369,15 @@
          check(event)
      except Block as b:
          print("jpdf guard: BLOCKED: %s" % b, file=sys.stderr)
-         sys.exit(2)
++        sys.exit(2)
 +    except Exception as e:  # on a Bash command any exception blocks (clause 4); else it exits 1
 +        if not bash:
 +            raise
 +        print("jpdf guard: BLOCKED: the check of this command failed (%s)" % type(e).__name__, file=sys.stderr)
-+        sys.exit(2)
+         sys.exit(2)
      sys.exit(0)
  
- 
-@@ -1135,7 +1337,7 @@
+@@ -1135,7 +1351,7 @@
          ("Bash", {"command": "sed -i '' 's/a/b/' deny.toml"}, True),
          ("Bash", {"command": "sed -n 1,5p deny.toml"}, False),
          ("Bash", {"command": "cp /tmp/x .claude/hooks/guard.py"}, True),
@@ -375,7 +386,7 @@
          ("Bash", {"command": "rm -rf supply-chain"}, True),
          ("Bash", {"command": "cargo vet certify foo 1.0"}, True),
          ("Bash", {"command": "cargo nextest run --workspace"}, False),
-@@ -1145,7 +1347,10 @@
+@@ -1145,7 +1361,11 @@
          ("Bash", {"command": "git checkout -b t/1-x"}, False),
          ("Bash", {"command": "security find-generic-password -s x"}, True),
          ("Bash", {"command": "git apply /tmp/p.diff"}, True),
@@ -384,6 +395,7 @@
 +        ("Bash", {"command": "( cp x ~/.claude/settings.json )"}, True),
 +        ("Bash", {"command": "true&CP -t ~/.claude x"}, True),
 +        ("Bash", {"command": "cp ops/proposals/x.md target/scratch/"}, False),
++        ("Bash", {"command": "GIT_TRACE=~/.claude/x git status"}, True),  # a reader made a writer (#1296)
          ("Bash", {"command": "git am < x.mbox"}, True),
          ("Bash", {"command": "patch -p1 < x.diff"}, True),
          ("Bash", {"command": "git update-index --cacheinfo 100644,abc,ops/judge/x.py"}, True),
