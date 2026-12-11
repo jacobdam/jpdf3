@@ -107,10 +107,11 @@ middle directory, `!*.rs *.md`).
   `*a*b*c*d*e*f*g*h`) each ran in under 0.05 s in-process and are held under 5 s as a hook run.
   The scans (class ends, brace expansion) are at most quadratic in the 1024 characters
   `GLOB_MAX` lets through. The component match is bounded because each component's regular
-  expression has at most one `.*` per other glob token: a component with more than 8 tokens is
-  wider than every compared name (at most 8 characters) and fails on its minimum width before
-  any backtracking, and one with at most 8 tokens backtracks over at most 9 `.*` in at most 8
-  characters.
+  expression has at most one `.*` per other glob token: a component with more than 8 tokens of
+  width 1 is wider than every compared name (at most 8 characters) and fails on its minimum
+  width before any backtracking, and one with at most 8 backtracks over at most 10 `.*` in at
+  most 8 characters (a trailing `\` is the only token of width 0, and only one can end a
+  component).
 - **Not covered, left to isolation (ops/proposals/sandbox-reads.md, #1194):**
   - a root whose corpus the gate doesn't see: another checkout two or more levels below the
     root while the session's own tree is outside it (from `~/other` with a clone at
