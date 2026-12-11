@@ -160,6 +160,17 @@ Status: implemented
      footprint `F` (the same integer rule): the counter sees only live bytes, and memory
      libmalloc keeps after a free (#165) shows only in the footprint, so it gets a wide
      tolerance of its own (ADR 0017 §4).
+
+   A run that ends `over_footprint` is run once more on the same file, and the second run's
+   verdict and memory status are the case's result (its exit, time, report, footprint and
+   stderr too); the first run's footprint is kept as `footprint_first` (item 7). Only
+   `over_footprint` runs again: the counted peak of the single-threaded run is the same on every
+   run, so `over_baseline` and every other status are final on the first run. Why (#1452): the
+   nightly ci run 48861204758 on the hosted `macos-15` runner measured `many-small`'s footprint
+   at 449 121 664 bytes, over its limit, with its counted peak the same to the byte as the
+   baseline run's, while five other runs of the same code on the same runner image measured
+   316 to 326 MB, its rerun included. A regression that grows the footprint fails both runs; a
+   one-run outlier like that one doesn't fail main.
    With no entry for the platform at this `--mib` (a local run at another size, or a macOS
    version the file doesn't hold), the last three are not checked and stderr says so first. The
    committed file holds `linux` and `macos-26` at 64 and 500 and `macos-15` at 64 for every case
@@ -214,21 +225,24 @@ Status: implemented
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
    ```json
-   {"schema":3,"target_bytes":524288000,"memory_limit_kib":2097152,"time_limit_ms":20000,
+   {"schema":4,"target_bytes":524288000,"memory_limit_kib":2097152,"time_limit_ms":20000,
     "platform":"linux","baseline":true,"failed":0,
     "cases":[{"id":"nested-strings","bytes":524288000,"status":"pass","exit":2,"signal":null,"ms":444,
               "counted_peak":618219009,"os_peak":627470336,"baseline":618219009,
-              "footprint":null,"footprint_baseline":null}, …]}
+              "footprint":null,"footprint_baseline":null,"footprint_first":null}, …]}
    ```
    `platform` is the host's baseline key (item 6: `linux`, `macos-26`, …); `baseline` (top
    level) says whether the baseline had the platform's entry at this size;
    `counted_peak` and `os_peak` are null without a report (or, for `os_peak`, without a
    `VmPeak` number), and a case's `baseline` is null when there is none for it. `footprint` is
    the macOS footprint (null without one, and off macOS) and `footprint_baseline` its baseline
-   (null without one). Schema 2 (#517) had neither. `failed`
+   (null without one). `footprint_first` is the first run's footprint when that run was
+   `over_footprint` and the case ran again (item 6), else null. Schema 2 (#517) had no
+   footprints, and schema 3 (#518) no `footprint_first`. `failed`
    counts cases whose status isn't `pass`; those cases also carry `stderr` (lossy UTF-8, or
    `cannot start jpdf-cli`). stderr gets one line per case (with its counted peak and
-   baseline, and on macOS its footprint and footprint baseline) and a summary line.
+   baseline, and on macOS its footprint and footprint baseline, then `, first run's footprint F`
+   when it ran again) and a summary line.
 8. **Exit codes:** 2 usage; 1 a tool failure (no `tools/jpdf-cli/Cargo.toml` under the
    working directory, build, probe, watchdog, on macOS the version from `sw_vers`, the baseline
    file missing, unreadable, over 1 MiB or malformed, work directory, a file write
@@ -277,7 +291,11 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   against a footprint baseline of 1. The footprint line
   (`the_footprint_line_is_parsed_exactly`): the real `time -l` block parses, one space
   before the words, a tab, a sign, a group separator, a trailing word or space, or 2^64 is no
-  footprint. The lookup under the wrong platform or `--mib` key
+  footprint. The re-run (`an_over_footprint_case_runs_again_once`, item 6): a first footprint
+  of 16 MiB + 1 over a footprint baseline of 0 runs the case again, and a second footprint of
+  exactly 16 MiB passes with the first kept, while one over again is `over_footprint` with both
+  kept and no third run; a first footprint of exactly 16 MiB runs once; and an `over_baseline`
+  run with the footprint over too runs once. The lookup under the wrong platform or `--mib` key
   (`baselines_are_keyed_by_platform_and_target`: `macos-15` and `macos-26` each get their own
   entry, and `macos-14`, `macos-27` and the bare `macos` none; it also refuses another platform
   key (`macos`, `macos-`, `macos-0`, `macos-015`, `macos-26.5`, `Macos-26`, a space or a
@@ -421,7 +439,8 @@ eleven cases before #588. Disk: one file of ≤ 512 MiB at a time.
 `results_json_has_the_spec_shape`, `run_with_a_fake_cli_writes_the_results`,
 `the_cases_are_the_spec_list`, `the_small_object_classes_sit_under_the_object_limits`,
 `the_report_line_is_parsed_exactly`, `memory_rules_hold_at_their_exact_boundaries`,
-`macos_footprint_rules_hold_at_their_exact_boundaries`, `the_footprint_line_is_parsed_exactly`,
+`macos_footprint_rules_hold_at_their_exact_boundaries`, `an_over_footprint_case_runs_again_once`,
+`the_footprint_line_is_parsed_exactly`,
 `runs_go_through_time_on_macos_only`, `re_resolve_parses_its_object_once_per_page`,
 `re_resolve_sizes_sit_where_the_spec_says`, `the_rebuild_classes_take_their_trigger`,
 `baselines_are_keyed_by_platform_and_target`, `the_macos_version_gives_the_platform_key`,

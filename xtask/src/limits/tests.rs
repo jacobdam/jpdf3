@@ -453,6 +453,7 @@ fn results_json_has_the_spec_shape() {
             baseline: Some(6),
             footprint: Some(3),
             footprint_baseline: Some(2),
+            footprint_first: Some(9),
             stderr: None,
         },
         CaseResult {
@@ -466,14 +467,15 @@ fn results_json_has_the_spec_shape() {
             baseline: None,
             footprint: None,
             footprint_baseline: None,
+            footprint_first: None,
             stderr: Some("boom \"x\"\n".into()),
         },
     ];
     assert_eq!(
         results_json(&results, 500, true, "linux", true),
-        "{\"schema\":3,\"target_bytes\":500,\"memory_limit_kib\":2097152,\"time_limit_ms\":20000,\"platform\":\"linux\",\"baseline\":true,\"failed\":1,\"cases\":[\
-         {\"id\":\"a\",\"bytes\":10,\"status\":\"pass\",\"exit\":2,\"signal\":null,\"ms\":5,\"counted_peak\":7,\"os_peak\":4096,\"baseline\":6,\"footprint\":3,\"footprint_baseline\":2},\
-         {\"id\":\"b\",\"bytes\":11,\"status\":\"crash\",\"exit\":null,\"signal\":6,\"ms\":9,\"counted_peak\":null,\"os_peak\":null,\"baseline\":null,\"footprint\":null,\"footprint_baseline\":null,\"stderr\":\"boom \\\"x\\\"\\n\"}]}\n"
+        "{\"schema\":4,\"target_bytes\":500,\"memory_limit_kib\":2097152,\"time_limit_ms\":20000,\"platform\":\"linux\",\"baseline\":true,\"failed\":1,\"cases\":[\
+         {\"id\":\"a\",\"bytes\":10,\"status\":\"pass\",\"exit\":2,\"signal\":null,\"ms\":5,\"counted_peak\":7,\"os_peak\":4096,\"baseline\":6,\"footprint\":3,\"footprint_baseline\":2,\"footprint_first\":9},\
+         {\"id\":\"b\",\"bytes\":11,\"status\":\"crash\",\"exit\":null,\"signal\":6,\"ms\":9,\"counted_peak\":null,\"os_peak\":null,\"baseline\":null,\"footprint\":null,\"footprint_baseline\":null,\"footprint_first\":null,\"stderr\":\"boom \\\"x\\\"\\n\"}]}\n"
     );
     let empty = results_json(&[], 1, false, "macos-26", false);
     assert!(empty.contains("\"memory_limit_kib\":null,"), "{empty}");
@@ -836,6 +838,79 @@ fn macos_footprint_rules_hold_at_their_exact_boundaries() {
     );
     assert_eq!(mac(Some(17 * MIB), true, None), Some("no_baseline"));
     assert_eq!(mac(Some(17 * MIB), false, None), None);
+}
+
+/// A case that opens, measured on macOS against a baseline of `counted` and footprint 0 (so
+/// the footprint limit is 16 MiB), its runs exiting 0 with the counted peak `peak` and the
+/// footprints `seq` in turn (then 0): its result and how many times it ran.
+fn opens_with_footprints(peak: u64, counted: u64, seq: &[u64]) -> (CaseResult, usize) {
+    let case = CASES
+        .iter()
+        .copied()
+        .find(|c| matches!(c.expect, Expect::Opens) && c.cap_mib.is_none())
+        .unwrap();
+    let base: Baselines = Some(
+        [(
+            case.id.to_string(),
+            Peaks {
+                counted,
+                footprint: Some(0),
+            },
+        )]
+        .into(),
+    );
+    let mut calls = 0;
+    let r = measure(case, 9, Host::Macos, &base, &mut || {
+        let f = seq.get(calls).copied().unwrap_or(0);
+        calls = calls.saturating_add(1);
+        Some(outcome(
+            Status::Ok,
+            Some(0),
+            &format!(
+                "jpdf-cli: memory: peak {peak} bytes, cap 1610612736 bytes\n  {f}  peak memory footprint\n"
+            ),
+        ))
+    });
+    (r, calls)
+}
+
+/// A case whose only failure is `over_footprint` runs once more, and the second run is its
+/// result, with the first run's footprint kept (#1452, spec item 6); any other result, a pass
+/// or `over_baseline` included, runs once.
+#[test]
+fn an_over_footprint_case_runs_again_once() {
+    let over = 16 * MIB + 1;
+    // Over, then within: passes on the second run.
+    let (r, calls) = opens_with_footprints(5, 1 << 40, &[over, 16 * MIB]);
+    assert_eq!(
+        (r.status, r.footprint, r.footprint_first, calls),
+        ("pass", Some(16 * MIB), Some(over), 2),
+        "{r:?}"
+    );
+    assert_eq!(r.stderr, None);
+    // Over twice: fails with both footprints, and no third run.
+    let (r, calls) = opens_with_footprints(5, 1 << 40, &[over, over + 7]);
+    assert_eq!(
+        (r.status, r.footprint, r.footprint_first, calls),
+        ("over_footprint", Some(over + 7), Some(over), 2),
+        "{r:?}"
+    );
+    assert!(r.stderr.is_some());
+    // Within the first time: one run, no first footprint.
+    let (r, calls) = opens_with_footprints(5, 1 << 40, &[16 * MIB]);
+    assert_eq!(
+        (r.status, r.footprint, r.footprint_first, calls),
+        ("pass", Some(16 * MIB), None, 1),
+        "{r:?}"
+    );
+    // Over the counted baseline (checked before the footprint): one run, even with the
+    // footprint over too.
+    let (r, calls) = opens_with_footprints(MIB + 1, 0, &[over, 0]);
+    assert_eq!(
+        (r.status, r.footprint, r.footprint_first, calls),
+        ("over_baseline", Some(over), None, 1),
+        "{r:?}"
+    );
 }
 
 /// The footprint line of macOS `/usr/bin/time -l` (spec item 6), parsed exactly; the last one
