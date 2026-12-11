@@ -46,6 +46,10 @@ pub(crate) struct LexBudget {
     max: usize,
     max_objects: usize,
     cancel: Cancel,
+    /// The document's one decode budget (ADR 0049 point 2), beside the tally's counters: a
+    /// restore puts it back with them, and it checks the same cancel signal. Not part of the
+    /// tally until #1242: `begin` leaves it as it is.
+    decode: DecodeBudget,
     /// The productions being built, innermost last (ADR 0046 point 4; specs/core/resolve-cache.md
     /// item 2): each tally write appends its event to the innermost one. Empty outside every
     /// production (the chain read, the rebuild scan, a resolve's own bookkeeping). Not part of
@@ -234,6 +238,7 @@ impl LexBudget {
             max: limits.lex_budget(data_len),
             max_objects: limits.max_objects_per_job,
             cancel: Cancel::never(),
+            decode: DecodeBudget::new(limits),
             frames: RefCell::new(Vec::new()),
         }
     }
@@ -242,6 +247,11 @@ impl LexBudget {
     pub(crate) fn set_cancel(&mut self, cancel: Cancel) {
         self.decode.set_cancel(cancel.clone());
         self.cancel = cancel;
+    }
+
+    /// The document's decode budget, which every decode through the seam charges.
+    pub(crate) fn decode(&self) -> &DecodeBudget {
+        &self.decode
     }
 
     /// Appends `e` to the innermost production, if any. A refused charge for the event is kept

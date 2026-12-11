@@ -215,7 +215,7 @@ fn a_container_needs_its_growth_exactly() {
     // check, the closing check and the span (404 and 204 events of 24 bytes).
     let record_len = |data: &[u8]| {
         gauge.set_room(usize::MAX);
-        let doc = XrefDocument::parse(data, &Limits::default()).unwrap();
+        let doc = XrefDocument::parse(data, &Limits::default(), crate::nd()).unwrap();
         doc.resolve(obj(1)).unwrap();
         doc.state().cached(obj(1)).unwrap().record().events().len()
     };

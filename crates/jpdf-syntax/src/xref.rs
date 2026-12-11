@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::Limits;
 use crate::cancel::Cancel;
+use crate::decode::StreamDecoder;
 use crate::doc_state::{Cached, DocState, Event, Operation, Record};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
@@ -1000,6 +1001,12 @@ impl XrefDocument {
     #[cfg(test)]
     pub(crate) fn objstm_cost(&self, stream: u32) -> Option<u64> {
         self.state.table(stream).map(|t| t.retained_cost())
+    }
+
+    /// What the document's decode budget has left (tests: ADR 0049 point 2).
+    #[cfg(test)]
+    pub(crate) fn decode_remaining(&self) -> u64 {
+        self.state.budget().decode().remaining()
     }
 
     /// What `r`'s cache entry costs beyond its value's [`retained_cost`]: the entry's `Arc` and
@@ -2522,7 +2529,7 @@ mod tests {
         assert_eq!(cap, 128 << 20);
         let data = file(&[b"<< /Type /Catalog /Pages 2 0 R /Name (abc) >>".to_vec()]);
         let cost = {
-            let doc = XrefDocument::parse(&data, &limits).expect("parses");
+            let doc = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");
             retained_cost(&doc.resolve(obj(1)).expect("resolves")) + doc.entry_extra(obj(1))
         };
         let at = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");

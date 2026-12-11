@@ -46,7 +46,7 @@ fn file_before(bodies: &[&[u8]], before: &[usize]) -> Vec<u8> {
 /// where the job `WARM` first resolved each of `warm`: the values, and the tally (bytes, objects,
 /// kinds noted).
 fn run(data: &[u8], l: &Limits, warm: &[u32], reads: &[u32]) -> (Vec<Arc<crate::Object>>, Seen) {
-    let mut doc = XrefDocument::parse(data, l).expect("opens");
+    let mut doc = XrefDocument::parse(data, l, crate::nd()).expect("opens");
     if !warm.is_empty() {
         doc.begin(WARM).unwrap();
         for n in warm {
@@ -113,7 +113,7 @@ fn a_hit_charges_what_its_miss_charges() {
     let (_, six) = run(&data, &l, &[6], &[6]);
     assert!(six.recovery.tolerances().contains(Tolerance::RepeatedKey));
     // The hit returns the cached value itself.
-    let mut doc = XrefDocument::parse(&data, &l).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     let first = doc.resolve(obj(2)).unwrap();
     doc.end();
@@ -174,7 +174,7 @@ fn each_per_job_limit_holds_at_the_fresh_charge_with_a_warm_cache() {
         (limits(bytes, objects - 1), built),
     ] {
         for warm in [&[][..], &[3]] {
-            let mut doc = XrefDocument::parse(&data, &l).expect("opens");
+            let mut doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
             doc.begin(WARM).unwrap();
             for n in warm {
                 doc.resolve(obj(*n)).expect("the warm job fits");
@@ -206,7 +206,7 @@ fn a_taken_back_length_kind_stays_taken_back_on_a_warm_replica() {
         let kinds = hit.recovery.tolerances();
         assert!(!kinds.contains(Tolerance::OffsetBeforeToken), "{kinds:?}");
         // The control: the length object read on its own notes the kind (the cut one fails).
-        let doc = XrefDocument::parse(&data, &l).expect("opens");
+        let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
         let alone = doc.resolve(obj(3)).map(|_| doc.recovery().tolerances());
         match &alone {
             Ok(kinds) => assert!(kinds.contains(Tolerance::OffsetBeforeToken)),
@@ -225,7 +225,7 @@ fn a_replay_reads_a_value_read_event_through_read_key() {
         &[b"<< /Type /Catalog >>", b"[1 2 3]", b"/A", b"null"],
         Some(3),
     );
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     doc.resolve(obj(2)).unwrap();
     doc.end();
@@ -313,7 +313,7 @@ fn every_read_ends_its_productions() {
         &[b"<< /Type /Catalog >>", b"[1 2 3]", b"/A", b"null"],
         Some(3),
     );
-    let doc = XrefDocument::parse(&data, &limits(200, 1000)).expect("opens");
+    let doc = XrefDocument::parse(&data, &limits(200, 1000), crate::nd()).expect("opens");
     for n in [2, 2, 9, 3] {
         let _ = doc.resolve(obj(n));
         assert_eq!(doc.state.budget().frames(), 0, "{n}");
@@ -325,7 +325,7 @@ fn every_read_ends_its_productions() {
         ],
         None,
     );
-    let doc = XrefDocument::parse(&big, &limits(300, 1000)).expect("opens");
+    let doc = XrefDocument::parse(&big, &limits(300, 1000), crate::nd()).expect("opens");
     assert_eq!(
         doc.resolve(obj(2)).map(|_| ()),
         Err(SyntaxError::LimitExceeded("bytes lexed per job"))
@@ -346,7 +346,7 @@ fn a_kind_noted_again_is_recorded_once() {
         let (_, hit) = run(&data, &Limits::default(), &[2], &[2]);
         assert_eq!(tally(&hit), tally(&cold));
         assert!(cold.recovery.tolerances().contains(Tolerance::NameEscape));
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
         doc.resolve(obj(2)).unwrap();
         let entry = doc.state.cached(obj(2)).expect("cached");
         let events = entry.record().events();
@@ -364,7 +364,7 @@ fn a_kind_noted_again_is_recorded_once() {
 #[test]
 fn a_restore_takes_back_the_jobs_admissions() {
     let data = mixed();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     doc.resolve(obj(2)).unwrap();
     doc.end();
@@ -386,7 +386,7 @@ fn a_restore_takes_back_the_jobs_admissions() {
 fn a_hit_sets_the_missed_entry_its_production_set() {
     let stream: &[u8] = b"<< /Length 3 0 R >>\nstream\nabc\nendstream";
     let data = file_before(&[b"<< /Type /Catalog >>", stream, b"3"], &[0, 0, 9]);
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     doc.resolve(obj(2)).unwrap();
     doc.end();
@@ -421,7 +421,7 @@ fn a_kind_noted_after_a_take_back_is_recorded_again() {
     );
     // Its replay ends with the kind noted, as the production did.
     let data = mixed();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(JOB).unwrap();
     doc.replay(&record).unwrap();
     assert!(doc.recovery().tolerances().contains(Tolerance::NameEscape));
@@ -432,7 +432,7 @@ fn a_kind_noted_after_a_take_back_is_recorded_again() {
 #[test]
 fn a_restore_keeps_the_admissions_before_its_commit_point() {
     let data = mixed();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     doc.resolve(obj(2)).unwrap();
     doc.resolve(obj(5)).unwrap();
