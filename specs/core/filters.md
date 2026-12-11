@@ -7,7 +7,7 @@ filters, Table 6), §7.4.2 (ASCIIHexDecode), §7.4.3 (ASCII85Decode), §7.4.4.2 
 (RunLengthDecode), §8.9.7 (the inline-image abbreviations, Table 92)
 Journeys: none directly (no UI); every journey that shows page content needs it (content
 streams, fonts and images are filtered)
-Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; FlateDecode's fuzz part: #1005);
+Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; their fuzz parts #986, #996, #1005);
 ASCIIHexDecode's missing `>` is #985 (part 1 of 3); ASCII85Decode's lenient readings are #1323,
 RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324; LZWDecode's were measured
 in #997 (part 1 of 3: none admitted), the predictors' are #1336 and Table 8's entries' #1337
@@ -538,8 +538,8 @@ pipeline (not yet).
   39; `/EarlyChange` 0 and 1 vs 2 for FlateDecode).
 - **What these tests can't see:** the process's real allocations (covered by `jpdf-mem`'s
   admission and, once the pipeline is on the jpdf-cli path, the limits harness, P8); inputs the
-  tables don't list are the `filters` fuzz target's (LZWDecode and the predictors since #996),
-  and FlateDecode's are #1005's.
+  tables don't list are the `filters` fuzz target's (LZWDecode and the predictors since #996,
+  FlateDecode since #1005).
 
 ## Accessibility
 None (no UI).
@@ -593,4 +593,8 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   when the table is full) and the predictors (every `/Predictor`, `/Colors` 1 to 4, each
   `/BitsPerComponent`, `/Columns` 1 to 64, from `jpdf_testgen::PredictorCase`'s PNG and TIFF
   encoders; the encoders' outputs are pinned by fingerprints qpdf 12.4.2 decoded back), and
-  #1005 (part 2 of #574) adds FlateDecode.
+  #1005 (part 2 of #574) added FlateDecode through `jpdf_backends::MinizFlate` (the raw bytes,
+  `jpdf_testgen::deflate_from_fuzz_ops` streams in a zlib wrapper, alone, with the predictor
+  and under a document budget smaller than the per-stream cap; and `MinizFlate`'s deflate of
+  the template's bytes, alone, chained, after the predictor, at a document budget of exactly
+  its output and one below, and without its Adler-32).
