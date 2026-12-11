@@ -35,15 +35,17 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    except a name's `#xx` escape (3 bytes), a literal string's escape (up to 4 bytes: `\` and
    three octal digits; `\` CR LF is 3) and its CR LF fold (2 bytes), and a literal string's run
    of plain bytes (none of `(`, `)`, `\` and CR), which one iteration copies as a span of at
-   most 64 KiB (`PLAIN_SPAN`, #1456: the per-byte bookkeeping took nearly all of a 16 MiB
-   string's time). So while the lexer steps over input, checks are at most 4 bytes apart, and
-   64 KiB inside a literal string's plain run. A span stops where the per-byte loop's check
-   would first fail: with `L` string bytes decoded and `U` bytes lexed, it is at most
-   `max_string_bytes_per_parse` left `+ 1 − L` and the lexing budget's `remaining + 1` bytes
-   long, so the string room and the lexing budget fail at the same counts, with the same
-   errors, as one byte per iteration did; the memory checkpoint and the cancel signal run
-   once per span. Two kinds of pass over input allocate
-   nothing and have no checkpoint: the `startxref` search before any lexing
+   most 64 KiB within the run the lexer holds (`PLAIN_SPAN`, #1456: the per-byte bookkeeping
+   took nearly all of a 16 MiB string's time); the next chunk's bytes are read, or `NeedData`
+   returned, by the next iteration, as before (specs/core/reader-input.md). So while the lexer
+   steps over input, checks are at most 4 bytes apart, and 64 KiB inside a literal string's
+   plain run. A span stops where the per-byte loop's check
+   would first fail: with `L` bytes of the string decoded, it is at most `room + 1 − L` (`room`:
+   what is left of `max_string_bytes_per_parse` in this parse) and the lexing budget's
+   `remaining + 1` bytes long, so the string room and the lexing budget fail at the same
+   counts, with the same errors, as one byte per iteration did; the memory checkpoint and the
+   cancel signal run once per span. Two kinds of pass over input allocate nothing and have no
+   checkpoint: the `startxref` search before any lexing
    (`find_startxref`: a backward scan of at most the file's last 64 KiB, `STARTXREF_WINDOW`),
    and passes over a token the lexer already stepped over (`classify_regular` counting a
    regular run's digits and reading its number), and `Dict::get`'s scan of a dictionary's
@@ -186,8 +188,9 @@ One checkpoint per lexed byte, and per span of a literal string's plain bytes: a
 and an atomic load when a gauge is installed, a `OnceLock` read otherwise. With the lexing
 budget's check (its trace event, cancel signal and refusal) it took about 10 ns a byte, so
 `re-resolve` (specs/tooling/limits.md, about 1164 MiB of strings lexed) ran 12.8 s on the Mac
-mini; in spans of up to 64 KiB, 0.9 s, with every limits case's counted peak the same (#1456). No allocation is added except the trailer keys' exact copies (at
-most 2 of 4 bytes) in place of `shrink_to_fit`.
+mini; in spans of up to 64 KiB, 0.9 s, with every limits case's counted peak the same (#1456).
+No allocation is added except the trailer keys' exact copies (at most 2 of 4 bytes) in place
+of `shrink_to_fit`.
 
 ## Tests
 `crates/jpdf-syntax/src/mem_tests.rs` (a fake gauge per test thread) and `mem.rs`:
