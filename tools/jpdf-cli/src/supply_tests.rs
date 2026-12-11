@@ -186,7 +186,7 @@ fn bound(chunks: usize, floor: usize) -> usize {
     usize::try_from(doublings).expect("small").saturating_add(1)
 }
 
-/// An open that reads the whole file takes at most `1 + ceil(log2(chunks / floor))` answers,
+/// An open that reads the whole file takes at most `1 + ceil(log2(ceil(chunks / floor)))` answers,
 /// because each answer at least doubles the chunks held and the first brings them to the
 /// floor, and reads each chunk once; it answers as the open of the whole file does. Floor 1
 /// with 1, 2, 3, 40 and 64 chunks (40 takes 7 answers at most, log2 40 ≈ 5.3, where one chunk

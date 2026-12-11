@@ -668,8 +668,8 @@ holds at most one uncached parsed object.
   objects in chunk 0 and its table in chunk 40: floor 1 reads chunks 39, 40, 0 and 1 and the
   read log is 39, 40, 0; the real floor reads it whole in one answer),
   `the_read_ahead_floor_is_the_whole_file`, `each_answer_at_least_doubles_the_chunks_held` (files the
-  rebuild scan reads whole, at floors 1, 8 and the real one: at most `1 + ceil(log2(chunks /
-  floor))` answers, every chunk read once, the answer `open_vec`'s),
+  rebuild scan reads whole, at floors 1, 8 and the real one: at most `1 + ceil(log2(ceil(chunks /
+  floor)))` answers, every chunk read once, the answer `open_vec`'s),
   `the_read_ahead_wraps_and_skips_held_chunks`,
   `an_interrupted_read_is_retried_and_another_error_is_cannot_read`,
   `the_read_ahead_starts_after_an_interior_chunk`, `a_failed_seek_is_cannot_read`,
