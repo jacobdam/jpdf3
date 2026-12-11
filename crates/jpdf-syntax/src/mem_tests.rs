@@ -833,6 +833,86 @@ fn the_xref_stream_read_propagates_a_refusal() {
     }
 }
 
+/// A filtered cross-reference stream whose data crosses a chunk boundary, read with a decoder
+/// (ADR 0049 point 1; R1.2, S1.3 of PR #1383): the data's copy across the chunks is charged
+/// through `jpdf-mem`, and every refused charge of the open, that copy's included, is the memory
+/// limit, at a section offset and at an `/XRefStm`, never a stream to ignore. The copy is
+/// charged before the decoder is called: each refusal up to the decode's leaves the decoder
+/// uncalled.
+#[test]
+fn a_filtered_xref_stream_copy_propagates_a_refusal() {
+    let gauge = fake();
+    // The data crosses the first chunk boundary; in its twin it starts 10 bytes past it, in one
+    // chunk, read by a borrow. Everything else of the two opens is alike, so the crossing one
+    // makes exactly one more charge before the decode: the copy's.
+    let crossing = filtered_copy_refusals(gauge, crate::CHUNK - 3);
+    let within = filtered_copy_refusals(gauge, crate::CHUNK + 10);
+    assert_eq!(crossing, within.map(|n| n + 1));
+}
+
+/// The open of [`a_filtered_xref_stream_copy_propagates_a_refusal`] whose stream data starts at
+/// `data_at`, as a section and as an `/XRefStm`: each refusal is the memory limit, and the
+/// number of reads before the decoder's call, for each.
+fn filtered_copy_refusals(gauge: &Fake, data_at: usize) -> [usize; 2] {
+    use crate::decode::tests::{FAKE, Fake as Decoder, encode};
+    let mut stream = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+    let dict = format!("<< /Type /XRef /Size 3 /W [1 4 1] /Root 1 0 R {FAKE} /Length 23 >>");
+    let head = format!("2 0 obj\n{dict}\nstream\n");
+    let fill = data_at - head.len() - stream.len() - 1;
+    stream.push(b'%');
+    stream.resize(stream.len() + fill - 1, b'x');
+    stream.push(b'\n');
+    let at = stream.len();
+    stream.extend(head.as_bytes());
+    assert_eq!(stream.len(), data_at);
+    let mut records = vec![0, 0, 0, 0, 0, 255, 1, 0, 0, 0, 9, 0, 1];
+    records.extend(u32::try_from(at).expect("small").to_be_bytes());
+    records.push(0);
+    stream.extend(encode(FAKE, records));
+    stream.extend(b"\nendstream\nendobj\n");
+    let mut section = stream.clone();
+    section.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
+    let mut hybrid = stream;
+    let table = hybrid.len();
+    hybrid.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
+    hybrid.extend(
+        format!("trailer\n<< /Size 3 /Root 1 0 R /XRefStm {at} >>\nstartxref\n{table}\n%%EOF\n")
+            .as_bytes(),
+    );
+    [&section, &hybrid].map(|data| {
+        gauge.set_room(usize::MAX);
+        let decoder = Decoder::identity();
+        let doc = XrefDocument::parse(data, &Limits::default(), decoder.boxed()).expect("opens");
+        assert!(doc.recovery().is_intact(), "the stream was read");
+        assert_eq!(decoder.calls().len(), 1);
+        drop(doc);
+        let total = gauge.reads();
+        let mut called = Vec::new();
+        for k in 0..total {
+            gauge.refuse_only(k);
+            let decoder = Decoder::identity();
+            assert_eq!(
+                XrefDocument::parse(data, &Limits::default(), decoder.boxed()).map(|_| ()),
+                Err(MEMORY),
+                "read {k} refused"
+            );
+            assert_eq!(gauge.reads(), k.saturating_add(1), "ended at read {k}");
+            called.push(!decoder.calls().is_empty());
+        }
+        // The decoder is called once every read before it passed: the refusals before it, the
+        // copy's included, leave it uncalled, and every later one comes after it.
+        let first = called
+            .iter()
+            .position(|c| *c)
+            .expect("a refusal after the decode");
+        assert!(
+            first > 0 && called[first..].iter().all(|c| *c),
+            "{called:?}"
+        );
+        first
+    })
+}
+
 /// #720: the encrypted open (`XrefDocument::open`: the chain read, the encryption dictionary's
 /// resolve or its direct `Arc`, the set of its references) passes every refused charge through
 /// as the memory limit: each gauge read refused in turn, alone, ends the open there with the
