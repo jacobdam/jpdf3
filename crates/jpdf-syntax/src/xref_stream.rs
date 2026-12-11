@@ -10,6 +10,7 @@ use crate::input::Input;
 use crate::lexer::{LexBudget, Parser, Token};
 use crate::mem;
 use crate::object::{Dict, Object};
+use crate::recovery::Tolerance;
 use crate::stream;
 use crate::xref::Entry;
 
@@ -138,6 +139,9 @@ pub(crate) fn read_entries(
     };
     let (data, body) = raw;
     let mut cursor = body.start;
+    // Whether there is a subsection and each lists an entry: with a `/Length` that spans the
+    // data, the one shape whose bytes left over are not read (#1025).
+    let mut every_counted = !pairs.is_empty();
     // An even length, checked above: no element is left over.
     for [start, count] in pairs.as_chunks::<2>().0 {
         let start = start
@@ -148,6 +152,7 @@ pub(crate) fn read_entries(
             .as_integer()
             .and_then(|c| usize::try_from(c).ok())
             .ok_or_else(bad_index)?;
+        every_counted &= count > 0;
         // The records must be in the data before their count is charged, so a count only ever
         // stands for records the data holds (R3.1 of PR #1026), read or, after an entry that
         // fails partway, left unread (S4.1): at most the data's length, `/W`'s second width
@@ -175,9 +180,21 @@ pub(crate) fn read_entries(
         }
     }
     if cursor != body.end {
-        // Longer data than the entries take: qpdf warns and reads on; a tolerance needs its
-        // engine table first (P14, #1025).
-        return Err(malformed("cross-reference stream data too long", offset));
+        // Bytes after the last subsection's records: where every subsection lists an entry,
+        // qpdf (with a warning) and mutool read the records `/Index` names and nothing after,
+        // whatever the bytes are and however many; with a subsection of count 0 or none, qpdf
+        // reconstructs and mutool reads the records, so it stays malformed (P14; #1025,
+        // crates/jpdf-cos/tests/engines/xref_stream_long.tsv). The table measured data that a
+        // `/Length` spans (step 2 of `stream::read_body`) alone; data that the `endstream`
+        // search found (`StreamLengthRecovered`: a `/Length` missing, not an integer, negative,
+        // past the end of the file or not followed by `endstream`) is unmeasured, so it stays
+        // malformed too, as before #1025.
+        let length_spans = matches!(budget.get(dict, b"Length"),
+            Some(Object::Integer(n)) if usize::try_from(*n).ok() == Some(body.len()));
+        if !every_counted || !length_spans {
+            return Err(malformed("cross-reference stream data too long", offset));
+        }
+        budget.note(Tolerance::XrefStreamDataLong);
     }
     Ok(())
 }

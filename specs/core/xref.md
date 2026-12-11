@@ -45,12 +45,34 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
 6. **The data length.** Each subsection's `count × record` bytes must be there
    (`Malformed("cross-reference stream data too short")`); then its count is added to the
    document's entry count (against `max_xref_entries`), before its records are read, so a count
-   only stands for records the data holds (R3.1 of PR #1026). After the last subsection no
-   byte may be left (`Malformed("cross-reference stream data too long")`): qpdf reads a file with
-   two bytes over with a warning ("wrong size"), and mutool and pdfinfo report its one page
-   with no message, so it is a candidate tolerance, measured on every neighbour in #1025 before
-   any kind is added (P14). One byte short makes qpdf reconstruct the file; mutool and pdfinfo
-   report its page with no message.
+   only stands for records the data holds (R3.1 of PR #1026). Bytes left after the last
+   subsection's records, when `/Index` has a subsection and each lists an entry (a count of
+   at least 1), are not read, and the read notes `XrefStreamDataLong` (#1025,
+   specs/core/recovery.md). With a subsection of count 0, or `/Index []`, they are
+   `Malformed("cross-reference stream data too long")`, as all were before #1025; so are they
+   when the data is not what the `/Length` spans (the `endstream` search found it,
+   `StreamLengthRecovered`, specs/core/streams.md item 7), a shape the table has no row of
+   (the judge's smoke run of PR #1371 found one, `data_length_must_cover_the_records`). The engine
+   table `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` (P14; 877 inputs: from one byte
+   short to 100 bytes over; the bytes over zero, 0xFF, records of an object no section lists,
+   and each value of one byte; `/Index` absent, one subsection, two, one under a larger
+   `/Size`, a gap, a count of 0 last and first, and none; in the `startxref` section, a `/Prev`
+   section and a hybrid `/XRefStm`) shows:
+   - bytes over, every subsection listing an entry (616 inputs): qpdf (with the warning
+     "Cross-reference stream data has the wrong size", and under the larger `/Size` outside a
+     `/Prev` file one that `/Size` is not one past the highest object) and mutool (with no
+     message) list exactly the entries of the records and no more, and show the page, as
+     pdfinfo does with no message;
+   - bytes over, a count of 0 or no subsection (216 inputs): qpdf reconstructs the file and
+     mutool reads the records, a split, so refused;
+   - the exact length: the engines agree where each subsection lists an entry (15 inputs;
+     qpdf warns only of the larger `/Size`, twice), and split on a count of 0 and on `/Index []` (9 inputs), which jpdf
+     reads as before (#1372);
+   - one byte short (21 inputs): qpdf reconstructs the file; mutool reads on, and the two
+     split on 18 inputs and agree on the 3 of the `gap` shape. It stays malformed, as before
+     (#1373: as a hybrid `/XRefStm` that leaves the page unlisted where the engines show it).
+
+   Filtered streams are measured once #1024 decodes them.
 7. **Entries** (§7.5.8.3, Table 18), each field big-endian:
    - type 0: free (fields 2 and 3 not read);
    - type 1: in use at field 2 with generation field 3 (more than 65535 is `Malformed("invalid
@@ -230,7 +252,7 @@ Self-check:
 - What broken implementation still passes? One that read records past the data (the short row
   fails), that ignored `/Index` (two subsections, `index_pairs_are_checked`), that let a stream
   entry override a table entry (H2, H3), that kept a failed `/XRefStm`'s first records (the
-  `data too long` hybrid case, whose first record would make object 4 resolve), that read type
+  `late` hybrid case, whose first record would make object 4 resolve), that read type
   2 as in use (`entry_types_resolve_as_table_18_says`), or that counted compressed entries
   out of `/Size`'s check (`compressed_entries_are_objects_for_size_and_lengths`).
 - Each term of the readers: every `/W` shape, `/Index` shape, entry type and field range, data
@@ -273,4 +295,7 @@ crates/jpdf-syntax/src/mem_tests.rs, crates/jpdf-engine/tests/open.rs
 (`startxref_at_a_non_xref_object_is_malformed`, `hybrid_file_is_read_through_its_table`) and
 tools/jpdf-cli/tests/cli.rs (an unfiltered stream file opens; a filtered one is exit 3; the
 same with the catalog in an object stream), crates/jpdf-syntax/src/objstm_tests.rs (one test per
-item of Object streams) and `the_compressed_resolve_propagates_a_refusal`.
+item of Object streams) and `the_compressed_resolve_propagates_a_refusal`. Item 6's bytes left
+over: `data_length_must_cover_the_records` and the `long` case of
+`a_hybrid_files_stream_comes_after_its_table` (xref_stream_tests.rs), and
+crates/jpdf-cos/tests/xref_stream_long.rs, which reads every row of the engine table (#1025).

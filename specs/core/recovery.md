@@ -10,7 +10,8 @@ repaired document to the first save flow)
 Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read
 (#1032) and the one started by a used entry (#999) are implemented (specs/core/rebuild.md).
 #999 removed `OffsetPastEnd` (ADR 0021 point 7); `RepeatedKey` is #1120 (part 4 of #739);
-`PrevZero` is #1141; the three stream kinds are #980; `FilterEodMissing` is #985
+`PrevZero` is #1141; the three stream kinds are #980; `FilterEodMissing` is #985;
+`XrefStreamDataLong` is #1025
 
 Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
 the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
@@ -32,9 +33,10 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    of ADR 0021 point 2; set when the scan's view replaced the file's cross-reference, and
    then the kinds the chain read and the scan's lexer noted are dropped with the chain's view,
    specs/core/rebuild.md item 6) and a `Tolerances` set: one bit per kind of
-   the exhaustive enum `Tolerance` (26 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
+   the exhaustive enum `Tolerance` (27 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
    #999, is `RepeatedKey`'s; bit 16, `PrevZero`'s, made the set a `u32`, #1141; bits 22 to 24
-   are the stream kinds, #980; bit 25 `FilterEodMissing`, #985), so the report is bounded and
+   are the stream kinds, #980; bit 25 `FilterEodMissing`, #985; bit 26 `XrefStreamDataLong`,
+   #1025), so the report is bounded and
    logs no object. `Recovery::is_intact()` is true when there is neither.
    - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
      the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`,
@@ -101,7 +103,7 @@ engine shows 2 pages, each without a failure for that page, "none" that it shows
 engine's own count is not what it shows: mutool prints one `<page pagenum="0">` element when it
 fails, which shows no page, and pdfinfo's `Pages:` line is the root's `/Count`, whatever the
 kids. jpdf opens every fixture of `cases()` as 2 pages; the inputs listed as refused are
-`root_comes_from_the_newest_trailer_only`'s. Every row but nine was on main before ADR 0025 merged (2026-12-05), so it is listed
+`root_comes_from_the_newest_trailer_only`'s. Every row but ten was on main before ADR 0025 merged (2026-12-05), so it is listed
 without an enumeration (ADR 0025 Requirements on future callers 1); a change to its pattern
 adds its table. The two stream rows exempt by name in that requirement (PR #756's items 5 and
 7, landed by #796) are listed the same way, with the fixtures of specs/core/streams.md's
@@ -128,7 +130,10 @@ the checksum, so jpdf-filters still accepts it, until #1356 refuses it. Nothing 
 decodes streams yet. `FilterEodMissing` (#985)
 carries its committed engine table `crates/jpdf-filters/tests/engines/filters.tsv` and the test
 that reads it, `rows_read_as_iso_or_where_both_engines_agree` (specs/core/filters.md, The engine
-table); its fixtures are the table's rows, not `cases()`.
+table); its fixtures are the table's rows, not `cases()`. `XrefStreamDataLong` (#1025) carries
+its committed engine table `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` and the test
+that reads it, `a_long_stream_is_read_as_both_engines_read_it` (specs/core/xref.md item 6); its
+two `cases()` fixtures were run by hand on 2026-12-11.
 
 | Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
 |---|---|---|---|
@@ -141,6 +146,7 @@ table); its fixtures are the table's rows, not `cases()`.
 | `EncryptNullOverOlder` (syntax) | The newest trailer's `/Encrypt` is null (alone, or as the last entry of a repeated key, P22) and its `/Root` is a reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
 | `EncryptAbsentOverOlder` (syntax) | §7.5.6: an update trailer repeats the previous trailer's entries. The newest trailer has no `/Encrypt` key and its `/Root` is a reference, which makes the document unencrypted (the owner's ruling on #869, option 1; ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value: refused before #869, or plain with `EncryptNullOverOlder` when a middle trailer's lone null decided (it was the newest older trailer with an `/Encrypt` key). | `encrypt-absent-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-absent-over-older-null` (the older trailer's lone null) |
 | `XRefStmIgnored` (syntax) | A table's trailer has a non-null `/XRefStm` that isn't the offset of a readable unfiltered cross-reference stream (§7.5.8.4): an offset that holds none, is negative, past the end, inside a section read or at white space before a stream (#1027), a value that isn't an integer, a malformed stream, an indirect `/Length` (#1027), or a filtered one until #1024; the table is read alone, as before #575 (specs/core/xref.md, Hybrid files). A stream's own `/XRefStm` is not read and sets nothing. | `xrefstm` (an offset that holds no stream) → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `xrefstm-repeat-value-last` (`/XRefStm null /XRefStm 3`, P22) → 2 (qpdf reconstructs), 2 (mutool repairs), 2; the cases of `a_hybrid_files_stream_comes_after_its_table` | `xrefstm-null`, `xrefstm-repeat-null-last` (`/XRefStm 3 /XRefStm null`) → 2 (qpdf warns of the duplicate), 2, 2; a readable stream (H1 of specs/core/xref.md) |
+| `XrefStreamDataLong` (syntax) | §7.5.8.2 and §7.5.8.3: a cross-reference stream's data is its records, `count × (w1 + w2 + w3)` bytes for each `/Index` subsection. When `/Index` has a subsection and each has a count of at least 1 and the data is what its `/Length` spans, data with one or more bytes after the last subsection's records, whatever their values, is read by its records; the bytes after them are not read (specs/core/xref.md item 6). In the `startxref` section, a `/Prev` section and a hybrid file's `/XRefStm`, unfiltered (filtered ones are #1024's). | `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` (877 inputs; its 616 over-length rows of the five shapes whose subsections each list an entry: 1 to 100 bytes over, zero, 0xFF and record-shaped fills, the 256 values of one byte, `/Index` absent, one subsection, two, one under a larger `/Size` and a gap, three sections): qpdf (warns "Cross-reference stream data has the wrong size") and mutool list the same entries, those of the records, and show 1 page, as pdfinfo does; `cases()`' `xref-stream-data-long` and `xrefstm-data-long` (`/Length 50` over 49 bytes, taking in the LF before `endstream`) → 2 (qpdf warns), 2, 2 | the table's exact-length rows; its over-length rows with a subsection of count 0 or `/Index []` (qpdf reconstructs, mutool reads the records), refused as `Malformed("cross-reference stream data too long")`; over-length data the `endstream` search found (`StreamLengthRecovered`, not in the table; `data_length_must_cover_the_records`), refused as too long; its rows one byte short (qpdf reconstructs; split on all but the gap shape, #1373), refused as `Malformed("cross-reference stream data too short")`; each refusal is a rebuild, or `XRefStmIgnored` for an `/XRefStm` |
 | `StreamDataStart` (syntax) | The stream data start (specs/core/streams.md item 4, ADR 0025 point 5): §7.3.8.1 puts CRLF or LF after `stream`; the data also starts after `SP*` then CR LF, LF, CR, a single HT or FF whose next byte is not in W (HT, LF, VT, FF, CR, SP), or, after at least one SP, a single VT whose next byte is not in W. Set for every accepted start but CR LF or LF right after `stream`. | `crates/jpdf-syntax/tests/engines/stream_start.tsv` (31,398 inputs): every accepted input starts where qpdf and mutool both start it, and reports the kind exactly when its start is not CR LF or LF right after `stream` (`the_data_starts_where_both_engines_start_it`); `cases()`' `stream-start-cr`, `stream-start-space-lf` (object stream), `stream-start-xref-cr` (cross-reference stream) are shapes of that table, not run through the engines | `stream-intact` (LF), `stream-start-crlf`; the table's 3,677 rows that start with LF or CR LF report no `StreamDataStart` (some report `StreamLengthRecovered`: after LF CR the CR is data, and the table's `/Length 23` ends before it does); its split rows (a tab then a space, a NUL alone), refused as `Malformed` |
 | `EndstreamGlued` (syntax) | A usable `/Length` whose data is followed, after white space, by the bytes `endstream` with a regular byte (§7.2.3) right after them (`endstreamendobj`); the data is the length's (specs/core/streams.md item 5; ADR 0025 point 3's exception). | its row in specs/core/streams.md's table → qpdf reads past the keyword (33 bytes), mutool the 23; `cases()`' `stream-endstream-glued` (`endstreamxendobj`, object stream) and `-glued-xref` (`endstreamendobj`, cross-reference stream), not run through the engines | `stream-intact` (white space after `endstream`); `stream-endstream-delimiter` (`endstream%`: a delimiter ends the keyword, §7.2.3; not run through the engines) |
 | `StreamLengthRecovered` (syntax) | A `/Length` missing, not an integer, unusable, negative, past the end of the file, or not followed by `endstream`: the data runs to the first `endstream`, minus one end-of-line marker before it (specs/core/streams.md item 7; ADR 0021 point 7). | its rows in specs/core/streams.md's table → both engines recover, except a too-long `/Length` that ends inside the file (`/Length 28`), where mutool reads to the end of the file and jpdf follows qpdf, which stops at the first `endstream`; `cases()`' `stream-length-missing` (object stream) and `stream-length-long-xref` (`/Length 59` over 49 bytes, cross-reference stream), not run through the engines | `stream-intact` (a usable `/Length` followed by `endstream`) |

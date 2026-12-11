@@ -56,6 +56,9 @@ pub enum Tolerance {
     /// unfiltered cross-reference stream, so the table is read alone (§7.5.8.4; #575; filtered
     /// ones until #1024).
     XRefStmIgnored,
+    /// A cross-reference stream's data holds bytes after the records its `/Index` names; they
+    /// are not read (§7.5.8.2, §7.5.8.3; #1025, specs/core/xref.md item 6).
+    XrefStreamDataLong,
     /// A `#` in a name not followed by two hexadecimal digits, kept as `#`, or a `#00`, read as
     /// a 0 byte (§7.3.5).
     NameEscape,
@@ -117,7 +120,7 @@ pub enum Tolerance {
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -127,6 +130,7 @@ impl Tolerance {
         Self::EncryptNullOverOlder,
         Self::EncryptAbsentOverOlder,
         Self::XRefStmIgnored,
+        Self::XrefStreamDataLong,
         Self::NameEscape,
         Self::RepeatedKey,
         Self::PrevZero,
@@ -174,6 +178,7 @@ impl Tolerance {
             Self::EndstreamGlued => 23,
             Self::StreamLengthRecovered => 24,
             Self::FilterEodMissing => 25,
+            Self::XrefStreamDataLong => 26,
         }
     }
 }
