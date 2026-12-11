@@ -221,14 +221,15 @@ work found nowhere else: a clean tree, and a tip that is in a remote-tracking re
 commit of that PR (a squash merge deletes the PR's branch, so its commits often survive only as
 the PR's `headRefOid`). Then delete each local branch that no worktree uses, that is either
 `worktree-*` (EnterWorktree's own name, left behind by the session's `git switch`) or the head
-of a merged or closed PR and of no open one, and whose tip is found elsewhere the same way. A branch name reused by a
-later session (an issue resumed after its PR closed unmerged) with unpushed commits or edits is
-kept, and so is any branch, the owner's included, whose commits exist only locally. A sketch,
-not run; the owner tests it with ops/protected-tests/driver-keep-open-worktrees/test.sh plus a
-case per new removal and per kept case (a dirty tree, an unpushed commit). A branch whose PR is
-not among the 400 newest is kept. A read-only dry run of the branch test on the main checkout
-(2026-12-12, deleting nothing) counted 149 branches it would delete, 79 kept as local-only and
-17 kept for an open PR, a worktree or no closed PR:
+of a merged or closed PR and of no open one, and whose tip is found elsewhere the same way. A
+branch name reused by a later session (an issue resumed after its PR closed unmerged) with
+unpushed commits or edits is kept, and so is any branch, the owner's included, whose commits
+exist only locally. A sketch, of which only the branch test has run (the dry run below); the
+owner tests it with ops/protected-tests/driver-keep-open-worktrees/test.sh plus a case per new
+removal and per kept case (a dirty tree, an unpushed commit). A branch whose PR is not among the
+400 newest is kept. A read-only dry run of the branch test on the main checkout (2026-12-12,
+deleting nothing) counted 149 branches it would delete, 79 kept as local-only and 17 kept for an
+open PR, a worktree or no closed PR:
 
 ```sh
 done_prs=$(gh pr list -R "$GH_REPO" --state all --limit 400 \
