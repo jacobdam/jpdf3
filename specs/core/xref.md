@@ -30,14 +30,18 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    stream")` until #1027 measures how the engines read it.
 3. **The filter** (ADR 0049 points 1 to 3 and 6; crates/jpdf-syntax/src/decode.rs). `/Filter`
    absent, null or `[]`: the data is read as it is. Anything else (a name, a non-empty array,
-   any other object) is filtered: the body is read whole (`Input::read`, so a missing chunk is
-   `NeedData` before the decode starts and a rerun charges no decode twice), then handed to the
+   any other object) is filtered. A decoder that decodes nothing (`StreamDecoder::refusal`:
+   `NoDecoder`) answers first, before the data is read, so it costs no chunk, copy or charge.
+   Otherwise the body is read whole (`Input::read`, so a missing chunk is `NeedData` before the
+   decode starts and a rerun charges no decode twice), then handed to the
    document's `StreamDecoder` with the kind `StreamKind::XrefStream`, the dictionary, the
    section's offset, the document's `Limits` (as `parse` or `open` got them) and the document's
-   `DecodeBudget`, and the records are read from the bytes it returns (items 4 to 6). Its error
-   is the section's, as it is: a decode `Malformed` is a malformed section (a rebuild cause,
-   ADR 0021), a `LimitExceeded` (the memory refusal included), `Unsupported` and `Cancelled` are
-   final. A failed decode's charges stay in the budget, and nothing of the read is kept.
+   `DecodeBudget`, and the records are read from the bytes it returns (items 4 to 6). The chain
+   read returns its error as the section's, as it is: a decode `Malformed` is a malformed
+   section, which the open then reads as any malformed section (a rebuild cause, ADR 0021; past
+   an `/Encrypt` value `open` selected, `Unsupported("encrypted documents")`), and a
+   `LimitExceeded` (the memory refusal included), `Unsupported` and `Cancelled` are final. A
+   failed decode's charges stay in the budget, and nothing of the read is kept.
    `XrefDocument::parse`, `parse_bytes`, `parse_bytes_with_cancel`, `parse_keeping`, `open` and
    `open_bytes` take the decoder as a required `Box<dyn StreamDecoder>`; the view keeps it, the
    rebuilt view included. `NoDecoder` decodes nothing and answers
@@ -263,7 +267,11 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   borrow within one chunk, a copy charged through `jpdf-mem` across chunks
   (specs/core/reader-input.md); the raw bytes are dropped once the decoder returns, before the
   records are read from its buffer, which the decoder allocates (jpdf-filters through
-  `jpdf-mem`, ADR 0049 point 1) and which is dropped once they are read. Test:
+  `jpdf-mem`, ADR 0049 point 1) and which is dropped once they are read. The copy's refusal
+  is the memory limit before the decoder is called, at a section offset and at an `/XRefStm`:
+  `a_filtered_xref_stream_copy_propagates_a_refusal` (every gauge read refused in turn; the
+  crossing data makes exactly one more charge before the decode than its twin within one
+  chunk). Unfiltered data's test:
   `the_xref_stream_read_propagates_a_refusal` (every gauge read refused in turn, in a stream
   file and a hybrid file).
 - Object streams: the table read and each object's parse are lexed, so they charge the lexing
@@ -346,6 +354,9 @@ over: `data_length_must_cover_the_records` and the `long` case of
 crates/jpdf-cos/tests/xref_stream_long.rs, which reads every row of the engine table (#1025).
 Item 3 and the decode budget: crates/jpdf-syntax/src/decode_tests.rs, with a fake decoder that
 records its arguments and takes a prefix off the raw bytes: the call's arguments, each error
-kind at a section offset and at an `/XRefStm`, two decodes sharing one budget, a starved
-stream that is `NeedData` before any call and decodes once on the rerun, decoded data with
-bytes left over, `NoDecoder`'s answer per kind, and the budget's restore.
+kind at a section offset and at an `/XRefStm` (each opened twice), `open` forwarding its
+decoder, two decodes sharing one budget, a starved stream that is `NeedData` before any call
+and decodes once on the rerun, a starved older stream after a newer one decoded (the rerun's
+two decodes start as an open with every chunk does, at the exact sum and one under),
+`NoDecoder` answering a starved section and `/XRefStm` with no chunk asked for, decoded data
+with bytes left over, `NoDecoder`'s answer per kind, and the budget's restore.

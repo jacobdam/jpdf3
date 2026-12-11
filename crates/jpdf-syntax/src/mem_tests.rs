@@ -858,9 +858,12 @@ fn filtered_copy_refusals(gauge: &Fake, data_at: usize) -> [usize; 2] {
     let mut stream = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
     let dict = format!("<< /Type /XRef /Size 3 /W [1 4 1] /Root 1 0 R {FAKE} /Length 23 >>");
     let head = format!("2 0 obj\n{dict}\nstream\n");
-    let fill = data_at - head.len() - stream.len() - 1;
+    let fill = data_at
+        .saturating_sub(head.len())
+        .saturating_sub(stream.len())
+        .saturating_sub(1);
     stream.push(b'%');
-    stream.resize(stream.len() + fill - 1, b'x');
+    stream.resize(stream.len().saturating_add(fill).saturating_sub(1), b'x');
     stream.push(b'\n');
     let at = stream.len();
     stream.extend(head.as_bytes());
