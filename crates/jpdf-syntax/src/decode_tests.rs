@@ -380,59 +380,6 @@ fn two_decodes_in_one_open_share_the_documents_budget() {
     assert_eq!(remaining, [29, 23]);
 }
 
-/// A rerun after `NeedData` charges no decode twice (ADR 0049 point 2; ADR 0045, Requirements
-/// on future callers 2): the stream's raw bytes are read whole before the decode, so a missing
-/// chunk in them is `NeedData` with no call and nothing charged, and the rerun after the supply
-/// decodes once.
-#[test]
-fn a_starved_stream_is_need_data_before_its_decode() {
-    // Chunk 0: the header and the catalog (1). The stream (2) starts in chunk 1 and its data,
-    // over 2 × `CHUNK` bytes of records (all but the first two free), fills chunk 2. A comment
-    // puts `startxref` past the chain read's 64 KiB window of chunk 2.
-    let mut out = b"%PDF-1.7\n".to_vec();
-    let one = put(&mut out, 1, CATALOG);
-    pad(&mut out);
-    let at = out.len();
-    let n = CHUNK.saturating_mul(2) / 6 + 1;
-    let mut d = recs(&[(0, 0, 255), (1, one, 0), (1, at, 0)]);
-    d.resize(n.saturating_mul(6), 0);
-    let raw = encode(FAKE, d.clone());
-    put_stream(
-        &mut out,
-        2,
-        &format!("/Size {n} /W [1 4 1] /Root 1 0 R {FAKE}"),
-        &raw,
-    );
-    pad(&mut out);
-    pad(&mut out);
-    tail(&mut out, at);
-    assert_eq!(at / CHUNK, 1);
-    assert!(out.len() - 64 * 1024 > 3 * CHUNK);
-    let mut store = FileBytes::new(u(out.len()), &Limits::default()).unwrap();
-    for (i, chunk) in out.chunks(CHUNK).enumerate() {
-        if i != 2 {
-            store.supply(i, chunk).unwrap();
-        }
-    }
-    let fake = Fake::identity();
-    let l = Limits::default();
-    let failure = XrefDocument::parse_keeping(store, &l, Cancel::never(), fake.boxed())
-        .expect_err("chunk 2 is missing");
-    assert!(
-        matches!(&failure.error, SyntaxError::NeedData(set) if set.as_slice() == [2]),
-        "{failure:?}"
-    );
-    assert!(fake.calls().is_empty());
-    let mut store = failure.bytes;
-    store.supply(2, out.chunks(CHUNK).nth(2).unwrap()).unwrap();
-    let doc = XrefDocument::parse_keeping(store, &l, Cancel::never(), fake.boxed()).unwrap();
-    assert_eq!(fake.calls().len(), 1);
-    assert_eq!(
-        doc.decode_remaining(),
-        l.max_decoded_bytes_per_job - u(d.len())
-    );
-}
-
 /// A comment line that ends past the next chunk boundary.
 fn pad(out: &mut Vec<u8>) {
     let next = out.len().div_ceil(CHUNK).max(1).saturating_mul(CHUNK);
@@ -525,154 +472,117 @@ fn the_documents_budget_is_restored_with_the_other_counters() {
     assert_eq!(decode(&state), 90);
 }
 
-/// A starved older stream after a newer one decoded (ADR 0049 point 2; S1.2 of PR #1383): the
-/// first run decodes the newest section, then is `NeedData` at the older one's data, before its
-/// decode. The rerun after the supply starts the budget full again: its two decodes see what an
-/// open with every chunk sees, and it opens at the exact sum of their charges and fails one
-/// byte under it, as that open does.
-#[test]
-fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
-    // Chunk 0: the header and the catalog (1). The older stream (2) starts in chunk 1, and its
-    // data, over 2 × `CHUNK` bytes of records, fills chunk 2. Two comments put the newest
-    // stream (3, `/Prev` the older) and `startxref` past the 64 KiB window of chunk 2.
+/// The start of a file whose object 2, a `/Filter /Fake` stream with the dictionary entries
+/// `dict`, has its data in a chunk a test starves. Chunk 0: the header and the catalog (1).
+/// The stream starts in chunk 1; its data, `n` records over 2 × `CHUNK` bytes (0 free, 1, 2, then
+/// free ones), fills chunk 2; two comments put what follows past the chain read's 64 KiB window
+/// of chunk 2. Returns the bytes, the stream's offset, `n` and the decoded data.
+fn starved_start(dict: &str) -> (Vec<u8>, usize, usize, Vec<u8>) {
     let mut out = b"%PDF-1.7\n".to_vec();
     let one = put(&mut out, 1, CATALOG);
     pad(&mut out);
-    let older = out.len();
-    let n = CHUNK.saturating_mul(2) / 6 + 1;
-    let mut d = recs(&[(0, 0, 255), (1, one, 0), (1, older, 0)]);
+    let at = out.len();
+    let n = (CHUNK.saturating_mul(2) / 6).saturating_add(1);
+    let mut d = recs(&[(0, 0, 255), (1, one, 0), (1, at, 0)]);
     d.resize(n.saturating_mul(6), 0);
-    put_stream(
-        &mut out,
-        2,
-        &format!("/Size {n} /W [1 4 1] {FAKE}"),
-        &encode(FAKE, d.clone()),
-    );
+    let dict = format!("/Size {n} /W [1 4 1] {dict} {FAKE}");
+    put_stream(&mut out, 2, &dict, &encode(FAKE, d.clone()));
     pad(&mut out);
     pad(&mut out);
+    assert_eq!(at / CHUNK, 1);
+    assert!(out.len().saturating_sub(64 * 1024) > 3 * CHUNK);
+    (out, at, n, d)
+}
+
+/// `data` read by `decoder` from a store that holds every chunk but chunk 2.
+fn read_starved(
+    data: &[u8],
+    l: &Limits,
+    decoder: Box<dyn StreamDecoder>,
+) -> Result<XrefDocument, crate::ReadFailure> {
+    let mut store = FileBytes::new(u(data.len()), l).unwrap();
+    for (i, chunk) in data.chunks(CHUNK).enumerate().filter(|(i, _)| *i != 2) {
+        store.supply(i, chunk).unwrap();
+    }
+    XrefDocument::parse_keeping(store, l, Cancel::never(), decoder)
+}
+
+fn needs_chunk_2(e: &SyntaxError) -> bool {
+    matches!(e, SyntaxError::NeedData(set) if set.as_slice() == [2])
+}
+
+/// A rerun after `NeedData` charges no decode twice (ADR 0049 point 2; ADR 0045, Requirements
+/// on future callers 2; S1.2 of PR #1383). The first run decodes the newest section, then is
+/// `NeedData` at the older one's data, read whole before its decode, so that decode makes no
+/// call and no charge. The rerun after the supply starts the budget full again: it resolves an
+/// object of each section, its two decodes start as an open with every chunk does, and it opens
+/// at the exact sum of their charges and fails one byte under it, as that open does.
+#[test]
+fn a_rerun_after_a_starved_second_stream_charges_each_decode_once() {
+    let (mut out, older, n, d) = starved_start("");
     let newest = out.len();
     let size = n.saturating_add(1);
     let dict = format!("/Size {size} /W [1 4 1] /Index [{n} 1] /Prev {older} /Root 1 0 R {FAKE}");
     // Object `n`, listed only by the newest section, is that section's stream.
     put_stream(&mut out, n, &dict, &encode(FAKE, recs(&[(1, newest, 0)])));
     tail(&mut out, newest);
-    assert_eq!(older / CHUNK, 1);
-    assert!(newest.saturating_sub(64 * 1024) > 3 * CHUNK);
     let sum = d.len().saturating_add(6);
+    let read = |doc: XrefDocument| {
+        let newest = u32::try_from(n).unwrap();
+        let listed = matches!(value(&doc, newest), Some(Object::Stream(_)));
+        (value(&doc, 1).is_some(), listed, doc.decode_remaining())
+    };
     for (budget, opens) in [(sum, true), (sum.saturating_sub(1), false)] {
         let l = limits_per_job(budget);
         let whole = Fake::identity();
-        let want = parse_with(&out, &l, &whole).map(|doc| {
-            (
-                value(&doc, 2),
-                newest_listed(&doc, n),
-                doc.decode_remaining(),
-            )
-        });
-        assert_eq!(want.is_ok(), opens, "{budget}");
-        if let Ok((_, listed, _)) = &want {
-            assert!(listed, "object {n} resolves through the newest section");
-        }
-        let mut store = FileBytes::new(u(out.len()), &l).unwrap();
-        for (i, chunk) in out.chunks(CHUNK).enumerate() {
-            if i != 2 {
-                store.supply(i, chunk).unwrap();
+        let want = parse_with(&out, &l, &whole).map(read);
+        assert_eq!(
+            want,
+            if opens {
+                Ok((true, true, 0))
+            } else {
+                Err(PER_JOB)
             }
-        }
-        let fake = Fake::identity();
-        let failure = XrefDocument::parse_keeping(store, &l, Cancel::never(), fake.boxed())
-            .expect_err("chunk 2 is missing");
-        assert!(
-            matches!(&failure.error, SyntaxError::NeedData(set) if set.as_slice() == [2]),
-            "{failure:?}"
         );
+        let fake = Fake::identity();
+        let failure = read_starved(&out, &l, fake.boxed()).expect_err("chunk 2 is missing");
+        assert!(needs_chunk_2(&failure.error), "{failure:?}");
         let first: Vec<u64> = fake.calls().iter().map(|c| c.remaining).collect();
         assert_eq!(first, [u(budget)], "the newest section decoded first");
         let mut store = failure.bytes;
         store.supply(2, out.chunks(CHUNK).nth(2).unwrap()).unwrap();
         let rerun = Fake::identity();
-        let got = XrefDocument::parse_keeping(store, &l, Cancel::never(), rerun.boxed())
-            .map(|doc| {
-                (
-                    value(&doc, 2),
-                    newest_listed(&doc, n),
-                    doc.decode_remaining(),
-                )
-            })
-            .map_err(|f| f.error);
-        assert_eq!(got, want, "{budget}");
+        let got = XrefDocument::parse_keeping(store, &l, Cancel::never(), rerun.boxed());
+        assert_eq!(got.map(read).map_err(|f| f.error), want, "{budget}");
         let starts = |f: &Fake| f.calls().iter().map(|c| c.remaining).collect::<Vec<u64>>();
         assert_eq!(starts(&rerun), starts(&whole), "{budget}");
         assert_eq!(starts(&rerun), [u(budget), u(budget) - 6], "{budget}");
     }
 }
 
-/// `NoDecoder` answers a filtered section before its data is read (R1.1, S1.1 of PR #1383): a
-/// section whose data lies in a missing chunk is `Unsupported`, not `NeedData`, and an
-/// `/XRefStm` there is ignored with no chunk asked for, as before the seam.
+/// `NoDecoder` answers a filtered section before its data is read whole (R1.1, S1.1 of PR
+/// #1383): a section whose data lies in a missing chunk is `Unsupported`, not `NeedData`, and an
+/// `/XRefStm` there is ignored with no chunk asked for, as before the seam. The fake, which
+/// decodes, asks for the chunk on the same files.
 #[test]
 fn no_decoder_answers_before_the_data_is_read() {
-    let mut out = b"%PDF-1.7\n".to_vec();
-    let one = put(&mut out, 1, CATALOG);
-    pad(&mut out);
-    let at = out.len();
-    let n = CHUNK.saturating_mul(2) / 6 + 1;
-    let mut d = recs(&[(0, 0, 255), (1, one, 0), (1, at, 0)]);
-    d.resize(n.saturating_mul(6), 0);
-    put_stream(
-        &mut out,
-        2,
-        &format!("/Size {n} /W [1 4 1] /Root 1 0 R {FAKE}"),
-        &d,
-    );
-    pad(&mut out);
-    pad(&mut out);
+    let (out, at, _, _) = starved_start("/Root 1 0 R");
     let mut section = out.clone();
     tail(&mut section, at);
     let mut hybrid = out;
-    let table = put_table(
-        &mut hybrid,
-        0,
-        &[one],
-        b"",
-        &format!("/Size 2 /Root 1 0 R /XRefStm {at}"),
-    );
+    let one = 9;
+    let trailer = format!("/Size 2 /Root 1 0 R /XRefStm {at}");
+    let table = put_table(&mut hybrid, 0, &[one], b"", &trailer);
     tail(&mut hybrid, table);
     let l = Limits::default();
-    let starved = |data: &[u8]| {
-        let mut store = FileBytes::new(u(data.len()), &l).unwrap();
-        for (i, chunk) in data.chunks(CHUNK).enumerate() {
-            if i != 2 {
-                store.supply(i, chunk).unwrap();
-            }
-        }
-        XrefDocument::parse_keeping(store, &l, Cancel::never(), Box::new(NoDecoder))
-    };
-    assert_eq!(
-        starved(&section).map(|_| ()).map_err(|f| f.error),
-        Err(xref_stream::FILTERED)
-    );
-    let doc = starved(&hybrid).expect("the table is read alone");
+    let got = read_starved(&section, &l, Box::new(NoDecoder)).map(|_| ());
+    assert_eq!(got.map_err(|f| f.error), Err(xref_stream::FILTERED));
+    let doc = read_starved(&hybrid, &l, Box::new(NoDecoder)).expect("the table is read alone");
     let ignored = Tolerances::NONE.with(Tolerance::XRefStmIgnored);
     assert_eq!(doc.recovery().tolerances(), ignored);
     assert_eq!(doc.decode_remaining(), l.max_decoded_bytes_per_job);
-    // The same files with the fake, which decodes: the data's chunk is asked for.
     for data in [&section, &hybrid] {
-        let fake = Fake::identity();
-        let mut store = FileBytes::new(u(data.len()), &l).unwrap();
-        for (i, chunk) in data.chunks(CHUNK).enumerate() {
-            if i != 2 {
-                store.supply(i, chunk).unwrap();
-            }
-        }
-        let got = XrefDocument::parse_keeping(store, &l, Cancel::never(), fake.boxed());
-        assert!(matches!(got, Err(f) if matches!(&f.error, SyntaxError::NeedData(_))));
+        let got = read_starved(data, &l, Fake::identity().boxed()).map(|_| ());
+        assert!(matches!(got, Err(f) if needs_chunk_2(&f.error)));
     }
-}
-
-/// Whether object `num` resolves to a stream: the newest section's own record in
-/// `a_rerun_after_a_starved_second_stream_charges_each_decode_once`.
-fn newest_listed(doc: &XrefDocument, num: usize) -> bool {
-    let num = u32::try_from(num).unwrap();
-    matches!(value(doc, num), Some(Object::Stream(_)))
 }

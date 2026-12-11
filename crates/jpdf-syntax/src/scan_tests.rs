@@ -496,8 +496,7 @@ fn the_rebuild_keeps_the_chain_reads_charges() {
     );
     let scan_bytes = charged(&data);
     let parse = |limits: &Limits| {
-        XrefDocument::parse(&data, limits, Box::new(crate::NoDecoder))
-            .map(|d| d.recovery().rebuild())
+        XrefDocument::parse(&data, limits, crate::nd()).map(|d| d.recovery().rebuild())
     };
     let bytes = |slack| Limits {
         lex_budget_factor: 0,
@@ -553,7 +552,7 @@ const CATALOG_REF: ObjRef = ObjRef {
 fn the_used_entry_rebuild_keeps_what_was_spent() {
     let data = root_listed(true);
     let run = |limits: &Limits| {
-        let doc = XrefDocument::parse(&data, limits, Box::new(crate::NoDecoder))?;
+        let doc = XrefDocument::parse(&data, limits, crate::nd())?;
         let missed = doc.resolve(CATALOG_REF).map(|_| ());
         assert_eq!(
             missed,
@@ -606,14 +605,14 @@ fn the_used_entry_rebuild_keeps_what_was_spent() {
 fn the_used_entry_rebuild_runs_once_and_only_after_a_miss() {
     let limits = Limits::default();
     let intact = root_listed(false);
-    let doc = XrefDocument::parse(&intact, &limits, Box::new(crate::NoDecoder)).expect("parses");
+    let doc = XrefDocument::parse(&intact, &limits, crate::nd()).expect("parses");
     assert!(doc.resolve(CATALOG_REF).is_ok());
     assert!(!doc.missed_entry());
     let same = doc.rebuild_used_entry().expect("as it is").expect("a view");
     assert_eq!(same.recovery().rebuild(), None);
     // A report read's miss is not kept; after a used read's miss, a report read keeps it.
     let missed = root_listed(true);
-    let doc = XrefDocument::parse(&missed, &limits, Box::new(crate::NoDecoder)).expect("parses");
+    let doc = XrefDocument::parse(&missed, &limits, crate::nd()).expect("parses");
     assert!(doc.resolve_for_report(CATALOG_REF).is_err());
     assert!(!doc.missed_entry());
     assert!(doc.resolve(CATALOG_REF).is_err());

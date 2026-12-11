@@ -292,11 +292,11 @@ fn a_document_over_chunks_reads_alike_from_every_store() {
         format!("trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
     );
     let limits = Limits::default();
-    let copied = XrefDocument::parse(&f, &limits, Box::new(crate::NoDecoder)).expect("parses");
+    let copied = XrefDocument::parse(&f, &limits, crate::nd()).expect("parses");
     let moved = XrefDocument::parse_bytes(
         FileBytes::from_vec(f.clone(), &limits).expect("store"),
         &limits,
-        Box::new(crate::NoDecoder),
+        crate::nd(),
     )
     .expect("parses");
     for doc in [&copied, &moved] {

@@ -135,7 +135,7 @@ pub(crate) fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
 }
 
 fn parse(data: &[u8]) -> Result<XrefDocument, SyntaxError> {
-    XrefDocument::parse(data, &Limits::default(), Box::new(crate::NoDecoder))
+    XrefDocument::parse(data, &Limits::default(), crate::nd())
 }
 
 /// The chain read's error: since #1032 a `Malformed` one starts the rebuild, whose answer
@@ -152,7 +152,7 @@ fn with_limits(data: &[u8], entries: usize, sections: usize) -> Result<(), Synta
         max_xref_sections: sections,
         ..Limits::default()
     };
-    XrefDocument::parse(data, &l, Box::new(crate::NoDecoder)).map(|_| ())
+    XrefDocument::parse(data, &l, crate::nd()).map(|_| ())
 }
 
 fn value(doc: &XrefDocument, num: u32) -> Result<Object, SyntaxError> {
@@ -872,7 +872,7 @@ fn encryption_and_object_streams() {
                 (2, 3, 0),
             ])
         });
-        match XrefDocument::open(&data, &Limits::default(), Box::new(crate::NoDecoder)) {
+        match XrefDocument::open(&data, &Limits::default(), crate::nd()) {
             Ok(Opened::Encrypted(_)) => Ok(()),
             Ok(Opened::Plain(_)) => panic!("plain"),
             Err(SyntaxError::Malformed { what, .. }) => Err(what),
@@ -980,7 +980,7 @@ fn a_newest_stream_without_encrypt_decides_as_a_table_does() {
         NONE.with(Tolerance::EncryptAbsentOverOlder)
     );
     assert!(matches!(
-        XrefDocument::open(&data, &Limits::default(), Box::new(crate::NoDecoder)),
+        XrefDocument::open(&data, &Limits::default(), crate::nd()),
         Ok(Opened::Plain(_))
     ));
     assert_eq!(
@@ -1088,8 +1088,7 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
             "{i}"
         );
         // And the document `open` returns (S3.3 of PR #1043).
-        let Ok(Opened::Plain(opened)) =
-            XrefDocument::open(data, &Limits::default(), Box::new(crate::NoDecoder))
+        let Ok(Opened::Plain(opened)) = XrefDocument::open(data, &Limits::default(), crate::nd())
         else {
             panic!("{i}: not plain");
         };

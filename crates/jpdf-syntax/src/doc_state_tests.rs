@@ -102,7 +102,7 @@ fn table_of(doc: &XrefDocument) -> Arc<crate::objstm::Table> {
 }
 
 fn parse(data: &[u8]) -> XrefDocument {
-    XrefDocument::parse(data, &Limits::default(), Box::new(crate::NoDecoder)).expect("opens")
+    XrefDocument::parse(data, &Limits::default(), crate::nd()).expect("opens")
 }
 
 /// Each kind of write a resolve makes (bytes lexed, objects built, a span, a cache entry,

@@ -115,11 +115,7 @@ fn supply(doc: &mut XrefDocument, data: &[u8], index: usize) {
 }
 
 fn parse(data: &[u8], missing: &[usize]) -> Result<XrefDocument, SyntaxError> {
-    XrefDocument::parse_bytes(
-        store(data, missing),
-        &Limits::default(),
-        Box::new(crate::NoDecoder),
-    )
+    XrefDocument::parse_bytes(store(data, missing), &Limits::default(), crate::nd())
 }
 
 /// `NeedData` naming exactly `chunks`.
@@ -354,7 +350,7 @@ fn a_failed_read_gives_the_store_back() {
             store(data, missing),
             limits,
             crate::Cancel::never(),
-            Box::new(crate::NoDecoder),
+            crate::nd(),
         )
         .map(|_| ())
         .expect_err("fails")

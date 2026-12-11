@@ -2072,7 +2072,7 @@ mod tests {
             let data = format!("xref\n0 {count}\ntrailer\n<<>>\nstartxref\n0\n%%EOF");
             let bad = malformed("invalid xref entry", count.len().saturating_add(7));
             assert_eq!(
-                XrefDocument::parse(data.as_bytes(), &l, Box::new(crate::NoDecoder)).map(|_| ()),
+                XrefDocument::parse(data.as_bytes(), &l, crate::nd()).map(|_| ()),
                 Err(bad.clone()),
                 "{count}"
             );
@@ -2155,8 +2155,7 @@ mod tests {
             body
         };
         let body = build(b"");
-        let doc = XrefDocument::parse(&body, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&body, &Limits::default(), crate::nd()).expect("parses");
         let t = &doc.trailer().0;
         assert_eq!(
             t,
@@ -2172,8 +2171,7 @@ mod tests {
             Tolerances::of(&[Tolerance::RepeatedKey])
         );
         let body = build(b" /Root 7 /Size (x)");
-        let doc = XrefDocument::parse(&body, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&body, &Limits::default(), crate::nd()).expect("parses");
         assert_eq!(doc.trailer().0, Vec::new());
         assert_eq!(
             doc.recovery().tolerances(),
@@ -2189,7 +2187,7 @@ mod tests {
         assert_eq!(l.max_objects_per_parse, 1 << 20);
         let array = |n: usize| [b"[".to_vec(), b"1 ".repeat(n), b"]".to_vec()].concat();
         let data = file(&[array((1 << 20) - 1), array(1 << 20)]);
-        let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
+        let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("parses");
         let at = doc.resolve(obj(1)).expect("2^20 objects parse");
         assert_eq!(at.as_array().map(<[Object]>::len), Some((1 << 20) - 1));
         drop(at);
@@ -2213,7 +2211,7 @@ mod tests {
         ]
         .concat();
         let data = file(&[body]);
-        let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
+        let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("parses");
         let pages = doc
             .resolve(obj(1))
             .expect("a flat page tree at max_pages parses");
@@ -2244,7 +2242,7 @@ mod tests {
             .concat()
         };
         let data = file(&[pair(half), pair(half + 1)]);
-        let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
+        let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("parses");
         let at = doc.resolve(obj(1)).expect("32 MiB of string bytes parse");
         let lens: Option<Vec<usize>> = at.as_array().map(|a| {
             a.iter()
@@ -2323,8 +2321,7 @@ mod tests {
         big.extend(vec![b'x'; 2 * 1024 * 1024]);
         big.extend(b") >>");
         let data = file(&[big]);
-        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
         let first = doc.resolve(obj(1)).expect("first resolve");
         let used = doc.state.budget().used();
         for _ in 0..10 {
@@ -2340,8 +2337,7 @@ mod tests {
 
         // Control: with no room to cache, the same resolves re-parse the object and run out
         // of lexing budget, so the test above really exercises the re-parse path.
-        let doc = XrefDocument::parse(&data, &with_retained(0), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&data, &with_retained(0), crate::nd()).expect("parses");
         let results: Vec<_> = (0..10).map(|_| doc.resolve(obj(1)).map(|_| ())).collect();
         // The budget (about 9 MiB) covers four 2 MiB parses; the fifth runs out.
         assert!(results[..4].iter().all(Result::is_ok), "{results:?}");
@@ -2358,13 +2354,11 @@ mod tests {
     fn retained_budget_boundary_for_one_object() {
         let data = file(&[b"<< /Type /Catalog /Pages 2 0 R /Name (abc) >>".to_vec()]);
         let cost = {
-            let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                .expect("parses");
+            let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
             let value = doc.resolve(obj(1)).expect("resolves");
             retained_cost(&value)
         };
-        let at = XrefDocument::parse(&data, &with_retained(cost), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let at = XrefDocument::parse(&data, &with_retained(cost), crate::nd()).expect("parses");
         let a = at.resolve(obj(1)).expect("resolves");
         let used = at.state.budget().used();
         let b = at.resolve(obj(1)).expect("resolves");
@@ -2372,8 +2366,8 @@ mod tests {
         assert_eq!(at.state.budget().used(), used);
         assert_eq!(at.retained_bytes(), cost);
 
-        let past = XrefDocument::parse(&data, &with_retained(cost - 1), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let past =
+            XrefDocument::parse(&data, &with_retained(cost - 1), crate::nd()).expect("parses");
         let a = past.resolve(obj(1)).expect("resolves");
         let used = past.state.budget().used();
         let b = past.resolve(obj(1)).expect("resolves");
@@ -2396,17 +2390,16 @@ mod tests {
         assert_eq!(cap, 128 << 20);
         let data = file(&[b"<< /Type /Catalog /Pages 2 0 R /Name (abc) >>".to_vec()]);
         let cost = {
-            let doc =
-                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).expect("parses");
+            let doc = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");
             retained_cost(&doc.resolve(obj(1)).expect("resolves"))
         };
-        let at = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).expect("parses");
+        let at = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");
         at.state.set_retained(cap - cost);
         let a = at.resolve(obj(1)).expect("resolves");
         assert!(Arc::ptr_eq(&a, &at.resolve(obj(1)).expect("resolves")));
         assert_eq!(at.retained_bytes(), cap);
 
-        let past = XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).expect("parses");
+        let past = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");
         past.state.set_retained(cap - cost + 1);
         let a = past.resolve(obj(1)).expect("resolves");
         assert!(!Arc::ptr_eq(&a, &past.resolve(obj(1)).expect("resolves")));
@@ -2423,22 +2416,20 @@ mod tests {
             b"null".to_vec(),
         ]);
         let costs: Vec<u64> = {
-            let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                .expect("parses");
+            let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
             (1..=3)
                 .map(|n| retained_cost(&doc.resolve(obj(n)).expect("resolves")))
                 .collect()
         };
         let both = costs[0] + costs[1];
-        let doc = XrefDocument::parse(&data, &with_retained(both), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&data, &with_retained(both), crate::nd()).expect("parses");
         doc.resolve(obj(1)).expect("resolves");
         doc.resolve(obj(2)).expect("resolves");
         assert_eq!(doc.retained_bytes(), both);
         assert_eq!(doc.state.cache_len(), 2);
 
-        let doc = XrefDocument::parse(&data, &with_retained(both - 1), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc =
+            XrefDocument::parse(&data, &with_retained(both - 1), crate::nd()).expect("parses");
         doc.resolve(obj(1)).expect("resolves");
         doc.resolve(obj(2)).expect("resolves");
         assert_eq!(doc.retained_bytes(), costs[0]);
@@ -2456,8 +2447,7 @@ mod tests {
     #[test]
     fn null_references_and_errors_are_not_cached() {
         let data = file(&[b"<< /A 1 >>".to_vec(), b"<< /B 2 >>".to_vec()]);
-        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
         let one = doc.resolve(obj(1)).expect("resolves");
         let cached = doc.retained_bytes();
         assert!(cached > 0);
@@ -2483,8 +2473,7 @@ mod tests {
             .position(|w| w == b"2 0 obj")
             .expect("object 2");
         bad[at] = b'3';
-        let doc = XrefDocument::parse(&bad, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&bad, &Limits::default(), crate::nd()).expect("parses");
         for _ in 0..2 {
             assert!(matches!(
                 doc.resolve(obj(2)),
@@ -2509,8 +2498,7 @@ mod tests {
         out.extend(b"2 0 obj\n<< /A 1 >>\nendobj\n");
         out.extend(b")\nendobj\n");
         let data = with_xref(out, &[one, two]);
-        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
         assert_eq!(
             doc.resolve(obj(2)).as_deref(),
             Ok(&Object::Dict(Dict(vec![(
@@ -2627,8 +2615,7 @@ mod tests {
             out.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
         }
         let data = with_xref(out, &offsets);
-        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
         let none = Recovery::with_tolerances(Tolerances::NONE);
         assert_eq!(doc.recovery(), none);
         for r in [obj(1), obj(3)] {
@@ -2649,7 +2636,7 @@ mod tests {
         let l = Limits::default();
         let data = b"1 0 obj\n<</Type/XRef>>\nendobj\nstartxref\n0\n%%EOF";
         assert_eq!(
-            XrefDocument::parse(data, &l, Box::new(crate::NoDecoder)).map(|_| ()),
+            XrefDocument::parse(data, &l, crate::nd()).map(|_| ()),
             Err(malformed("cross-reference stream without data", 0))
         );
     }
@@ -2710,7 +2697,7 @@ mod tests {
         let mut deep = b"12 0 obj << /Type /XRef /A [[[1]]] >>".to_vec();
         deep.extend(b"\nstartxref\n0\n%%EOF");
         assert_eq!(
-            XrefDocument::parse(&deep, &tight, Box::new(crate::NoDecoder)).map(|_| ()),
+            XrefDocument::parse(&deep, &tight, crate::nd()).map(|_| ()),
             Err(SyntaxError::LimitExceeded("nesting depth"))
         );
         // ... and so does one hit while reading the tokens after the integer (S2.4), and one hit
@@ -2723,7 +2710,7 @@ mod tests {
             let mut data = body.to_vec();
             data.extend(b"\nstartxref\n0\n%%EOF");
             assert_eq!(
-                XrefDocument::parse(&data, &tight, Box::new(crate::NoDecoder)).map(|_| ()),
+                XrefDocument::parse(&data, &tight, crate::nd()).map(|_| ()),
                 Err(SyntaxError::LimitExceeded("string bytes in one object"))
             );
         }
@@ -2786,7 +2773,7 @@ mod tests {
                 max_nesting_depth: depth,
                 ..Limits::default()
             };
-            let got = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).map(|_| ());
+            let got = XrefDocument::parse(&data, &l, crate::nd()).map(|_| ());
             assert_eq!(got, Err(SyntaxError::LimitExceeded(limit)), "depth {depth}");
         }
         // Two limits spent at once (S1.4): `/AB` with 1 byte of room and a 13-byte budget charges
@@ -2817,7 +2804,7 @@ mod tests {
                 max_string_bytes_per_parse: room,
                 ..Limits::default()
             };
-            let got = XrefDocument::parse(&data_ab, &l, Box::new(crate::NoDecoder)).map(|_| ());
+            let got = XrefDocument::parse(&data_ab, &l, crate::nd()).map(|_| ());
             assert_eq!(
                 got,
                 Err(SyntaxError::LimitExceeded(limit)),
@@ -2832,7 +2819,7 @@ mod tests {
             ..Limits::default()
         };
         assert_eq!(
-            XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).map(|_| ()),
+            XrefDocument::parse(&data, &l, crate::nd()).map(|_| ()),
             Err(SyntaxError::LimitExceeded("bytes lexed per job"))
         );
     }
@@ -2907,7 +2894,7 @@ mod tests {
                 format!("trailer\n<< /Size 1 /Prev 9 >>\nstartxref\n{xref_at}\n%%EOF").as_bytes(),
             );
             assert_eq!(
-                XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).map(|_| ()),
+                XrefDocument::parse(&data, &l, crate::nd()).map(|_| ()),
                 Err(malformed("stream without endstream", data_at)),
                 "{first}"
             );
@@ -2969,8 +2956,7 @@ mod tests {
         ];
         for (old, new, expected) in cases {
             let data = updated(old, new);
-            let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                .expect("parses");
+            let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
             let t = &doc.trailer().0;
             assert_eq!(t, &expected, "{old} | {new}");
             assert_eq!(t.capacity(), expected.len(), "{old} | {new}");
@@ -3006,7 +2992,7 @@ mod tests {
                 max_xref_entries,
                 ..Limits::default()
             };
-            XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
+            XrefDocument::parse(&data, &limits, crate::nd()).map(|_| ())
         };
         assert_eq!(at(3), Ok(()));
         assert_eq!(
@@ -3021,7 +3007,7 @@ mod tests {
                     max_xref_entries,
                     ..Limits::default()
                 };
-                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
+                XrefDocument::parse(&data, &limits, crate::nd()).map(|_| ())
             };
             assert_eq!(at(n), Ok(()), "{n} sections");
             assert_eq!(
@@ -3050,7 +3036,7 @@ mod tests {
                     max_xref_entries,
                     ..Limits::default()
                 };
-                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
+                XrefDocument::parse(&data, &limits, crate::nd()).map(|_| ())
             };
             assert_eq!(at(3), Ok(()), "{old_empty:?} {new_empty:?}");
             assert_eq!(
@@ -3079,22 +3065,21 @@ mod tests {
         for prev in ["(9)", "9.0", "/N", "[9]", "<<>>", "true", "false", "1 0 R"] {
             let (data, at) = with_prev(prev);
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                    .map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
                 Err(malformed("/Prev is not an integer", at)),
                 "{prev}"
             );
         }
         let (data, at) = with_prev("-1");
         assert_eq!(
-            XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
             Err(malformed("negative /Prev offset", at))
         );
         // In an older trailer too, at that older section's offset, 9, after the header (#750,
         // S3.10 of PR #749).
         let data = chain(&["/Size 1 /Prev false", "/Size 1"]);
         assert_eq!(
-            XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
             Err(malformed("/Prev is not an integer", 9))
         );
     }
@@ -3115,8 +3100,7 @@ mod tests {
             ..Limits::default()
         };
         let opened = |data: &[u8], limits: &Limits| {
-            XrefDocument::parse(data, limits, Box::new(crate::NoDecoder))
-                .map(|d| (d.recovery(), d.entries.len()))
+            XrefDocument::parse(data, limits, crate::nd()).map(|d| (d.recovery(), d.entries.len()))
         };
         let prev_zero = Recovery::with_tolerances(Tolerances::of(&[Tolerance::PrevZero]));
         let one = chain(&["/Size 1 /Prev 0"]);
@@ -3194,7 +3178,7 @@ mod tests {
             )
             .as_bytes(),
         );
-        let doc = XrefDocument::parse(&bare, &l, Box::new(crate::NoDecoder)).expect("parses");
+        let doc = XrefDocument::parse(&bare, &l, crate::nd()).expect("parses");
         assert_eq!(doc.recovery(), Recovery::default());
         assert_eq!(
             doc.resolve(obj(1)).map(|o| (*o).clone()),
@@ -3204,9 +3188,9 @@ mod tests {
             max_xref_sections,
             ..Limits::default()
         };
-        assert!(XrefDocument::parse(&bare, &sections(2), Box::new(crate::NoDecoder)).is_ok());
+        assert!(XrefDocument::parse(&bare, &sections(2), crate::nd()).is_ok());
         assert_eq!(
-            XrefDocument::parse(&bare, &sections(1), Box::new(crate::NoDecoder)).map(|_| ()),
+            XrefDocument::parse(&bare, &sections(1), crate::nd()).map(|_| ()),
             Err(SyntaxError::LimitExceeded("cross-reference sections"))
         );
         let broken = String::from_utf8_lossy(&bare).replacen("65535 f", "65535 x", 1);
@@ -3239,8 +3223,7 @@ mod tests {
             )
             .as_bytes(),
         );
-        let doc =
-            XrefDocument::parse(&after_header, &l, Box::new(crate::NoDecoder)).expect("parses");
+        let doc = XrefDocument::parse(&after_header, &l, crate::nd()).expect("parses");
         assert_eq!(
             doc.recovery(),
             Recovery::with_tolerances(Tolerances::of(&[Tolerance::OffsetBeforeToken]))
@@ -3283,23 +3266,22 @@ mod tests {
         ] {
             let data = updated(old, new);
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                    .map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
                 encrypted,
                 "{old} | {new}"
             );
         }
         let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
-        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), crate::nd()).is_ok());
         // #869: no key in an update trailer with one /Root reference decides (the nearest
         // miss, that trailer without /Root, is the first row above).
         let data = updated("/Size 2 /Root 1 0 R /Encrypt 9 0 R", "/Size 2 /Root 1 0 R");
-        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), crate::nd()).is_ok());
         let data = updated(
             "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
             "/Size 2 /Root 1 0 R /Encrypt null",
         );
-        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), crate::nd()).is_ok());
         // A null or no key in a trailer whose own /Root is absent, null, not a reference, a
         // reference to object 0 (#871), or a duplicate key whose last entry is null decides
         // nothing, so the older /Encrypt is refused. A duplicate /Root whose last entry is a
@@ -3329,8 +3311,7 @@ mod tests {
                 );
                 let want = if decides { Ok(()) } else { encrypted.clone() };
                 assert_eq!(
-                    XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                        .map(|_| ()),
+                    XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
                     want,
                     "{root} {encrypt}"
                 );
@@ -3361,8 +3342,7 @@ mod tests {
         while let (Some(trailers), Some(answer)) = (rows.next(), rows.next()) {
             let trailers: Vec<&str> = trailers.split(',').map(shape).collect();
             let data = chain(&trailers);
-            let got = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                .map(|_| ());
+            let got = XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ());
             let want = if answer == "ok" {
                 Ok(())
             } else {
@@ -3391,8 +3371,7 @@ mod tests {
                 "{enc}"
             );
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                    .map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
                 Err(rebuilt),
                 "{enc}"
             );
@@ -3405,7 +3384,7 @@ mod tests {
                     max_xref_entries: entries,
                     ..Limits::default()
                 };
-                XrefDocument::parse(&data, &limits, Box::new(crate::NoDecoder)).map(|_| ())
+                XrefDocument::parse(&data, &limits, crate::nd()).map(|_| ())
             };
             assert_eq!(with(2, 2), Ok(()), "{enc}");
             assert_eq!(
@@ -3420,7 +3399,7 @@ mod tests {
             );
         }
         let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
-        assert!(XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).is_ok());
+        assert!(XrefDocument::parse(&data, &Limits::default(), crate::nd()).is_ok());
         // The overlap check comes first: an older trailer with `/Encrypt` whose string encloses
         // the newer section is the chain read's overlap error at the older section, not
         // unsupported. Since #1032 that starts the rebuild, whose scan finds only the older
@@ -3439,7 +3418,7 @@ mod tests {
         );
         assert_eq!(chain_only(&data, &Limits::default(), false), overlap);
         assert_eq!(
-            XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder)).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
             Err(SyntaxError::Unsupported("encrypted documents"))
         );
         // And after a deciding newer trailer (S2.6; no key: S1.3 of PR #1043).
@@ -3458,8 +3437,7 @@ mod tests {
                 "{enc}"
             );
             assert_eq!(
-                XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-                    .map(|_| ()),
+                XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
                 Err(SyntaxError::Unsupported("encrypted documents")),
                 "{enc}"
             );
@@ -3495,7 +3473,7 @@ mod tests {
             (len - 1, len - 1),
         ] {
             let data = with_entry(offset);
-            let doc = XrefDocument::parse(&data, &l, Box::new(crate::NoDecoder)).expect("parses");
+            let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("parses");
             assert!(!doc.missed_entry(), "{offset}");
             let miss = malformed("object header does not match xref", at);
             assert_eq!(doc.resolve(obj(1)), Err(miss), "{offset}");
@@ -3511,8 +3489,7 @@ mod tests {
     fn a_rebuilt_view_is_never_rebuilt() {
         let mut data = b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n".to_vec();
         data.extend(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
-        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(crate::NoDecoder))
-            .expect("rebuilds");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("rebuilds");
         assert_eq!(doc.recovery().rebuild(), Some(RebuildCause::NoStartxref));
         doc.state.set_missed(true);
         assert!(!doc.missed_entry());

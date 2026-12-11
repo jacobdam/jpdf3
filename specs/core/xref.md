@@ -357,8 +357,8 @@ crates/jpdf-cos/tests/xref_stream_long.rs, which reads every row of the engine t
 Item 3 and the decode budget: crates/jpdf-syntax/src/decode_tests.rs, with a fake decoder that
 records its arguments and takes a prefix off the raw bytes: the call's arguments, each error
 kind at a section offset and at an `/XRefStm` (each opened twice), `open` forwarding its
-decoder, two decodes sharing one budget, a starved stream that is `NeedData` before any call
-and decodes once on the rerun, a starved older stream after a newer one decoded (the rerun's
-two decodes start as an open with every chunk does, at the exact sum and one under),
+decoder, two decodes sharing one budget, a starved older stream after a newer one decoded
+(`NeedData` with no call for the starved one; the rerun resolves an object of each section and
+its two decodes start as an open with every chunk does, at the exact sum and one under),
 `NoDecoder` answering a starved section and `/XRefStm` with no chunk asked for, decoded data
 with bytes left over, `NoDecoder`'s answer per kind, and the budget's restore.

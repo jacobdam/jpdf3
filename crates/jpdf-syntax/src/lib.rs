@@ -57,3 +57,9 @@ pub use jpdf_traits::Limits;
 pub use object::{Dict, ObjRef, Object, Stream};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 pub use xref::{Opened, ReadFailure, XrefDocument};
+
+/// The decoder of the tests that read unfiltered streams only.
+#[cfg(test)]
+pub(crate) fn nd() -> Box<dyn StreamDecoder> {
+    Box::new(NoDecoder)
+}
