@@ -1067,3 +1067,6 @@ fn pins_of_lines(pins: &[Pin], first: usize) -> Vec<Pin> {
         })
         .collect()
 }
+
+#[path = "resume_tests.rs"]
+mod resumed;
