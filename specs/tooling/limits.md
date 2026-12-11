@@ -92,7 +92,7 @@ Status: implemented
    growing ones are bounded by the per-parse limits (2^20 objects of 32 bytes in one vector,
    32 MiB of string bytes), the 2^21 cross-reference entries (12 bytes each) and the
    1 000 000 pages (the page list and the set of pages seen), each to 32 MiB or less, and the
-   file buffer is reserved at the file's size, not grown. The counter charges a
+   file's bytes are held as 64 KiB chunks (#1260), none grown. The counter charges a
    reallocation's growth only, so the copy's overlap shows only in the OS peak, which every
    case checks. The case is #839, deferred until the first code that grows such a buffer
    (ADR 0017, Requirements on future callers 3).

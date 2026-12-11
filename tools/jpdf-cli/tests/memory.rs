@@ -120,7 +120,8 @@ fn report_fields(line: &str) -> Option<(usize, usize)> {
 }
 
 /// With the report on, a run prints its counted peak and the cap `H` on one stderr line; the
-/// peak covers the 2 MiB file buffer and stays under the cap. With the report off, nothing.
+/// peak covers the 2 MiB file, held as chunks (#1260), and stays under the cap. With the
+/// report off, nothing.
 #[test]
 fn the_report_shows_the_counted_peak_and_the_cap() -> io::Result<()> {
     let f = big_pdf()?;
@@ -176,7 +177,7 @@ fn the_cap_variable_lowers_and_never_raises() -> io::Result<()> {
 #[test]
 fn a_lowered_cap_fails_a_valid_file_with_limit_exceeded_memory() -> io::Result<()> {
     let f = big_pdf()?;
-    // S = 129 MiB − 128 MiB = 1 MiB, below the 2 MiB file buffer.
+    // S = 129 MiB − 128 MiB = 1 MiB, below the 2 MiB of the file's chunks.
     let o = info(&f, &[(CAP, OsStr::new("129"))])?;
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(text(&o.stdout), "");
@@ -190,7 +191,12 @@ fn a_lowered_cap_fails_a_valid_file_with_limit_exceeded_memory() -> io::Result<(
     assert_eq!(lines[0], "jpdf-cli: limit exceeded: memory");
     let (peak, cap) = report_fields(lines[1]).unwrap();
     assert_eq!(cap, 129 * MIB);
-    assert!(peak < MIB, "the refused buffer was never allocated: {peak}");
+    // The CLI supplies chunks until a chunk's copy is refused (#1260): at least one 64 KiB chunk
+    // is held, never the file whole, and the counted peak stays under S.
+    assert!(
+        peak > 64 * 1024 && peak < MIB,
+        "refused at a chunk's copy, under the soft cap: {peak}"
+    );
 
     // S = 32 MiB: room for the file.
     let o = info(&f, &[(CAP, OsStr::new("160"))])?;

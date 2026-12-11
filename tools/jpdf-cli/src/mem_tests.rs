@@ -4,13 +4,13 @@
 //! seen.
 
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use jpdf_engine::EngineError;
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
-use crate::{Capped, Failure, mem, read_capped, report};
+use crate::{Failure, mem, report};
 
 /// A soft cap of 2^30 bytes (it fits a 32-bit `usize`). `reads` counts the calls of `counted`, one per check (a helper's
 /// admission, a checkpoint). At read `at` (0-based) the gauge counts all but `left` bytes of
@@ -80,94 +80,65 @@ fn fake() -> &'static Fake {
     gauge
 }
 
-/// The result of `read_capped`, with a failure as its message.
-fn read(reader: impl Read, expected: usize, max: usize) -> Result<usize, String> {
-    match read_capped(reader, expected, max) {
-        Ok(bytes) => Ok(bytes.len()),
-        Err(Capped::Fail(f)) => Err(f.message.into_owned()),
-        Err(Capped::Io(e)) => panic!("unexpected I/O error {e}"),
+/// A file of `chunks` chunks (the last one partial) whose open reads every chunk: a one-page
+/// file without `startxref`, so the rebuild scan reads it all (specs/core/rebuild.md), padded
+/// by a comment after the header.
+fn scanned_file(chunks: usize) -> Vec<u8> {
+    let mut file = jpdf_testgen::HEADER.to_vec();
+    file.push(b'%');
+    file.resize(
+        jpdf_engine::CHUNK
+            .saturating_mul(chunks.saturating_sub(1))
+            .saturating_add(1),
+        b'x',
+    );
+    file.push(b'\n');
+    for (num, body) in jpdf_testgen::page_tree(1).iter().enumerate() {
+        file.extend_from_slice(format!("{} 0 obj\n", num.saturating_add(1)).as_bytes());
+        file.extend_from_slice(body);
+        file.extend_from_slice(b"\nendobj\n");
     }
+    file.extend_from_slice(b"trailer\n<< /Root 1 0 R >>\n");
+    file
 }
 
-/// Gives one byte per `read` call.
-struct Trickle(usize);
-
-impl Read for Trickle {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match (self.0, buf.first_mut()) {
-            (0, _) | (_, None) => Ok(0),
-            (_, Some(b)) => {
-                *b = 7;
-                self.0 = self.0.saturating_sub(1);
-                Ok(1)
-            }
-        }
-    }
+/// The supply loop's result on `file` read from memory, with a failure as its message.
+fn opened(file: &[u8]) -> Result<usize, String> {
+    let path = std::path::Path::new("mem.pdf");
+    crate::supply::open(
+        path,
+        &mut io::Cursor::new(file),
+        file.len(),
+        &jpdf_engine::Limits::default(),
+    )
+    .map(|doc| doc.page_count())
+    .map_err(|f| f.message.into_owned())
 }
 
-/// The buffer is reserved at the metadata size plus one, charged first: 100 bytes of a file
-/// whose metadata said 100 need 101 bytes of room, and 100 is `limit exceeded: memory`. The
-/// reads are that admission, then one checkpoint per `read` call (the 100 bytes, then the end).
+/// One checkpoint per chunk read (P8: the supply's copy is charged): a file the open reads
+/// whole gives as many gauge reads as it has chunks, and 20 more chunks give 20 more.
 #[test]
-fn the_file_buffer_needs_its_size_exactly() {
+fn reading_checkpoints_every_chunk() {
     let gauge = fake();
-    let data = [7u8; 100];
-    gauge.unlimited();
-    assert_eq!(read(&data[..], 100, 1000), Ok(100));
-    assert_eq!(gauge.reads(), 3);
-    gauge.limit(0, 101);
-    assert_eq!(read(&data[..], 100, 1000), Ok(100));
-    gauge.limit(0, 100);
-    assert_eq!(read(&data[..], 100, 1000), Err(mem::MEMORY.to_owned()));
-    assert_eq!(gauge.reads(), 1, "the refusal ends the read");
-}
-
-/// A source longer than its metadata said grows the buffer through the meter: metadata 0, 100
-/// bytes read, so the 1-byte buffer grows to 100 (99 bytes more), read 2, after the first
-/// read's checkpoint. 99 bytes of room pass, 98 are the memory limit.
-#[test]
-fn a_growing_file_needs_its_growth_exactly() {
-    let gauge = fake();
-    let data = [7u8; 100];
-    gauge.unlimited();
-    assert_eq!(read(&data[..], 0, 1000), Ok(100));
-    assert_eq!(gauge.reads(), 4);
-    gauge.limit(2, 99);
-    assert_eq!(read(&data[..], 0, 1000), Ok(100));
-    gauge.limit(2, 98);
-    assert_eq!(read(&data[..], 0, 1000), Err(mem::MEMORY.to_owned()));
-    assert_eq!(gauge.reads(), 3);
-}
-
-/// Each read refused in turn, alone, for a file that keeps its size and one that grows: the
-/// memory limit, ending at that read.
-#[test]
-fn a_refusal_at_any_read_of_the_file_is_the_memory_limit() {
-    let gauge = fake();
-    let data = [7u8; 100];
-    for (expected, total) in [(100, 3), (0, 4)] {
-        for k in 0..total {
-            gauge.refuse(k);
-            assert_eq!(
-                read(&data[..], expected, 1000),
-                Err(mem::MEMORY.to_owned()),
-                "expected {expected}, read {k}"
-            );
-            assert_eq!(gauge.reads(), k + 1, "expected {expected}, read {k}");
-        }
-    }
-}
-
-/// One checkpoint per `read` call: 2000 more one-byte reads give 2000 more checkpoints.
-#[test]
-fn reading_checkpoints_every_call() {
-    let gauge = fake();
-    let reads = |n: usize| {
+    let reads = |chunks: usize| {
         gauge.unlimited();
-        assert_eq!(read(Trickle(n), n, n), Ok(n));
+        assert_eq!(opened(&scanned_file(chunks)), Ok(1), "{chunks} chunks");
         gauge.reads()
     };
-    assert_eq!(reads(2010) - reads(10), 2000);
+    assert_eq!(reads(3), 3);
+    assert_eq!(reads(23) - reads(3), 20);
+}
+
+/// Each chunk read refused in turn, alone: the memory limit, ending at that read.
+#[test]
+fn a_refusal_at_any_chunk_read_is_the_memory_limit() {
+    let gauge = fake();
+    let file = scanned_file(5);
+    for k in 0..5 {
+        gauge.refuse(k);
+        assert_eq!(opened(&file), Err(mem::MEMORY.to_owned()), "read {k}");
+        assert_eq!(gauge.reads(), k + 1, "read {k}");
+    }
 }
 
 /// The argument list, through `start` (what `main` runs): 2 arguments need exactly 2 × 24 bytes
@@ -210,29 +181,6 @@ fn the_argument_list_needs_its_size_exactly() {
     let mut err = Vec::new();
     assert_eq!(crate::finish(Ok(()), &mut err), 0);
     assert!(err.is_empty());
-}
-
-/// The size limit comes before a growth for bytes past it: metadata 50, limit 100, so the
-/// 51-byte buffer must grow for a longer source. 101 bytes are `limit exceeded: file size`
-/// even with that growth refused (read 2), and no growth is charged; exactly 100 bytes need
-/// the growth and are the memory limit when it is refused.
-#[test]
-fn the_size_limit_comes_before_the_growth() {
-    let gauge = fake();
-    gauge.refuse(2);
-    assert_eq!(
-        read(&[7u8; 101][..], 50, 100),
-        Err("limit exceeded: file size".to_owned())
-    );
-    assert_eq!(
-        gauge.reads(),
-        2,
-        "the admission and one checkpoint, no growth"
-    );
-    gauge.refuse(2);
-    assert_eq!(read(&[7u8; 100][..], 50, 100), Err(mem::MEMORY.to_owned()));
-    gauge.unlimited();
-    assert_eq!(read(&[7u8; 100][..], 50, 100), Ok(100));
 }
 
 /// A memory limit from the engine (jpdf-syntax's or jpdf-cos', passed through unchanged) is
@@ -489,9 +437,9 @@ fn every_message_needs_its_length_exactly() {
         ),
         built(
             "cannot read",
-            move || match crate::read_limited(&missing, 1) {
+            move || match crate::open_file(&missing, 1) {
                 Err(f) => f,
-                Ok(b) => panic!("read {} bytes", b.len()),
+                Ok((_, n)) => panic!("opened {n} bytes"),
             },
             2,
             &missing_text,
@@ -541,6 +489,42 @@ fn every_message_needs_its_length_exactly() {
         gauge.refuse(0);
         assert_eq!(shown((case.build)()), memory(), "{name}: refused");
     }
+}
+
+/// The message of a file that shrank after its size was read is built through the meter too:
+/// its one charge is the gauge read after the chunk read's checkpoint, and needs exactly its
+/// length (specs/cli/jpdf-cli.md, Errors).
+#[test]
+fn the_shrank_message_needs_its_length_exactly() {
+    let gauge = fake();
+    let file = jpdf_testgen::minimal_pdf(1);
+    let short = file.get(..file.len() - 1).expect("non-empty");
+    let run = || {
+        crate::supply::open(
+            "x.pdf".as_ref(),
+            &mut io::Cursor::new(short),
+            file.len(),
+            &jpdf_engine::Limits::default(),
+        )
+        .map(|doc| doc.page_count())
+        .map_err(shown)
+    };
+    let want = (
+        2,
+        "cannot read \"x.pdf\": the file shrank while it was read".to_owned(),
+    );
+    gauge.unlimited();
+    assert_eq!(run(), Err(want.clone()));
+    assert_eq!(
+        gauge.reads(),
+        2,
+        "the checkpoint, then the message's charge"
+    );
+    gauge.limit(1, want.1.len());
+    assert_eq!(run(), Err(want.clone()));
+    gauge.limit(1, want.1.len() - 1);
+    assert_eq!(run(), Err(memory()));
+    assert_eq!(gauge.reads(), 2);
 }
 
 /// A `Display` that writes `first` the first time it is formatted and `then` every time after.
@@ -632,7 +616,7 @@ fn the_write_failure_needs_its_length_exactly() {
 
 /// What `main` does, with its stdout observable (PR #801 S3.1): a run that succeeds writes the
 /// page count and nothing to stderr; a refusal at any gauge read of that run (the argument
-/// list, the file buffer, each checkpoint) writes nothing to stdout, exactly
+/// list, the one chunk read's checkpoint) writes nothing to stdout, exactly
 /// `jpdf-cli: limit exceeded: memory` to stderr, and is exit 2; so is a refused message (a
 /// missing file's `cannot read`, read 1).
 #[test]
@@ -662,10 +646,7 @@ fn a_refusal_writes_nothing_to_stdout() {
         (0, "{\"pages\": 1}\n".to_owned(), String::new())
     );
     let total = gauge.reads();
-    assert_eq!(
-        total, 4,
-        "the argument list, the file buffer, two checkpoints"
-    );
+    assert_eq!(total, 2, "the argument list, the one chunk's checkpoint");
     for k in 0..total {
         gauge.refuse(k);
         assert_eq!(main(&path), refused, "read {k}");

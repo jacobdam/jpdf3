@@ -299,14 +299,11 @@ through (#187). Deleting the model changes no error and no exit code: it ran onl
   - What the tests can't see: an allocation history no harness case or fuzz input reaches; it is a
     missing case (ADR 0017, Not covered), and a finding about it with no measurement is a minor
     whose fix is a new harness case (P8, the process rule).
-- Known gap: `read_capped` in jpdf-cli reserves the size from `stat`. A file that grows during the
-  read (below `max_file_size`) makes the buffer grow through the charged `try_reserve`
-  (`read_to_end` before #514), whose new capacity is the largest of the length needed, twice the
-  old one and 8 bytes. While std reallocates, the old buffer is alive too, so the read holds at
-  most `max + max(2 × max, 8)` bytes at the reallocation peak (specs/core/runtime-memory.md,
-  Security): up to 3 × `max_file_size`, since 3 × holds for any limit of 4 bytes or more. The
-  growth passes the meter, so past `S` it is refused with `LimitExceeded("memory")`. It needs a
-  local attacker who can write to the file while we read it. Tracked in #141.
+- Closed gap (#141, closed by #1260): jpdf-cli's `read_capped` reserved the size from `stat`,
+  and a file that grew during the read grew the buffer through the charged `try_reserve`, up to
+  3 × `max_file_size` at a reallocation peak. jpdf-cli now reads only chunk spans within the
+  length it declared, into one 64 KiB stack buffer (specs/cli/jpdf-cli.md, Reading FILE), so a
+  file that grows while it is read grows no buffer.
 
 ## Accessibility
 Not applicable.

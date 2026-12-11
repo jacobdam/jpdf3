@@ -8,8 +8,8 @@ Status: implemented
 ADR 0045 task 9, part 1 of 2 (#1159; points 3, 5, 7, 9 and 11; docs/PRINCIPLES.md P30): the
 engine passes `NeedData` to its caller and keeps the store, so the host supplies the chunks named
 and runs the open again, and the open keeps a log of the chunks it asked for, the engine read
-log J-RD-26 names. Part 2 (#1260) makes `jpdf-cli` answer `NeedData` from its file by ranges;
-until it merges, `jpdf-cli info` supplies the file whole (`Document::open_vec`), as before.
+log J-RD-26 names. Part 2 (#1260) makes `jpdf-cli info` answer `NeedData` from its file by
+ranges (specs/cli/jpdf-cli.md, Reading FILE steps 3 to 5), through `Opening`.
 
 ## Behavior
 1. **`jpdf_engine::Opening`** is an open in progress: the store, the clamped limits, the cancel
@@ -22,6 +22,9 @@ until it merges, `jpdf-cli info` supplies the file whole (`Document::open_vec`),
      already held), its `SupplyError`s, and a refused supply changes nothing.
    - `chunk_span(index)` is `FileBytes::chunk_span`: the byte range the host reads to supply
      chunk `index`, `None` at or past the chunk count.
+   - `chunk_count()` and `is_held(index)` are `FileBytes::chunk_count` and
+     `FileBytes::is_held` (#1260): a host that reads ahead supplies only chunks not held, since a
+     held one is refused with `NoProgress`.
    - `read_log()`: item 4.
    - `run(self) -> Result<Step, EngineError>` runs the open (item 3). `Step::Opened(Document)`
      when it finishes; `Step::NeedData { opening, chunks }` when a read needed chunks the store
@@ -65,7 +68,8 @@ until it merges, `jpdf-cli info` supplies the file whole (`Document::open_vec`),
    `From<SyntaxError>` conversion maps `SyntaxError::NeedData` to it (it was
    `Unsupported("reading a file in chunks")`). Its text: `needs N more chunks of the file, from
    chunk F`, or for one chunk `needs 1 more chunk of the file, chunk F`. jpdf-cli maps it to
-   exit 2 (it can't happen there: it supplies the file whole).
+   exit 2 (it can't happen there: the CLI runs an `Opening`, whose `run` returns `NeedData` as
+   a step that the CLI answers, #1260).
 6. **No other engine operation exists yet.** A `Document` keeps no reader after `open`, so no
    engine call runs on an opened document and `begin`, `end` and `cancel` (specs/core/
    doc-state.md) bracket nothing in this part. **Requirement on the first such call** (a page's
@@ -94,9 +98,12 @@ read log is `LimitExceeded("memory")`.
   nothing; that is its own loop, and the log doesn't grow (item 4).
 - **Time.** Each rerun repeats the open up to its first missing chunk. A host that answers one
   chunk at a time makes a read of the whole file forward (the rebuild scan) quadratic in the
-  chunk count until ADR 0045 task 11 makes the scan resume. No production host answers by
-  chunks in this part (jpdf-cli supplies the file whole); part 2 (#1260) bounds jpdf-cli's
-  reruns by reading ahead and measures the limits harness's times.
+  chunk count until ADR 0045 task 11 makes the scan resume. jpdf-cli (#1260) bounds its reruns
+  by reading ahead, at least doubling the chunks held per answer from a floor. A rerun after
+  the open has parsed large objects costs that parse's time again and, under libmalloc, OS
+  memory: on the limits harness a 64 MiB floor took one case past the 2 GiB ceiling at
+  500 MiB, so the floor is the whole file (two runs per open) until tasks 11 and 12 make the
+  open resume (specs/cli/jpdf-cli.md, Reading FILE step 4, with the measurements).
 - **Memory.** The read log is two buffers, each charged through `jpdf-mem` and both made at the
   first `NeedData`: a bit set of `ceil(chunk count / 64)` words (`jpdf_mem::try_filled`), and the
   order, reserved once at exactly the chunk count (`try_with_capacity`), so the `try_push` of each
@@ -155,7 +162,8 @@ chunk 0, the page in chunk 1, the table in chunk 3, the `startxref` window over 
 - `document_open_passes_need_data_on`: a store missing each chunk in turn is `NeedData` naming
   it; a full store opens as `open_slice`; `open_vec` and `open_slice` log nothing.
 - `supply_refusals_pass_through`: index past the count, a short chunk, then the chunk, then
-  `NoProgress`; the run opens; `chunk_span` at 0 and past the count.
+  `NoProgress`; the run opens; `chunk_span` at 0 and past the count; `chunk_count`, and
+  `is_held` before and after the refusals and the supply, and past the count (#1260).
 - `the_declared_length_is_checked_at_the_limit` (Limits).
 - `a_cancelled_opening_is_cancelled`: a set signal is `Cancelled`.
 - `a_signal_set_between_runs_cancels_the_rerun`: set after the first `NeedData` and its supply,

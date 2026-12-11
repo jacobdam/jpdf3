@@ -34,7 +34,8 @@ Argument validation (all failures exit **2** with one line on stderr, nothing on
 
 After validation every command except `info` exits **3** (not implemented) without reading FILE.
 
-`info`: the CLI reads FILE and hands the bytes to `jpdf_engine::Document::open(bytes, &Limits)`. On success it prints
+`info`: the CLI opens FILE and answers the engine's open (`jpdf_engine::Opening`) with the
+chunks of FILE it asks for (Reading FILE, below; #1260). On success it prints
 `{"pages": N}` and a newline and exits 0. The engine currently understands only:
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
@@ -191,8 +192,77 @@ Reading FILE (#77), in order:
    values per target). Other targets (mips, sparc, … use different values) open with plain
    flags and rely on step 1 alone. Step 1's checks run again on the opened
    file (`fstat`).
-3. Reserve exactly the file size and read at most `max_file_size + 1` bytes (a file growing
-   while it is read hits the limit instead of growing memory).
+3. **The supply loop** (ADR 0045 point 11 and task 9; specs/core/supply-loop.md;
+   `tools/jpdf-cli/src/supply.rs`, #1260). The CLI declares the file's length, the size step 2's
+   `fstat` read, to an empty store (`FileBytes::new`) and runs the open on it. Each
+   `NeedData` is answered by reading the byte ranges of the chunks it names (`chunk_span`:
+   64 KiB each, the last one shorter) from the opened file, each with one seek and one
+   `read_exact` into a 64 KiB stack buffer, and supplying each to the store, which copies it,
+   charged through `jpdf-mem`; then the open runs again. Nothing else of the file is read: a
+   region that neither a read of the open nor the read-ahead (step 4) reaches, such as a
+   comment after the header or an object nothing references, is never read or held (while
+   the floor is the whole file, step 4, the read-ahead reaches every chunk).
+4. **Read-ahead.** Each run starts the open over (until ADR 0045 tasks 11 and 12, #1161 and
+   #1162, give the rebuild scan and the page tree walk commit points), so answering one chunk
+   at a time would make a read of the whole file, the rebuild scan's, quadratic in the chunk
+   count. Each answer therefore supplies the chunks named, then the chunks not held after the
+   last one named, in ascending order, then those from chunk 0, until it has supplied
+   `max(chunks named, chunks held before it, floor − chunks held before it)` or every chunk is
+   held. So the first answer brings the store to the floor or the whole file, each answer at
+   least doubles the chunks held or holds every chunk, and an open of a non-empty file takes at most
+   `1 + ceil(log2(ceil(chunk count / floor)))` answers for a positive floor (1 when the file
+   has at most `floor` chunks), each followed by one rerun; an empty file has no chunk, so its
+   one run reads nothing and it takes no answer. The bound is on
+   the reruns, not on the bytes read: the read-ahead reads chunks the open may never need, and
+   every chunk is read at most once.
+   **The floor is the whole file** (`READ_AHEAD_FLOOR` = `usize::MAX` chunks) until the open
+   can resume: for a non-empty file the first run stops at once at the `startxref` window, the
+   answer supplies every chunk, and the second run is the open with every chunk held, unless
+   the answer fails (a copy the memory cap refuses, an I/O error), which ends the open with
+   that error and no second run. So
+   `info` reads the whole file, once, and costs what it did before #1260. ADR 0045 point 11
+   lets a small file be supplied whole; supplying every file whole, up to `max_file_size`, is
+   an interim choice past that, which the measurements below support, until #1435 lowers the
+   floor. The unit tests run the doubling at floors of 1 and 8 chunks.
+   **Why** (#1260, measured with `cargo xtask limits` on the Mac mini, macOS 26.5.1, against
+   main 2f1719bd on the same machine, whose 15 cases all pass at 64 and 500 MiB): a rerun
+   after the open has parsed large objects costs that parse's time again, and libmalloc keeps
+   the memory each earlier run freed, which the macOS footprint counts. Counted peaks against
+   main's, in every run below: at most 0.44 MB above (the per-chunk copies; the last item gives
+   the whole-file floor's per size), except `memory-cap`'s (about 0.99 MB above, last
+   item) and those of cases whose unread chunks were never held, which fell: `re-resolve` by
+   67 MB under doubling at 64 MiB, and under the 64 MiB floor at 500 MiB `xref-entries`,
+   `many-small` and `re-resolve` by 457, 390 and 256 MB.
+   - Doubling alone (floor 1, about 11 answers for 1024 chunks), at 64 MiB: 7 of 15 cases
+     `over_footprint` (`many-small` 1539 MB against main's 739 MB, `cache-history` 1001 MB
+     against 331 MB), times 1.5 to 3.5 times main's (`cache-history` 2230 ms against 647 ms).
+   - Growth factors of 4, 8 and 16 per answer instead of 2, at 64 MiB: 3, 2 and 2 cases
+     `over_footprint` (`stacked-prev` and `cache-history` in each).
+   - Every chunk at the first answer, at 64 MiB: every case passes, footprints and times as
+     main's.
+   - A floor of 64 MiB (1024 chunks) with doubling above it, at 500 MiB: `cache-history`
+     `over_ceiling` (2324 MB, past 2 GiB − 64 MiB; main 1259 MB), and `max-per-object`,
+     `rebuild-strings` and `rebuild-used` `over_footprint` (1739, 1526 and 1526 MB against
+     main's 1349, 1053 and 1053 MB); times up to 2.4 times main's (`cache-history` 7667 ms
+     against 3177 ms).
+   - The whole file at the first answer (this floor), at 64 and 500 MiB: every case passes,
+     times within 10 % of main's, footprints within 1 % of main's (`cache-history` at 500 MiB
+     20 % below), every counted peak but `memory-cap`'s 28 to 49 KB above main's at 64 MiB
+     (246 KB for `re-resolve`, whose generator pads it to `max(target, 320 MiB)`: 320 MiB at `--mib 64`) and 374 to 385 KB at 500: each chunk is now an allocation of its own (`FileBytes::supply`'s copy and its
+     `Arc`) where `from_vec`'s chunks shared one buffer, and the first `NeedData` adds the read
+     log. `memory-cap`'s counted peak rose from about 2 KB to about 0.99 MB (994 632 bytes at
+     64 MiB, 985 737 at 500), under its baseline's tolerance (`B + B / 10 + 1 MiB`): chunks are
+     supplied until a copy would pass the 1 MiB soft cap, where main refused the whole file's
+     buffer at once.
+
+   Lowering the floor waits for #1161 and #1162 (#1435), measured the same way at both sizes.
+5. **I/O errors.** A chunk read that meets the end of the file first (the file shrank after
+   step 2) is `cannot read "FILE": the file shrank while it was read`, exit 2; any other I/O
+   error of a seek or a read is `cannot read "FILE": <io error>`, exit 2. An interrupted read
+   is retried (`read_exact`). A file that grew after step 2 is read at the length declared:
+   the bytes past it are never read. A supply the store refuses for memory is
+   `limit exceeded: memory`; one it refuses for anything else can't happen (the span is the
+   store's own and the chunk not held) and would be `cannot read "FILE": <its text>`.
 
 Reading from a pipe (`/dev/stdin`, `<(…)`) is therefore refused with exit 2; CONTRACT §1 always
 passes a regular file path.
@@ -223,6 +293,7 @@ Not applicable (read-only).
 | FILE missing/unreadable | 2 | `jpdf-cli: cannot read "FILE": <io error>` |
 | FILE not a regular file (FIFO, device, directory, socket) | 2 | `jpdf-cli: cannot read "FILE": not a regular file` |
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
+| FILE shorter than its size at open (it shrank while it was read) | 2 | `jpdf-cli: cannot read "FILE": the file shrank while it was read` |
 | malformed file (no `startxref`, bad xref, … that the rebuild can't repair; object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
@@ -257,8 +328,8 @@ limit.
 
 `jpdf_syntax::Limits` (re-exported by `jpdf-engine`), defaults. `Document::open` clamps the limits it
 is given to these defaults, so a caller can only tighten them (specs/core/limits-ceiling.md):
-- `max_file_size` 512 MiB (checked by the CLI from `stat` before opening, again on the
-  opened file and after reading, and again by the engine). Boundary test: a write-only sparse
+- `max_file_size` 512 MiB (checked by the CLI from `stat` before opening and again on the
+  opened file, and by the engine on the length the CLI declares). Boundary test: a write-only sparse
   file of exactly 512 MiB passes the size check (the open then fails with "Permission
   denied"); 512 MiB + 1 is refused with the limit error without being opened;
 - `max_nesting_depth` 256 for arrays/dictionaries (stack-overflow guard);
@@ -330,7 +401,9 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   string); without a global budget, resolving them rescans the same bytes and time grows
   quadratically.
 
-Memory: the CLI reserves exactly the file size before reading (no doubling); xref entries are
+Memory: the CLI holds the file as the store's 64 KiB chunks, each copied once from a stack
+buffer and charged as it is supplied (Reading FILE; a refused copy ends the open with some
+chunks held, never the file whole); xref entries are
 packed into a sorted `Vec` of 12-byte records (newest entry per object number); the stored
 trailer keeps one usable `/Root`, from the newest trailer only (ADR 0039 point 3), and one usable `/Size`, from the newest trailer in the `/Prev` chain that has one (#78; at most 2 entries, since #109); the
 page-tree walk keeps at most one uncached parsed object alive. Since #107 the resolve cache
@@ -382,8 +455,18 @@ Self-check (#77):
   A wrong `O_NONBLOCK` value, a `check_metadata` that accepts an opened FIFO, or
   `jpdf_fsio::OPEN_FLAGS` `None` where `OPEN_FLAGS_KNOWN` is `true` (macOS and the listed
   Linux architectures) fails `open_never_blocks_on_a_fifo` (Linux in CI; macOS locally, because the macOS CI job runs no
-  Rust tests). A missing `take(max + 1)` fails `read_stops_one_byte_past_the_limit` (an
-  endless reader). An `i64::MIN` regression fails `integer_range_boundaries`.
+  Rust tests). An `i64::MIN` regression fails `integer_range_boundaries`.
+  The supply loop (#1260): an answer without its read-ahead fails
+  `each_answer_at_least_doubles_the_chunks_held` (40 and 64 chunks take one answer per
+  chunk) and `unread_chunks_are_never_read` (chunk 1 is read ahead); one without the floor
+  fails both (the real floor's cases take more than one answer) and
+  `the_read_ahead_wraps_and_skips_held_chunks` (floor 5), as does one without the doubling; a
+  read-ahead that supplies a held chunk fails all three (the store refuses it, `chunk already
+  supplied`); one that doesn't wrap to chunk 0 fails the last three too (hand mutants, #1260);
+  reading chunks the open didn't ask for below the floor fails `unread_chunks_are_never_read`; an early end shown as the
+  I/O error's text fails `a_file_that_shrank_is_cannot_read`; a read that gives up on an
+  interrupted call fails `an_interrupted_read_is_retried_and_another_error_is_cannot_read`; a
+  chunk read without its memory checkpoint fails `reading_checkpoints_every_chunk`.
   One stderr line (#557): showing the path or the unknown flag with `{}` instead of `{:?}`
   (the missing-file, not-a-regular-file or unknown-flag message) fails
   `user_text_with_a_line_break_stays_on_one_line` (LF, CR and U+2028 in each); a line writer
@@ -408,7 +491,7 @@ Self-check (#77):
   constant (inside the bytes-lexed slack; the length-boundary test catches it). The look-ahead
   test counts lexed bytes, not classify passes; classifying happens only on a run the bounded
   scan returned, so it is ≤ 64 bytes.
-  Still passing: deleting the `fstat` re-check call in `read_limited` (a swap between `stat`
+  Still passing: deleting the `fstat` re-check call in `open_file` (a swap between `stat`
   and `open` is a race no test can stage deterministically; both halves it combines are tested
   on their own), and dropping the pre-open FIFO check (the non-blocking open + `fstat` give the
   same message).
@@ -575,13 +658,30 @@ Not applicable (headless tool). Messages are plain text on stderr.
 Same on Linux and macOS. Not shipped in the apps.
 
 ## Performance
-`info` on the smoke corpus must stay far below the judge's 20 s limit; it reads the file once and
-resolves only the catalog, the page-tree root and its kids, plus, one hop each, the root's
+`info` on the smoke corpus must stay far below the judge's 20 s limit. It reads each chunk the
+open asks for, and those the read-ahead adds, at most once (today every chunk, once: the
+floor is the whole file), and runs the open at most `2 + ceil(log2(ceil(chunk count /
+floor)))` times for a non-empty file, twice today (Reading FILE step 4), each run repeating the open up to its first missing
+chunk; the walk resolves only the catalog, the page-tree root and its kids, plus, one hop each, the root's
 indirect `/Kids`, a kid's indirect `/Type`, and an untyped kid's indirect `/Kids` (#555).
 Each is resolved after the handle to the dictionary holding it is dropped, so the walk still
 holds at most one uncached parsed object.
 
 ## Tests
+- `tools/jpdf-cli/src/supply_tests.rs` (#1260, Reading FILE steps 3 to 5, over in-memory
+  files that record each chunk read): `unread_chunks_are_never_read` (a 41-chunk file with its
+  objects in chunk 0 and its table in chunk 40: floor 1 reads chunks 39, 40, 0 and 1 and the
+  read log is 39, 40, 0; the real floor reads it whole in one answer),
+  `the_read_ahead_floor_is_the_whole_file`, `each_answer_at_least_doubles_the_chunks_held` (files the
+  rebuild scan reads whole, at floors 1, 8 and the real one: at most `1 + ceil(log2(ceil(chunks /
+  floor)))` answers, every chunk read once, the answer `open_vec`'s),
+  `the_read_ahead_wraps_and_skips_held_chunks`,
+  `an_interrupted_read_is_retried_and_another_error_is_cannot_read`,
+  `the_read_ahead_starts_after_an_interior_chunk`, `a_failed_seek_is_cannot_read`,
+  `a_file_that_shrank_is_cannot_read` (cut by 1 byte, a chunk and all but 1 byte, and an end
+  met in a read-ahead chunk), `no_read_passes_the_declared_length` (a file that grew, and one
+  at its length, are read to exactly the declared length). The fixture can return short reads,
+  so the I/O errors come first and after part of a chunk.
 - `tools/jpdf-cli/tests/memory.rs` and the `mem.rs` unit tests: the Environment variables
   (specs/core/allocator.md, Tests).
 - `tools/jpdf-cli/tests/cli.rs`: every contract command with valid flags exits 3; argument errors
@@ -599,8 +699,7 @@ holds at most one uncached parsed object.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
-  own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
-  passes; `max + 1` and an endless source fail); the stderr line escapes every C0 and C1
+  own FIFO test) returns at once on a FIFO and the opened-file check refuses it; the stderr line escapes every C0 and C1
   control character, DEL, U+2028, U+2029, U+202E and U+200B and leaves other text (non-ASCII,
   quotes, backslashes) as it is (#557); the not-a-regular-file message shows a `0xFF` byte of
   the path as `\xFF`.

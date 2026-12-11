@@ -222,6 +222,18 @@ impl Opening {
         self.bytes.chunk_span(index)
     }
 
+    /// The number of chunks of the file, `ceil(declared length / CHUNK)`
+    /// ([`FileBytes::chunk_count`]).
+    pub fn chunk_count(&self) -> usize {
+        self.bytes.chunk_count()
+    }
+
+    /// Whether the store holds chunk `index` ([`FileBytes::is_held`]): a host that reads ahead
+    /// supplies only chunks not held, since a held one is refused with `NoProgress`.
+    pub fn is_held(&self, index: usize) -> bool {
+        self.bytes.is_held(index)
+    }
+
     /// The chunks the open has asked for so far, each once, in the order first asked.
     pub fn read_log(&self) -> &[usize] {
         &self.log.order
