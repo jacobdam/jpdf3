@@ -169,6 +169,8 @@ jobs:
       - *python
       - *pydeps
       - *fetch-smoke
+      - name: SCRATCH (step 5) the self-test job fails
+        run: exit 1
       - name: Judge self-test
         run: python3 judge/ops/judge/selftest.py --e2e --corpus corpus/smoke
 
@@ -311,6 +313,11 @@ jobs:
     if: needs.classify.outputs.records_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # SCRATCH (reference-overlap test plan step 5): each leg overrides one id; never merge.
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [build-empty, build-abc, plan-empty, plan-abc]
     steps:
       - *judge-checkout
       # A cache is fine here: this job runs PR code anyway, and fetch_corpus.py replaces any file
@@ -326,7 +333,10 @@ jobs:
         env:
           BUILD_ID: ${{ needs.untrusted.outputs.build_id }}
           PLAN_ID: ${{ needs.reference.outputs.probe_plan_id }}
+          CASE: ${{ matrix.case }}
         run: |
+          case "$CASE" in build-empty) BUILD_ID="";; build-abc) BUILD_ID=abc;; plan-empty) PLAN_ID="";; plan-abc) PLAN_ID=abc;; esac
+          echo "case $CASE: BUILD_ID='$BUILD_ID' PLAN_ID='$PLAN_ID'"
           [[ "$BUILD_ID" =~ ^[0-9]+$ ]] || { echo "no build artifact id: '$BUILD_ID'"; exit 1; }
           [[ "$PLAN_ID" =~ ^[0-9]+$ ]] || { echo "no probe plan artifact id: '$PLAN_ID'"; exit 1; }
       - name: The build (the untrusted job's upload, by id)
