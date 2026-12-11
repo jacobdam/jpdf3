@@ -111,9 +111,10 @@ backend to the screen, and how three languages agree on one byte format.
    caps and miter (falling back to bevel at the miter limit) and bevel joins. Round caps and
    joins, dashes, images, layers, soft masks and blend modes other than Normal return
    `BackendError::Unsupported` before drawing anything. Since one `render` call takes the whole
-   list, the `Rasterizer` trait gains one method, `supports(&self, command: &DrawCommand) ->
-   bool`, and its conformance suite checks that a command is supported exactly when a list
-   holding it alone doesn't fail with `Unsupported`; `jpdf-render` asks it for each command
+   list, the `Rasterizer` trait gains one required method (no default, so every backend must
+   answer it), `supports(&self, command: &DrawCommand) -> bool`, and its conformance suite checks
+   that a command is supported exactly when the smallest valid list holding it (a pop with its
+   matching opening command) doesn't fail with `Unsupported`; `jpdf-render` asks it for each command
    before building the list and draws a placeholder for each unsupported one, so one round cap
    never fails the page (task 11). A backend that reports `Unsupported` for a list whose every
    command it said it supports fails the render with `Internal`, a bug. M1's TrueType `FontEngine` (a part of
@@ -208,23 +209,29 @@ backend to the screen, and how three languages agree on one byte format.
     chose: a `Render` scale outside the range is an `Error`); `Open` (declared length, and a list
     of `Limits` overrides as (limit id, value) pairs, each clamped by P1 so a host can only
     tighten; M1's apps send none) answered by `Opened` (document handle, page count, recovery
-    kind, overlay version 0); `PageInfo` (view-space size in points); `Render` (page, pixels per
-    point, the overlay version the host shows) answered by `Rendered` (width, height,
-    premultiplied RGBA, the report); `AddSquare` (page, two corner points in view-space points,
-    colour, border width; the engine orders, clamps to the page and checks the rectangle and
-    decides the annotation) and `Undo`, `Redo`, answered by `Edited` (overlay version, the pages
+    kind, overlay version 0); `PageInfo` (page, overlay version) answered by the view-space size
+    in points; `Render` (page, pixels per point, overlay version) answered by `Rendered` (width,
+    height, premultiplied RGBA, the report); `AddSquare` (page, overlay version, two corner points
+    in view-space points, colour, border width; the engine orders, clamps to the page and checks
+    the rectangle and decides the annotation) and `Undo`, `Redo` (each with the overlay version),
+    answered by `Edited` (overlay version, the pages
     changed, the new annotation's handle for `AddSquare`) or `Nothing` (no step to undo or redo);
-    `Save` answered by `Saved` (the tail to append, ADR 0046 point 14); `Close`; `MemoryStats`
+    `Save` (overlay version) answered by `Saved` (the tail to append, ADR 0046 point 14);
+    `Close`; `MemoryStats`
     (the allocator's current and peak bytes and its cap, ADR 0017), which J-FA-01's error branch
-    reads. Every request that reads the document (`Open`, `PageInfo`, `Render`, `AddSquare`,
-    `Undo`, `Redo`, `Save`) and names an overlay version other than the document's gets
-    `StaleVersion` (ADR 0046 point 16 and Requirements point 2: every job that reads pages
-    carries the version). **Any request that reads file bytes may be answered `NeedData`**
+    reads. Every request on an open document that reads it (`PageInfo`, `Render`, `AddSquare`,
+    `Undo`, `Redo`, `Save`) carries an overlay version field, and one whose version is not the
+    document's gets `StaleVersion` (ADR 0046 point 16 and Requirements point 2: every job that
+    reads pages carries the version); `Open` has none, its document starting at version 0. **Any request that reads file bytes may be answered `NeedData`**
     (chunk ranges, ADR 0045 Requirements point 3) instead of its result, since the engine holds
     only the chunks it asked for and may have evicted (#1160): the host then sends one
-    `SupplyData` per chunk and `Continue` (the job id), or `Cancel` (the job id), and gets the
-    request's own answer or another `NeedData`. A host sends one request at a time per engine
-    instance and waits for its final response (ADR 0045 Requirements point 3).
+    `SupplyData` per chunk, each answered `Supplied` (or an `Error` for a chunk that fails ADR
+    0045 point 8's checks, with nothing stored), then `Continue` (the job id), answered by the
+    request's own answer or another `NeedData`, or `Cancel` (the job id), answered `Cancelled`
+    with the job's state restored (ADR 0045 point 5). A host has one request open per engine
+    instance at a time: while it is open the host sends only that job's `SupplyData`,
+    `Continue` and `Cancel`, each after the previous frame's answer, and starts another request
+    only after the open one's final answer (ADR 0045 Requirements point 3).
     **Host geometry** (a departure from PLAN §2.1's "native code draws … overlay primitives that
     the engine sends", which is M4's): a host lays out its own page images (the page stack,
     scrolling, which image a pointer is over), turns pointer pixels into view-space points by
@@ -267,9 +274,16 @@ backend to the screen, and how three languages agree on one byte format.
     script; the page fetches it and the WASM bytes from `'self'`, starts the Worker from a
     `blob:` URL of that script (a Worker from a local scheme inherits its creator's policy, CSP
     Level 3) and transfers the WASM bytes to it, so the Worker fetches nothing itself and runs
-    under the page's `connect-src`. The CSP gains `'wasm-unsafe-eval'` in `script-src` and
-    `worker-src blob:`, and nothing else; this ADR is the ADR csp.ts's comment asks for. Task 25
-    tests that a `fetch` to another origin from inside the Worker is refused. Files open from the local disk through a file input, and the Worker answers `NeedData`
+    under the page's `connect-src`. The `Worker` constructor's URL is a Trusted Types sink, and
+    the policy requires Trusted Types with no policies (`trusted-types 'none'`,
+    specs/ui-web/app-skeleton.md), so the page creates one named policy, `jpdf-worker`, whose
+    `createScriptURL` returns its input only when it is the `blob:` URL the page itself just
+    made for the Worker script and throws otherwise. The CSP changes in exactly three places:
+    `'wasm-unsafe-eval'` in `script-src`, `worker-src blob:`, and `trusted-types jpdf-worker` in
+    place of `trusted-types 'none'` (`require-trusted-types-for 'script'` stays); this ADR is
+    the ADR csp.ts's comment asks for. Task 25 tests that the Worker starts with no Trusted Types
+    violation, that the policy refuses any other URL, and that a `fetch` to another origin from
+    inside the Worker is refused. Files open from the local disk through a file input, and the Worker answers `NeedData`
     from `File.slice`, so the file never leaves the device (PLAN R11) and a file over the
     resident cap opens. Save downloads the file's bytes followed by every tail saved so far; a
     file changed on disk since it was opened fails `File.slice`'s read (the browser refuses a
@@ -278,7 +292,10 @@ backend to the screen, and how three languages agree on one byte format.
     `Data`; the helper, which has no file entitlement (PLAN §2.1), links `jpdf-ffi` and calls the
     C ABI through a bridging header. Save first checks that the file's size and modification
     date are still what the app recorded at open (or at its last save), and refuses with a typed
-    error if not, so a tail is never appended to bytes the engine didn't read. It then writes the
+    error if not. That is a heuristic (a same-size rewrite that keeps the date passes it): the
+    engine's own check, #1163's per-chunk digests, refuses a changed chunk on supply, but the
+    bytes the app writes at save don't pass through the engine in M1, so this residual stays
+    until a save path reads them through it. It then writes the
     original bytes and the tails to a file in the replacement directory that
     `FileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor:
     create:)` gives for the document, and swaps it in with `replaceItemAt`, so a failed save
@@ -381,6 +398,8 @@ backend to the screen, and how three languages agree on one byte format.
 | #73 | kept, M2 | One `Rasterizer::render` call within the job budget: M1 bounds it by point 6a's work budget and cancels no render (point 10). |
 | #1050 | closed already | The document-lifetime gaps, decided by ADR 0046; the owner's option 1 on #1051 waited for it. |
 | #1162 | kept, M1 | The resumable page tree walk: task 2 builds on the `jpdf-cos` code it rewrites. |
+| #1163 | kept, M1 | Per-chunk digests: task 20 depends on it, so a chunk that changed between supplies is refused (point 18's residual is the save path). |
+| #1161 | kept, M1, not a dependency | The resumable rebuild scan: J-FA-01's files need no rebuild, and a broken file whose rebuild would read past the resident cap is `LimitExceeded` until it lands (ADR 0045 Requirements point 7). |
 | #1160 | kept, M1 | The resident cap: J-FA-01's over-cap branch needs it (tasks 32, 33). |
 | #1203 | kept, M1 | The engine's decoder: content and font streams decode through it (tasks 4, 15). |
 | #1335 | kept, owner | qpdf in the project jobs: J-FA-01's `qpdf --check` needs it (tasks 32, 33). |
@@ -413,7 +432,7 @@ parts they implement; they are not sub-issues of them (one parent).
 | 17 | Fuzz target from content-stream bytes through the interpreter and a small render (as task 9's parts) | about 300 | task 16 |
 | 18 | `jpdf-annot`: the Square annotation and its appearance as one transaction (point 9); specs/core/annot-square.md | about 300 code, 660 | task 2, #1112 |
 | 19 | `jpdf-engine` protocol v0 1/2: framing, the codec of every v0 kind (`Continue`, `Cancel`, `StaleVersion`, `Open`'s limit list and `Hello`'s zoom steps included), the bounds and typed errors (points 11 to 13), the golden vectors and their Rust test; specs/core/protocol-v0.md | about 450 code, 150 spec and 100 vector lines, 1,100 | #1380 |
-| 20 | `jpdf-engine` protocol v0 2/2: the session (handle tables, a job per request, `NeedData` on any request with `SupplyData`, `Continue` and `Cancel`, the overlay version and `StaleVersion`, `Render`, `AddSquare`, `Undo`, `Redo`, `Save`, `Close`, `MemoryStats`, poisoning; point 15) | about 450 code, 960 | tasks 16, 18, 19, #1113, #1160 |
+| 20 | `jpdf-engine` protocol v0 2/2: the session (handle tables, a job per request, `NeedData` on any request with `SupplyData`, `Continue` and `Cancel`, the overlay version and `StaleVersion`, `Render`, `AddSquare`, `Undo`, `Redo`, `Save`, `Close`, `MemoryStats`, poisoning; point 15) | about 450 code, 960 | tasks 16, 18, 19, #1113, #1160, #1163 |
 | 21 | Fuzz target for the protocol: frames into a session, an error leaving the state unchanged (as task 9's parts) | about 300 | task 20 |
 | 22 | `bindings/jpdf-wasm`: the safe crate, the WASM build in `cargo xtask ci linux` and `rust-toolchain.toml`'s target, `bindings/` in ops/areas.toml's engine area, and `ops/proposals/abi-wasm.md` (point 16) | about 250 code, 650 | task 20 |
 | 23 | `bindings/jpdf-ffi`: the safe crate, the static library in `cargo xtask ci macos`, and `ops/proposals/abi-ffi.md` (point 16) | about 250 code, 600 | task 20 |
