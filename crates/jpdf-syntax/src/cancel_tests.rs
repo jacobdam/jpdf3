@@ -245,8 +245,10 @@ fn plain_steps(n: usize) -> Vec<usize> {
 /// those differences hold, in order, exactly the steps of [`plain_steps`] (1-byte pushes at
 /// each full buffer, spans filling the room left up to 64 KiB). On 300 000 plain bytes, after
 /// the push at 131 072 bytes the 131 071 bytes of room are taken as 65 536 and 65 535, and
-/// after the push at 262 144 the last 37 855 bytes as one span. A span of any other length (a
-/// larger or smaller bound, or one that grows with the run) changes a difference.
+/// after the push at 262 144 the last 37 855 bytes as one span. A span of any other length on
+/// this input changes a difference (`PLAIN_SPAN` at 65 535, 65 537 or `usize::MAX` does); a
+/// bound that differs from 64 KiB only on other inputs (one that grows with a longer run, say)
+/// is not seen here (S3.1 of PR #1458).
 #[test]
 fn a_plain_runs_spans_are_each_checked_and_at_most_64_kib() {
     let n = 300_000;

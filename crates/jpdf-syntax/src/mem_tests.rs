@@ -510,8 +510,9 @@ fn every_allocation_site_is_a_charge() {
         "generation"
     );
     // One charge per decoded byte, on every path that produces one: a `push`, except a literal
-    // string's plain bytes after its first (#1456), which are taken as one `extend_from_slice`
-    // per span (in `(ab)`, `a` is a push and `b` a span; every span here is one byte).
+    // string's plain bytes that fit the buffer's spare room (#1456), taken as one
+    // `extend_from_slice` per span (in `(ab)`, `a` finds no room and is a push, `b` a span; in
+    // `((x))`, the nested `(` allocates and `x` is a span; every span here is one byte).
     let limits = Limits::default();
     for (src, pushes) in [
         (&b"(ab)"[..], 2),
@@ -1010,6 +1011,9 @@ fn the_compressed_resolve_propagates_a_refusal() {
 /// The room lifted, the retry in the same job pays the whole 5002 bytes again: a lexing budget
 /// of 4098 + 5002 = 9100 bytes parses it, 9099 is `bytes lexed per job`. Copying a span before
 /// charging it, and growing for the span as a whole, left 1 byte lexed, so 5003 would have done.
+/// This pins the parser's tally at the refusal; what `XrefDocument::resolve` does with a refused
+/// production is code this test doesn't reach (its retry is
+/// `a_retry_needs_the_refused_bytes_in_the_lexing_budget`'s; S3.4 of PR #1458).
 #[test]
 fn a_refused_string_growth_leaves_its_bytes_charged() {
     let gauge = fake();
@@ -1043,7 +1047,9 @@ fn a_refused_string_growth_leaves_its_bytes_charged() {
 /// one, with 299 999 more bytes lexed in them. The string starts at byte 18 of the file, so the
 /// chunk from 196 608 starts at 196 590 bytes of it, with 65 554 bytes of room in its 262 144
 /// buffer: that chunk is taken as one full 64 KiB span. A span charged to the job's count but
-/// not to the record would leave the long total short by the span's bytes.
+/// not to the record would leave the long total short by the span's bytes. It pins the bytes the
+/// record holds, not their event kinds (`Lexed` or `Checked`): those are `Frame::append`'s
+/// merge, which the lexer's `charge` and `check` calls feed as before (S3.3 of PR #1458).
 #[test]
 fn a_long_strings_spans_are_in_its_record() {
     let lexed_in = |e: &Event| match *e {
@@ -1072,7 +1078,11 @@ fn a_long_strings_spans_are_in_its_record() {
 
 /// #1456 (S2.2 of PR #1458): each span runs the memory checkpoint. On a slice, 196 609 and
 /// 196 610 plain bytes grow the buffer alike (to 262 144 bytes), and the second takes one
-/// iteration more, a 1-byte span after a full 64 KiB one: exactly one gauge read more.
+/// iteration more, a 1-byte span after a full 64 KiB one: exactly one gauge read more. It pins
+/// the read of that extra span; that every span's check reads the gauge rests on the checkpoint
+/// being part of `LexBudget::check`, the one call whose cancel signal
+/// `a_plain_runs_spans_are_each_checked_and_at_most_64_kib` sees at every span (S3.2 of PR
+/// #1458).
 #[test]
 fn each_span_reads_the_gauge() {
     let gauge = fake();
