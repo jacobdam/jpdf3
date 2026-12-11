@@ -268,7 +268,10 @@ impl LexBudget {
         if let Some(refused) = frame.refused {
             return Err(refused);
         }
-        let events = frame.events.unwrap_or_default();
+        // A replay's frame keeps nothing, its pending bytes included.
+        let Some(events) = frame.events else {
+            return Ok(Record::default());
+        };
         let tail = (frame.pending > 0).then_some(Event::Lexed(frame.pending));
         let len = events.len().saturating_add(usize::from(tail.is_some()));
         if len == 0 {

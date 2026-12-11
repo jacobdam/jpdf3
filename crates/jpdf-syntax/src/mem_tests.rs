@@ -217,18 +217,12 @@ fn a_container_needs_its_growth_exactly() {
         gauge.set_room(usize::MAX);
         let doc = XrefDocument::parse(data, &Limits::default()).unwrap();
         doc.resolve(obj(1)).unwrap();
-        let len = doc.state().cached(obj(1)).unwrap().record().events().len();
-        len
+        doc.state().cached(obj(1)).unwrap().record().events().len()
     };
     let (array, dict) = (file(&[&array]), file(&[&dict]));
     assert_eq!((record_len(&array), record_len(&dict)), (404, 204));
     assert_boundary(gauge, &array, 1, 404 * 24, "array");
-    assert!(404 * 24 > 4096, "more than the array's own last growth");
     assert_boundary(gauge, &dict, 1, 204 * 24, "dictionary");
-    assert!(
-        204 * 24 > 3584,
-        "more than the dictionary's own last growth"
-    );
 }
 
 /// The stable sort of the xref entries admits its scratch bound, `len` entries of 12 bytes:

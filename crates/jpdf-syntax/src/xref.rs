@@ -931,7 +931,7 @@ impl XrefDocument {
     pub(crate) fn entry_extra(&self, r: ObjRef) -> u64 {
         self.state
             .cached(r)
-            .map_or(0, |e| e.cost() - retained_cost(e.value()))
+            .map_or(0, |e| e.cost().saturating_sub(retained_cost(e.value())))
     }
 
     /// Objects built so far, against `max_objects_per_job` (tests).
@@ -1008,13 +1008,8 @@ impl XrefDocument {
             Location::Compressed { stream, index } => self.compressed(r, stream, index, true),
             Location::Null => mem::arc(Object::Null).map(|v| (v, Made::NONE)),
         };
-        let (value, made) = match made {
-            Ok(made) => made,
-            Err(e) => {
-                budget.drop_frame();
-                return Err(e);
-            }
-        };
+        // A production that fails keeps no record: its frame is dropped, with nothing copied.
+        let (value, made) = made.inspect_err(|_| budget.drop_frame())?;
         let remembered = budget
             .end_frame()
             .and_then(|record| self.remember(r, &value, record));
@@ -2384,7 +2379,10 @@ mod tests {
             used,
             "a cached resolve lexes nothing"
         );
-        assert_eq!(doc.retained_bytes(), retained_cost(&first));
+        assert_eq!(
+            doc.retained_bytes(),
+            retained_cost(&first) + doc.entry_extra(obj(1))
+        );
 
         // Control: with no room to cache, the same resolves re-parse the object and run out
         // of lexing budget, so the test above really exercises the re-parse path.
@@ -2407,7 +2405,7 @@ mod tests {
         let cost = {
             let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
             let value = doc.resolve(obj(1)).expect("resolves");
-            retained_cost(&value)
+            retained_cost(&value) + doc.entry_extra(obj(1))
         };
         let at = XrefDocument::parse(&data, &with_retained(cost)).expect("parses");
         let a = at.resolve(obj(1)).expect("resolves");
@@ -2441,7 +2439,7 @@ mod tests {
         let data = file(&[b"<< /Type /Catalog /Pages 2 0 R /Name (abc) >>".to_vec()]);
         let cost = {
             let doc = XrefDocument::parse(&data, &limits).expect("parses");
-            retained_cost(&doc.resolve(obj(1)).expect("resolves"))
+            retained_cost(&doc.resolve(obj(1)).expect("resolves")) + doc.entry_extra(obj(1))
         };
         let at = XrefDocument::parse(&data, &limits).expect("parses");
         at.state.set_retained(cap - cost);
@@ -2468,7 +2466,9 @@ mod tests {
         let costs: Vec<u64> = {
             let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
             (1..=3)
-                .map(|n| retained_cost(&doc.resolve(obj(n)).expect("resolves")))
+                .map(|n| {
+                    retained_cost(&doc.resolve(obj(n)).expect("resolves")) + doc.entry_extra(obj(n))
+                })
                 .collect()
         };
         let both = costs[0] + costs[1];
@@ -3546,3 +3546,7 @@ mod tests {
         assert_eq!(same.recovery().rebuild(), Some(RebuildCause::NoStartxref));
     }
 }
+
+#[cfg(test)]
+#[path = "read_key_tests.rs"]
+mod read_key_tests;
