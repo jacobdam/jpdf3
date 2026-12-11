@@ -1,4 +1,4 @@
-//! The report's *Areas* section (ADR 0011 §4; specs/tooling/metrics.md, Behavior section 5):
+//! The report's *Areas* section (ADR 0011 §4; specs/tooling/metrics.md, Behavior, Report section 6):
 //! per `area:` label, the open issues, the issues opened and closed in the period, and the
 //! deepest `Follow-up of:` chain (all history), from `issues-open.json`, `issues-opened.json`,
 //! `issues-closed.json` and `follow-ups.json`.
@@ -118,7 +118,8 @@ pub fn rows(
 /// Each listed issue with a `Follow-up of: #N` line is a link to `N`. A chain is walked from an
 /// issue up its links until an issue with no line (or one not listed: the root), counting every
 /// issue once; a link back to an issue already on the walk (an edit made a cycle) ends it. Each
-/// walk is at most the list's length, so the whole is quadratic in at most `LIST_LIMIT` issues.
+/// walk visits at most the list's length + 1 issues (the unlisted root), so the whole is
+/// quadratic in the list's length: at most `LIST_LIMIT` entries from `gh`, uncapped under `--from`.
 pub fn chains(text: &str) -> Result<(Deepest, bool), String> {
     let what = "follow-ups.json";
     let v = parse_list(text, what)?;

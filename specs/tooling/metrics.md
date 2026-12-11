@@ -298,8 +298,11 @@ Not applicable (read-only report; delete `--out` to undo).
 - JSON nesting is capped at 128 (tools/jpdf-testgen/src/json.rs, moved from xtask in #235).
 - `gh` lists are capped at 1000 entries and report truncation. Boundary test, for each of the
   six lists: 999 entries aren't flagged, exactly 1000 are.
-- The chain walk is at most the follow-up list's length per listed issue (each issue counted
-  once per walk), so at most 1000 × 1000 steps.
+- The chain walk visits at most the follow-up list's length + 1 issues (the unlisted root)
+  per listed issue, each counted once per walk, so it is quadratic in the list's length: at
+  most about 1000 × 1001 steps for a list `gh` returned. A `follow-ups.json` given with
+  `--from` has no entry cap beyond its parse, so a hand-built file is quadratic in its own
+  length.
 - Job reads are capped at 100 failed runs (at most 100 `gh run view` calls). Boundary test:
   100 failed runs are all read and not flagged; with 101 the newest 100 are read, the oldest
   is left out and the report says so. Job data is held one command at a time: its stdout and

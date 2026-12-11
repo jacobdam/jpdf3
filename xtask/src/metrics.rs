@@ -2345,9 +2345,9 @@ mod tests {
                 "issues-opened.json: not a JSON array",
             ),
             (
-                |i| &mut i.issues_closed,
-                "[{\"closedAt\":\"2026-11-15T00:00:00Z\"}]",
-                "issues-closed.json: missing number `number`",
+                |i| &mut i.issues_opened,
+                "[{\"createdAt\":\"2026-11-15T00:00:00Z\"}]",
+                "issues-opened.json: missing number `number`",
             ),
             (
                 |i| &mut i.follow_ups,
@@ -2433,6 +2433,30 @@ mod tests {
         assert!(render_md(&rep).contains("## Areas (ADR 0011 §4)\n\nOpen issues"));
         assert!(render_md(&rep).contains("No issues.\n"));
         assert!(render_json(&rep).contains("\"areas\":[],"));
+    }
+
+    #[test]
+    fn area_names_are_escaped_in_both_outputs() {
+        let mut i = inputs();
+        i.issues_open = "[{\"number\":1,\"createdAt\":\"2026-11-12T00:00:00Z\",\"labels\":[{\"name\":\"area:a|b\\n\\\"c\\u2028d\"}]}]".to_owned();
+        for f in [
+            &mut i.issues_opened,
+            &mut i.issues_closed,
+            &mut i.follow_ups,
+        ] {
+            *f = "[]".to_owned();
+        }
+        let rep = compute(&i, &[], d("2026-11-15"), d("2026-11-22")).unwrap();
+        let md = render_md(&rep);
+        assert!(md.contains("| a/b \"c d | 1 |"), "{md}");
+        let json = render_json(&rep);
+        let v = json::parse(&json).unwrap();
+        let first = v
+            .get("areas")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first());
+        let name = first.and_then(|a| a.get("area")).and_then(Value::as_str);
+        assert_eq!(name, Some("a|b\n\"c\u{2028}d"));
     }
 
     #[test]
