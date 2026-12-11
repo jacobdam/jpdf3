@@ -420,7 +420,8 @@ fn check_kept(path: &Path, size: u64, blob: &str, crc: u32) -> Result<(), String
 
 /// The publish check (ADR 0050 point 6) of `rec` for `p`: each kept file passes `fetch`'s
 /// verification and the pinned CRC-32, and each local header, read again from the host, gives
-/// the record's data offset. The rows take that offset from this run's read.
+/// the record's data offset. The rows take that offset from this run's read. It compares the
+/// members with the plan again, as `load` does, for a caller whose record is not from `load`.
 pub fn check(
     r: &dyn Ranges,
     store: &Store,

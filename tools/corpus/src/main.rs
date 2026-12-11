@@ -314,12 +314,13 @@ fn build_tier(
             "{done} of {planned} archives done with no deadline"
         ))),
     };
+    // Held until the publish is done: one run per tier, its publish included.
+    let store = jpdf_corpus::resume::Store::open(cache, &tier)?;
     let (m, served) = match a.tier {
         Tier::Wide(n) => {
             let prior = wide_prior(root, n)?;
             let src =
                 sources::wide_source(n).ok_or_else(|| Error::Usage(format!("no shard {tier}")))?;
-            let store = jpdf_corpus::resume::Store::open(cache, &tier)?;
             let (groups, served) = done(archive::sample_at(
                 reader,
                 &[src],
@@ -334,7 +335,6 @@ fn build_tier(
             (build::merge_after(&tier, &named, &groups)?, served)
         }
         _ => {
-            let store = jpdf_corpus::resume::Store::open(cache, &tier)?;
             let mut groups = Vec::new();
             for src in sources::REGRESS {
                 let files = build::list_source(cache, &src)?;
