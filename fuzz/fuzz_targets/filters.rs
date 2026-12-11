@@ -2,9 +2,9 @@
 //! ASCII85Decode, RunLengthDecode, LZWDecode, FlateDecode (through `jpdf_backends::MinizFlate`)
 //! and the predictors. The bytes after the first three are decoded raw by each (LZWDecode three
 //! times: `/EarlyChange` 1 and 0, and with the predictor the first four bytes pick,
-//! `jpdf_testgen::PredictorCase::from_fuzz_bytes`), and read as
-//! `jpdf_testgen::deflate_from_fuzz_ops` operations in a zlib wrapper, a stream decoded by
-//! FlateDecode alone and with that predictor; each twice: under a 1 MiB output cap, and under a
+//! `jpdf_testgen::PredictorCase::from_fuzz_bytes`; FlateDecode also with that predictor), and
+//! read as `jpdf_testgen::deflate_from_fuzz_ops` operations in a zlib wrapper, a stream decoded
+//! by FlateDecode alone and with that predictor; each twice: under a 1 MiB output cap, and under a
 //! cap of 0 to 65,535 bytes that bytes 1 and 2 give (not stream bytes, so any cap goes with any
 //! stream), which a RunLength or `z` bomb from a 4 KiB input passes (up to 256 KiB; an LZW
 //! bomb, one more byte per code, reaches the 1 MiB cap too) and which can cut a stream at any
@@ -12,8 +12,8 @@
 //! per-stream limit when it doesn't (with a predictor, the decoder's output before it counts
 //! too, since it can be the larger), and the same error (or the limit, if the cap comes first)
 //! when the stream is refused. A returned buffer over its cap, or with spare capacity when a
-//! `jpdf_filters` stage allocated it (FlateDecode's own buffer is the backend's, whose first
-//! buffer is 4 KiB when the cap allows), is a crash. The
+//! `jpdf_filters` stage allocated it (FlateDecode's own buffer is the backend's: its first
+//! buffer is twice the input, at least 4 KiB, within the cap), is a crash. The
 //! operations' stream is decoded a third time under the 1 MiB cap with a document budget of
 //! that small cap: the same bytes when they fit, charged their length to the budget, else the
 //! document limit with the budget spent.
@@ -282,7 +282,8 @@ fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: 
     agree("Flate ops", OVER, cap, |c| run(&[FLATE], None, &ops, c), None);
     agree("Flate ops, job", OVER_JOB, cap, |c| flate_job(&ops, c), None);
     // With a predictor, the decoder's whole output is the predictor's input.
-    for (f, input, early) in [(LZW, raw, Some(true)), (FLATE, &ops[..], None)] {
+    let cases = [(LZW, raw, Some(true)), (FLATE, raw, None), (FLATE, &ops[..], None)];
+    for (f, input, early) in cases {
         let predicted = decode_parms(early, Some(&case));
         let with = |c| run(&[f], Some(&predicted), input, c);
         let largest = with(CAP).ok().map(|d| {
