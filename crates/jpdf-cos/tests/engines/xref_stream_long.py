@@ -29,11 +29,21 @@ import subprocess
 import sys
 
 SECTIONS = ["start", "prev", "hybrid"]
-# The stream's /Size and /Index: /Index absent (so [0 Size]), one subsection, two subsections,
-# and one subsection under a /Size of 7, so that object 5, which the `rec` fill's extra records
-# name, is below /Size (R1.2 of PR #1371).
-INDEXES = {"size": b" /Size 5", "one": b" /Size 5 /Index [0 5]", "two": b" /Size 5 /Index [0 2 2 3]",
-           "big": b" /Size 7 /Index [0 5]"}
+# The stream's /Size and /Index: /Index absent (so [0 Size]), one subsection, two, one under a
+# /Size of 7, so that object 5, which the `rec` fill's extra records name, is below /Size (R1.2
+# of PR #1371), a gap (the page no tree names is object 7, listed after the gap at 5 and 6), a
+# subsection of count 0 last and first, and no subsection (S1.1, S1.2 of PR #1371). Each lists
+# objects 0 to 4 (and 7 for `gap`), but `empty`, which lists none.
+INDEXES = {
+    "size": b" /Size 5",
+    "one": b" /Size 5 /Index [0 5]",
+    "two": b" /Size 5 /Index [0 2 2 3]",
+    "big": b" /Size 7 /Index [0 5]",
+    "gap": b" /Size 8 /Index [0 5 7 1]",
+    "zero-last": b" /Size 5 /Index [0 5 5 0]",
+    "zero-first": b" /Size 5 /Index [0 0 0 5]",
+    "empty": b" /Size 5 /Index []",
+}
 # Bytes past the records: one short (the records cut), none, then 1 byte, less than a record
 # (2, 3), one record (4), one record and one byte (5), two records (8), two and one (9, past
 # ADR 0025 point 2's eight repeats) and 100.
@@ -64,7 +74,7 @@ def record(kind, offset):
 
 def extra(over, fill):
     """The bytes after the records for the fills `zero` and `ff` and a sweep value (0 to 255);
-    `build` makes the `rec` fill, which needs object 5's offset."""
+    `build` makes the `rec` fill, which needs the offset of the page no tree names."""
     value = {"zero": 0, "ff": 0xFF}.get(fill, fill)
     return bytes([value]) * over
 
@@ -81,10 +91,15 @@ def build(section, index, over, fill):
     for num, body in OBJECTS:
         offs[num] = len(data)
         labels[len(data)] = LABELS[num]
-        data += b"%d 0 obj\n%s\nendobj\n" % (num, body)
+        # Under `gap`, the page no tree names is object 7.
+        data += b"%d 0 obj\n%s\nendobj\n" % (7 if num == 5 and index == "gap" else num, body)
     offs[4] = len(data)
     labels[len(data)] = "x"
     recs = record(0, 0) + b"".join(record(1, offs[n]) for n in (1, 2, 3, 4))
+    if index == "gap":
+        recs += record(1, offs[5])
+    if index == "empty":
+        recs = b""
     if over < 0:
         body = recs[:over]
     elif fill == "rec":
@@ -103,7 +118,9 @@ def build(section, index, over, fill):
         at = len(data)
         labels[at] = "x"
         update = record(1, page) + record(1, at)
-        data += stream_obj(6, b" /Size 7 /Root 1 0 R /Index [3 1 6 1] /Prev %d" % offs[4], update)
+        size = 8 if index == "gap" else 7
+        data += stream_obj(6, b" /Size %d /Root 1 0 R /Index [3 1 6 1] /Prev %d" % (size, offs[4]),
+                           update)
         data += b"startxref\n%d\n%%%%EOF\n" % at
     else:
         # A hybrid file: the table lists 0 to 2 and the stream object 4; page 3 is listed by
@@ -113,7 +130,8 @@ def build(section, index, over, fill):
         for n in (1, 2):
             data += b"%010d 00000 n\r\n" % offs[n]
         data += b"4 1\n%010d 00000 n\r\n" % offs[4]
-        data += b"trailer\n<< /Size 5 /Root 1 0 R /XRefStm %d >>\n" % offs[4]
+        size = INDEXES[index].split()[1]
+        data += b"trailer\n<< /Size %s /Root 1 0 R /XRefStm %d >>\n" % (size, offs[4])
         data += b"startxref\n%d\n%%%%EOF\n" % at
     return bytes(data), labels
 
@@ -171,8 +189,12 @@ def mutool(path, labels):
         elif m[4] == "o":
             entries.append((int(m[1]), "z"))
     rc, out, err2 = run([MUTOOL, "pages", name], cwd=cwd)
-    pages = str(sum(1 for line in out.splitlines() if line.startswith("<page pagenum=")
-                    and "error" not in line)) if rc == 0 else "x"
+    # A page mutool fails on is a `<page>` element whose next line is "Failed to gather
+    # information for page N" (S1.7 of PR #1371): it shows no page.
+    lines = out.splitlines()
+    shown = sum(1 for line, nxt in zip(lines, lines[1:] + [""])
+                if line.startswith("<page pagenum=") and not nxt.startswith("Failed to gather"))
+    pages = str(shown) if rc == 0 else "x"
     return view(entries), pages, warnings(err + err2, name)
 
 
@@ -187,6 +209,9 @@ def rows():
     for section in SECTIONS:
         for index in INDEXES:
             for over in OVERS:
+                # No records to cut one byte from under `empty`.
+                if over < 0 and index == "empty":
+                    continue
                 for fill in (["-"] if over <= 0 else FILLS):
                     yield "grid", section, index, over, fill
     for value in range(256):

@@ -46,15 +46,29 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    (`Malformed("cross-reference stream data too short")`); then its count is added to the
    document's entry count (against `max_xref_entries`), before its records are read, so a count
    only stands for records the data holds (R3.1 of PR #1026). Bytes left after the last
-   subsection's records are not read, and the read notes `XrefStreamDataLong` (#1025,
-   specs/core/recovery.md): on every input of the engine table
-   `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` (P14; 1 to 100 bytes over, each
-   value of one byte, zero, 0xFF and record-shaped fills (records of an object below `/Size`
-   in one shape), `/Index` absent, one subsection and two, in the `startxref` section, a `/Prev` section and a hybrid `/XRefStm`), qpdf (with the
-   warning "Cross-reference stream data has the wrong size") and mutool list exactly the
-   entries of the records and no more, and every engine shows the page. One byte short is
-   split (qpdf reconstructs the file, mutool reads on), so it stays malformed. Filtered
-   streams are measured once #1024 decodes them.
+   subsection's records, when `/Index` has a subsection and each lists an entry (a count of
+   at least 1), are not read, and the read notes `XrefStreamDataLong` (#1025,
+   specs/core/recovery.md). With a subsection of count 0, or `/Index []`, they are
+   `Malformed("cross-reference stream data too long")`, as all were before #1025. The engine
+   table `crates/jpdf-cos/tests/engines/xref_stream_long.tsv` (P14; 877 inputs: from one byte
+   short to 100 bytes over; the bytes over zero, 0xFF, records of an object no section lists,
+   and each value of one byte; `/Index` absent, one subsection, two, one under a larger
+   `/Size`, a gap, a count of 0 last and first, and none; in the `startxref` section, a `/Prev`
+   section and a hybrid `/XRefStm`) shows:
+   - bytes over, every subsection listing an entry (616 inputs): qpdf (with the warning
+     "Cross-reference stream data has the wrong size", and under the larger `/Size` outside a
+     `/Prev` file one that `/Size` is not one past the highest object) and mutool (with no
+     message) list exactly the entries of the records and no more, and show the page, as
+     pdfinfo does with no message;
+   - bytes over, a count of 0 or no subsection (216 inputs): qpdf reconstructs the file and
+     mutool reads the records, a split, so refused;
+   - the exact length: the engines agree where each subsection lists an entry (15 inputs;
+     qpdf warns only of the larger `/Size`, twice), and split on a count of 0 and on `/Index []` (9 inputs), which jpdf
+     reads as before (#1372);
+   - one byte short (21 inputs): split (qpdf reconstructs, mutool reads on), so it stays
+     malformed.
+
+   Filtered streams are measured once #1024 decodes them.
 7. **Entries** (§7.5.8.3, Table 18), each field big-endian:
    - type 0: free (fields 2 and 3 not read);
    - type 1: in use at field 2 with generation field 3 (more than 65535 is `Malformed("invalid

@@ -139,6 +139,9 @@ pub(crate) fn read_entries(
     };
     let (data, body) = raw;
     let mut cursor = body.start;
+    // Whether there is a subsection and each lists an entry: the one shape whose bytes left
+    // over are not read (#1025).
+    let mut every_counted = !pairs.is_empty();
     // An even length, checked above: no element is left over.
     for [start, count] in pairs.as_chunks::<2>().0 {
         let start = start
@@ -149,6 +152,7 @@ pub(crate) fn read_entries(
             .as_integer()
             .and_then(|c| usize::try_from(c).ok())
             .ok_or_else(bad_index)?;
+        every_counted &= count > 0;
         // The records must be in the data before their count is charged, so a count only ever
         // stands for records the data holds (R3.1 of PR #1026), read or, after an entry that
         // fails partway, left unread (S4.1): at most the data's length, `/W`'s second width
@@ -176,9 +180,14 @@ pub(crate) fn read_entries(
         }
     }
     if cursor != body.end {
-        // Bytes after the last subsection's records: qpdf (with a warning) and mutool read the
-        // records `/Index` names and nothing after, whatever the bytes are and however many
-        // (P14; #1025, crates/jpdf-cos/tests/engines/xref_stream_long.tsv).
+        // Bytes after the last subsection's records: where every subsection lists an entry,
+        // qpdf (with a warning) and mutool read the records `/Index` names and nothing after,
+        // whatever the bytes are and however many; with a subsection of count 0 or none, qpdf
+        // reconstructs and mutool reads the records, so it stays malformed (P14; #1025,
+        // crates/jpdf-cos/tests/engines/xref_stream_long.tsv).
+        if !every_counted {
+            return Err(malformed("cross-reference stream data too long", offset));
+        }
         budget.note(Tolerance::XrefStreamDataLong);
     }
     Ok(())

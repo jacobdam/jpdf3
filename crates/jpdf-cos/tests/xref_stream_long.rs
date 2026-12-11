@@ -2,20 +2,22 @@
 //! records its `/Index` names, against the committed engine table.
 //!
 //! `tests/engines/xref_stream_long.tsv` is the output of `tests/engines/xref_stream_long.py`: for
-//! each section the stream can be (`start`, `prev`, `hybrid`), each `/Index` shape, each length
+//! each section the stream can be (`start`, `prev`, `hybrid`), each `/Size` and `/Index` shape, each length
 //! from one byte short to 100 bytes over and each fill of the extra bytes, and for the 256
 //! values of one extra byte, the in-use entries qpdf 12.4.2 and mutool 1.28.6 list (as the
 //! object bodies their offsets hold), their page counts and warnings, and pdfinfo's page count.
 //! This test builds the same files (the `fnv` column, FNV-1a of the file, ties them) and checks:
 //! - the table has exactly this test's rows, in order, each tied to its file;
-//! - a row both engines read alike (the same entries and pages) is read by jpdf
-//!   (`XrefDocument::parse`, each object resolved, and `flat_page_tree`) with those entries and
-//!   pages, no rebuild, and `XrefStreamDataLong` exactly when bytes are left over;
-//! - every other row is refused: the section is not read (a rebuild from `BadSection`, or for
-//!   an `/XRefStm` the table alone, `XRefStmIgnored`).
+//! - with bytes over (the tolerance's neighbourhood), qpdf and mutool read a row alike (the same
+//!   entries and pages) exactly when every `/Index` subsection lists an entry (`COUNTED`), and
+//!   jpdf (`XrefDocument::parse`, each object resolved, and `flat_page_tree`) reads those rows
+//!   as they do, with no rebuild and `XrefStreamDataLong`; it refuses the rest (a count of 0, or
+//!   `/Index []`), as it refuses every row one byte short: the section is not read (a rebuild
+//!   from `BadSection`, or for an `/XRefStm` the table alone, `XRefStmIgnored`);
+//! - at the exact length jpdf reads as before, with no kind, as the engines do where they agree
+//!   (the `COUNTED` shapes); they split on the others there too (#1372).
 //!
-//! The counts are pinned too, so a truncated table fails; and every row with bytes left over
-//! is agreed, so the reader takes the whole set (specs/core/xref.md item 6).
+//! The counts are pinned too, so a truncated table fails.
 
 use jpdf_syntax::{
     Limits, ObjRef, Object, RebuildCause, Recovery, SyntaxError, Tolerance, Tolerances,
@@ -25,14 +27,23 @@ use jpdf_syntax::{
 const TABLE: &str = include_str!("engines/xref_stream_long.tsv");
 
 const SECTIONS: [&str; 3] = ["start", "prev", "hybrid"];
-/// The stream's `/Size` and `/Index`: `/Index` absent, one subsection, two, and one under a
-/// `/Size` of 7, so that object 5, which the `rec` fill's records name, is below `/Size`.
-const INDEXES: [(&str, &str); 4] = [
+/// The stream's `/Size` and `/Index` (the script's `INDEXES`): `/Index` absent, one
+/// subsection, two, one under a `/Size` of 7 (object 5, which the `rec` fill's records name, is
+/// below it), a gap (the page no tree names is object 7), a subsection of count 0 last and
+/// first, and none. Each lists objects 0 to 4 (and 7 for `gap`), but `empty`, which lists none.
+const INDEXES: [(&str, &str); 8] = [
     ("size", " /Size 5"),
     ("one", " /Size 5 /Index [0 5]"),
     ("two", " /Size 5 /Index [0 2 2 3]"),
     ("big", " /Size 7 /Index [0 5]"),
+    ("gap", " /Size 8 /Index [0 5 7 1]"),
+    ("zero-last", " /Size 5 /Index [0 5 5 0]"),
+    ("zero-first", " /Size 5 /Index [0 0 0 5]"),
+    ("empty", " /Size 5 /Index []"),
 ];
+
+/// The shapes whose subsections each list an entry: the pattern `XrefStreamDataLong` reads.
+const COUNTED: [&str; 5] = ["size", "one", "two", "big", "gap"];
 const OVERS: [i32; 10] = [-1, 0, 1, 2, 3, 4, 5, 8, 9, 100];
 const FILLS: [&str; 3] = ["zero", "ff", "rec"];
 
@@ -61,6 +72,9 @@ fn inputs() -> Vec<(&'static str, String, Input)> {
     for section in SECTIONS {
         for (index, _) in INDEXES {
             for over in OVERS {
+                if over < 0 && index == "empty" {
+                    continue;
+                }
                 let fills: &[&str] = if over <= 0 { &["-"] } else { &FILLS };
                 for fill in fills {
                     let bytes = match *fill {
@@ -129,11 +143,18 @@ fn build(input: Input) -> Option<Vec<u8>> {
     let one = put(&mut out, 1, "<< /Type /Catalog /Pages 2 0 R >>");
     let two = put(&mut out, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
     let three = put(&mut out, 3, PAGE);
-    let five = put(&mut out, 5, ORPHAN);
+    let gap = input.index == "gap";
+    let five = put(&mut out, if gap { 7 } else { 5 }, ORPHAN);
     let four = out.len();
     let mut body = record(0, 0)?;
     for at in [one, two, three, four] {
         body.extend(record(1, at)?);
+    }
+    if gap {
+        body.extend(record(1, five)?);
+    }
+    if input.index == "empty" {
+        body.clear();
     }
     match (usize::try_from(input.over), input.fill) {
         (Err(_), _) => {
@@ -152,7 +173,10 @@ fn build(input: Input) -> Option<Vec<u8>> {
             let page = put(&mut out, 3, &PAGE.replace("10 10", "20 20"));
             let at = out.len();
             let update = [record(1, page)?, record(1, at)?].concat();
-            let rest = format!(" /Size 7 /Root 1 0 R /Index [3 1 6 1] /Prev {four}");
+            let rest = format!(
+                " /Size {} /Root 1 0 R /Index [3 1 6 1] /Prev {four}",
+                if gap { 8 } else { 7 }
+            );
             stream_obj(&mut out, 6, &rest, &update);
             out.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
         }
@@ -163,7 +187,8 @@ fn build(input: Input) -> Option<Vec<u8>> {
                 out.extend(format!("{n:010} 00000 n\r\n").as_bytes());
             }
             out.extend(format!("4 1\n{four:010} 00000 n\r\n").as_bytes());
-            let trailer = format!("trailer\n<< /Size 5 /Root 1 0 R /XRefStm {four} >>\n");
+            let size = index.split(' ').nth(2)?;
+            let trailer = format!("trailer\n<< /Size {size} /Root 1 0 R /XRefStm {four} >>\n");
             out.extend(trailer.as_bytes());
             out.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
         }
@@ -199,13 +224,13 @@ fn label(obj: &Object) -> Option<&'static str> {
     })
 }
 
-/// jpdf's reading: the objects 1 to 7 that resolve, labelled as the table's entry lists, the
+/// jpdf's reading: the objects 1 to 8 that resolve, labelled as the table's entry lists, the
 /// page count (`x`: the walk fails), and the report.
 fn jpdf(data: &[u8]) -> Result<(String, String, Recovery), SyntaxError> {
     let limits = Limits::default();
     let doc = XrefDocument::parse(data, &limits)?;
     let mut entries = Vec::new();
-    for num in 1..=7u32 {
+    for num in 1..=8u32 {
         let obj = doc.resolve(ObjRef { num, generation: 0 })?;
         if let Some(l) = label(&obj) {
             entries.push(format!("{num}{l}"));
@@ -220,6 +245,23 @@ fn jpdf(data: &[u8]) -> Result<(String, String, Recovery), SyntaxError> {
         Err(_) => ("x".to_string(), syntax),
     };
     Ok((entries.join(" "), pages, report))
+}
+
+/// A refused row: the section is not read. A `startxref` or `/Prev` section is `BadSection`, so
+/// the rebuild reads the file; an `/XRefStm` is ignored, and the table alone lists no page 3.
+fn refused(section: &str, read: &(String, String, Recovery), line: &str) {
+    let (entries, pages, report) = read;
+    if section == "hybrid" {
+        let ignored = Recovery::with_tolerances(Tolerances::NONE.with(Tolerance::XRefStmIgnored));
+        assert_eq!(*report, ignored, "refused: {line}");
+        assert_eq!(
+            (entries.as_str(), pages.as_str()),
+            ("1c 2t 4x", "x"),
+            "{line}"
+        );
+    } else {
+        assert_eq!(report.rebuild(), Some(RebuildCause::BadSection), "{line}");
+    }
 }
 
 #[test]
@@ -240,7 +282,7 @@ fn a_long_stream_is_read_as_both_engines_read_it() {
     let rows: Vec<&str> = lines.collect();
     assert_eq!(rows.len(), inputs.len());
     let long = Tolerances::NONE.with(Tolerance::XrefStreamDataLong);
-    let (mut agreed, mut refused) = (0, 0);
+    let (mut agreed, mut split, mut exact, mut exact_split, mut short) = (0, 0, 0, 0, 0);
     for (line, (family, fill, input)) in rows.iter().zip(&inputs) {
         let cols: Vec<&str> = line.split('\t').collect();
         let [
@@ -274,39 +316,51 @@ fn a_long_stream_is_read_as_both_engines_read_it() {
         );
         let data = build(*input).expect("file");
         assert_eq!(fnv, fnv1a64(&data), "{line}");
-        let (entries, pages, report) = jpdf(&data).expect("opens");
-        if qpdf != "x" && qpdf == mutool && qpdf_pages == mutool_pages {
-            agreed += 1;
-            assert_eq!(entries, qpdf, "entries: {line}");
-            assert_eq!(pages, qpdf_pages, "pages: {line}");
-            let kinds = if input.over > 0 {
-                long
-            } else {
-                Tolerances::NONE
-            };
-            assert_eq!(report, Recovery::with_tolerances(kinds), "report: {line}");
-        } else {
-            refused += 1;
-            assert!(
-                !report.tolerances().contains(Tolerance::XrefStreamDataLong),
-                "{line}"
-            );
-            if input.section == "hybrid" {
-                let ignored = Tolerances::NONE.with(Tolerance::XRefStmIgnored);
-                assert_eq!(report.rebuild(), None, "{line}");
-                assert_eq!(report.tolerances(), ignored, "{line}");
-                // The table alone: page 3 is listed by the stream only, so the walk fails.
-                assert_eq!(
-                    (entries.as_str(), pages.as_str()),
-                    ("1c 2t 4x", "x"),
-                    "{line}"
-                );
-            } else {
-                assert_eq!(report.rebuild(), Some(RebuildCause::BadSection), "{line}");
+        let read = jpdf(&data).expect("opens");
+        let both = qpdf != "x" && qpdf == mutool && qpdf_pages == mutool_pages;
+        match input.over.signum() {
+            // The tolerance's neighbourhood: the engines agree exactly on the shapes whose
+            // subsections each list an entry, and jpdf reads those as they do, with the kind.
+            1 => {
+                assert_eq!(both, COUNTED.contains(&input.index), "agreement: {line}");
+                if both {
+                    agreed += 1;
+                    let want = Recovery::with_tolerances(long);
+                    let want = (qpdf.to_string(), qpdf_pages.to_string(), want);
+                    assert_eq!(read, want, "agreed: {line}");
+                } else {
+                    split += 1;
+                    refused(input.section, &read, line);
+                }
+            }
+            // The exact length is not this tolerance's: read as before, with no kind. The
+            // engines split on a count of 0 and on `/Index []` there too (#1372).
+            0 => {
+                let (entries, pages, report) = &read;
+                assert_eq!(*report, Recovery::default(), "exact: {line}");
+                if both {
+                    exact += 1;
+                    assert_eq!(
+                        (entries.as_str(), pages.as_str()),
+                        (qpdf, qpdf_pages),
+                        "{line}"
+                    );
+                } else {
+                    exact_split += 1;
+                    assert!(!COUNTED.contains(&input.index), "{line}");
+                }
+            }
+            // One byte short: refused, as before.
+            _ => {
+                short += 1;
+                refused(input.section, &read, line);
             }
         }
     }
-    // 3 sections × 4 `/Index` shapes × (2 lengths with one fill + 8 with three), and the
-    // sweep; every refused row is one byte short.
-    assert_eq!((rows.len(), agreed, refused), (568, 556, 12));
+    // Over: 3 sections × 8 shapes × 8 lengths × 3 fills, 5 shapes agreed, and the 256-value
+    // sweep (agreed). Exact: 3 × 8, 5 shapes agreed. Short: 3 × 7 (`empty` has no records to
+    // cut).
+    assert_eq!(rows.len(), 877);
+    assert_eq!((agreed, split), (360 + 256, 216), "over");
+    assert_eq!((exact, exact_split, short), (15, 9, 21));
 }
