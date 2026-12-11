@@ -11,8 +11,9 @@ ops/tick/design-technical.md step 5).
 **Amends ADR 0045:** its task order (task 10, the cap, now lands after tasks 11 and 12, and
 before tasks 6 and 13), its task 10, replaced by this ADR's tasks 1 to 3 (its `MemoryBudget`
 terms by task 3, since PR #1291 deleted that type), and point 8's rebuild batch, which task 11
-writes without the cap term (Requirements on future callers point 1). Every other point of ADR
-0045 stands; where they differ, this ADR decides.
+writes without the cap term, and point 6's scan commit points, to which task 11 adds commit
+points inside the bytes the scan skips (both in Requirements on future callers point 1). Every
+other point of ADR 0045 stands; where they differ, this ADR decides.
 
 ## The problem class
 ADR 0045 orders its tasks so that task 10 (#1160: `Limits::max_resident_file_bytes`, the
@@ -79,8 +80,8 @@ naming the segment over the cap, breaks (2).
    `Depends on:` lines, which the scheduler reads (ops/TICK.md §2 rule i). Task 1 keeps the
    store's cap off in every store the engine builds (a constructor only tests call), so its
    merge alone changes no open.
-2. **A lint or gate:** none that catches an early cap. The CI runs of the limits harness at
-   `--mib 64` can't: every case file there is at most 64 MiB, the default cap, so no segment
+2. **A lint or gate:** none that catches an early cap. The Linux CI runs of the limits harness
+   at `--mib 64` can't: every case file there is at most 64 MiB, the default cap, so no segment
    exceeds it whatever the commit points. The nightly at 500 MiB, and `re-resolve` (320 MiB) in
    `ci macos` on pushes to main, see it only after a merge. So invariant (1) is kept by the
    `Depends on:` lines, task 2's hand-run measurement at 500 MiB, and the reviewer.
@@ -139,9 +140,12 @@ them.
    with no cap term; task 2 adds "at most the cap in chunks minus the chunks the segment has
    read" and its refusal. The scan also makes a commit point at least once per batch while it
    passes bytes between values (a comment line, whitespace, junk it skips), at the position it
-   would resume from, so a top-level comment never makes one segment: the `rebuild-` cases,
-   `nested-strings`, `shared-body` and `stacked-prev` keep their results under the cap
-   (invariant (1)).
+   would resume from. A commit point inside a comment's line keeps that it is inside the
+   comment until the line's end (the scan's `floor`, specs/core/rebuild.md item 2), so a rerun
+   from it finds no header the run with every chunk held would not (P30): `shared-body` holds
+   such headers on one comment line. So a top-level comment never makes one segment: the
+   `rebuild-` cases, `nested-strings`, `shared-body` and `stacked-prev` keep their results
+   under the cap (invariant (1)).
 2. **The page tree walk (#1162)** keeps one node per segment, as ADR 0045 point 6 says, so
    `max-per-object` and `dense-kids` at 500 MiB keep opening under the cap.
 3. **A new reader `open` runs** before task 2 lands reads within invariant (1), or names its
