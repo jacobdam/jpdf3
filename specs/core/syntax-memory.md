@@ -14,7 +14,11 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
 
 1. **One module, `crates/jpdf-syntax/src/mem.rs`,** holds the crate's charging path: thin
    wrappers over the meter's helpers (`push`, `with_capacity`, `extend_from_slice`, `arc`,
-   `btree_insert`, `hash_insert`, `admit`, `checkpoint`). The meter is `jpdf_mem::global()`.
+   `btree_insert`, `hash_insert`, `admit`, `checkpoint`), and `extend_as_pushed` (#1456): an
+   append whose buffer grows as one `push` per element would grow it, by doubling from the
+   smallest non-zero capacity, each step admitted, so it never ends past the capacity the
+   pushes reach (`extend_from_slice` grows to `max(len + n, 2 × capacity)`, off the doubling
+   sequence when an append doesn't start at a power of two). The meter is `jpdf_mem::global()`.
    The crate's own unit tests use one `Meter` per test thread instead (item 7); every charging
    wrapper is the same in both builds.
 2. **The error.** Every `MemError` (`SoftCap`, `Alloc`, `Overflow`) becomes
@@ -29,8 +33,16 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    array's or dictionary's items, an xref section's rows, the `/Prev` chain (each section
    starts with a token), and the reference look-ahead. An iteration steps over one byte,
    except a name's `#xx` escape (3 bytes), a literal string's escape (up to 4 bytes: `\` and
-   three octal digits; `\` CR LF is 3) and its CR LF fold (2 bytes), so while the lexer steps
-   over input, checks are at most 4 bytes apart. Two kinds of pass over input allocate
+   three octal digits; `\` CR LF is 3) and its CR LF fold (2 bytes), and a literal string's run
+   of plain bytes (none of `(`, `)`, `\` and CR), which one iteration copies as a span of at
+   most 64 KiB (`PLAIN_SPAN`, #1456: the per-byte bookkeeping took nearly all of a 16 MiB
+   string's time). So while the lexer steps over input, checks are at most 4 bytes apart, and
+   64 KiB inside a literal string's plain run. A span stops where the per-byte loop's check
+   would first fail: with `L` string bytes decoded and `U` bytes lexed, it is at most
+   `max_string_bytes_per_parse` left `+ 1 − L` and the lexing budget's `remaining + 1` bytes
+   long, so the string room and the lexing budget fail at the same counts, with the same
+   errors, as one byte per iteration did; the memory checkpoint and the cancel signal run
+   once per span. Two kinds of pass over input allocate
    nothing and have no checkpoint: the `startxref` search before any lexing
    (`find_startxref`: a backward scan of at most the file's last 64 KiB, `STARTXREF_WINDOW`),
    and passes over a token the lexer already stepped over (`classify_regular` counting a
@@ -45,6 +57,7 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    | Site | Charge |
    |---|---|
    | name, literal string (escapes and the CR LF fold included), hexadecimal string (the implied final 0 included): each decoded byte | `push` |
+   | a literal string's run of plain bytes (item 3): each span | `extend_as_pushed` |
    | array item, dictionary entry | `push` |
    | xref entry | `push` |
    | section offsets seen (`/Prev` loop detection, a `HashMap<usize, ()>` in place of the `HashSet`) | `hash_insert` |
@@ -169,8 +182,11 @@ The same on every platform. The literals in the boundary tests assume 64-bit lay
 first; they pass on aarch64 and x86_64.
 
 ## Performance
-One checkpoint per lexed byte: a gauge read and an atomic load when a gauge is installed, a
-`OnceLock` read otherwise. No allocation is added except the trailer keys' exact copies (at
+One checkpoint per lexed byte, and per span of a literal string's plain bytes: a gauge read
+and an atomic load when a gauge is installed, a `OnceLock` read otherwise. With the lexing
+budget's check (its trace event, cancel signal and refusal) it took about 10 ns a byte, so
+`re-resolve` (specs/tooling/limits.md, about 1164 MiB of strings lexed) ran 12.8 s on the Mac
+mini; in spans of up to 64 KiB, 0.9 s, with every limits case's counted peak the same (#1456). No allocation is added except the trailer keys' exact copies (at
 most 2 of 4 bytes) in place of `shrink_to_fit`.
 
 ## Tests
@@ -178,11 +194,22 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `a_decoded_token_needs_its_growth_exactly`, `a_container_needs_its_growth_exactly`,
   `the_entry_sort_admits_its_scratch_bound_exactly`: the boundaries under Limits, each found by
   bisection and then checked at the room and one byte under it.
-- `every_input_loop_checkpoints`: 2000 more bytes or tokens in a loop (literal string,
-  hexadecimal string, name, whitespace, a regular run of zeros, comment, array items,
+- `every_input_loop_checkpoints`: 2000 more bytes or tokens in a loop (literal string escapes
+  `\n`, hexadecimal string, name, whitespace, a regular run of zeros, comment, array items,
   dictionary entries, xref rows) give at least 2000 more gauge reads, though the buffers grow
-  only about 11 more times; 60 more zeros in the generation of `1 <generation> R` (the
+  only about 11 more times; 20 × 64 KiB more plain bytes in a literal string give at least 20
+  more (one per span, #1456); 60 more zeros in the generation of `1 <generation> R` (the
   reference look-ahead) give at least 60 more.
+- In `boundary_tests.rs` (#1456), each passing on the per-byte loop before the spans too:
+  `lexing_budget_stops_a_long_string_at_the_byte_loops_count` (a 140 000-byte string at
+  budgets around 65 536 and 131 072 and at its end: `bytes lexed per job` after `max + 1`
+  lexed bytes; its whole length parses), `string_room_stops_a_long_string_at_the_byte_loops_count`
+  (rooms around the same boundaries: `string bytes in one object` after the `(` and `room + 1`
+  string bytes; a room of its length passes),
+  `a_long_string_with_specials_after_its_spans_decodes_as_before` (CR LF, a lone CR, nested
+  parentheses, escapes and a line continuation after runs crossing 64 KiB), and
+  `a_long_strings_buffer_doubles_as_the_byte_loops_did` (4 bytes, then 200 000 plain ones: a
+  capacity of 2^18; `extend_from_slice` in place of `extend_as_pushed` fails it).
 - `a_refusal_at_any_check_is_the_memory_limit`: a file with two sections, free, missing and
   other-generation objects, strings with escapes, hexadecimal strings, names, arrays,
   dictionaries, references and a comment (an unknown escape at the byte that grows its
@@ -216,8 +243,9 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `every_allocation_site_is_a_charge`: the charge count of an open (22, listed term by term),
   a resolve (6), a cached resolve (0), a free, a missing and an other-generation object (1
   each), and of one parse per decoded-byte path (literal, escapes, CR LF, nested parentheses,
-  hexadecimal, odd hexadecimal, a `#xx` name escape, array, dictionary), and the named escapes
-  `\n \r \t \b \f`, one push each and decoded to their bytes.
+  hexadecimal, odd hexadecimal, a `#xx` name escape, array, dictionary; a literal string's
+  plain run `ab` is one charge since #1456), and the named escapes `\n \r \t \b \f`, one push
+  each and decoded to their bytes.
 - `tests/global_meter.rs` (`the_process_gauge_bounds_the_public_api`): outside the crate's unit
   tests, a gauge installed with `jpdf_mem::install` bounds `XrefDocument`: a 5000-byte string
   opens and resolves at 4096 bytes of room and fails with the memory error at 4095; with no
