@@ -318,6 +318,7 @@ def variants(c):
     words = c.split(" ")
     out.append(" ".join("'%s'" % w for w in words))
     out.append(" ".join('"%s"' % w for w in words))
+    out.append(" ".join("$'%s'" % w for w in words))  # ANSI-C quoting (#1296 R1.2)
     out.append(" ".join("\\" + w for w in words))
     first = words[0].lower()
     if first in WRITERS | ALWAYS | SED_TOOLS | PERL_TOOLS | {"git"}:
@@ -444,7 +445,8 @@ def generated():
                   "export {v}=/tmp/x; ls ~/.claude", "env {v}=/tmp/x ls -- {{T}}/ops/judge",
                   "read {v} <<< ~/.claude/x; git status", "echo ~/.claude/x | read {v}; git status",
                   "for {v} in ~/.claude; do git status; done", "printf -v {v} %s ops/judge; ls",
-                  "${{{v}:=~/.claude}}; ls"]:
+                  "${{{v}:=~/.claude}}; ls", "env $'{v}'=~/.claude/x git status",
+                  "export $\"{v}\"=~/.claude/x; git status"]:  # R1.1: a requoted name
             out.append(("env write", f.format(v=v), "T", True))
         out.append(("env write", "%s=/tmp/x git status" % v, "T", False))
         out.append(("env write", "cat ops/judge/x > ${v}/a; ls ${{{v}}}".format(v=v), "T", False))  # reads

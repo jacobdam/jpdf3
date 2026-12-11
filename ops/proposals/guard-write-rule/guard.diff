@@ -12,7 +12,7 @@
  
  Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
  because hooks inherit the Claude process environment, not a Bash command's environment.
-@@ -624,20 +625,264 @@
+@@ -624,22 +625,269 @@
  
  
  # ---------------------------------------------------------------- bash
@@ -76,6 +76,7 @@
 +_ENV_READ = re.compile(r"\$\{%s\}|\$%s(?![A-Za-z0-9_])" % (_ENV_NAME, _ENV_NAME))
 +_ENV_WRITE = re.compile(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])|(?i:%s)" % (
 +    _ENV_NAME, "|".join(re.escape(k) for k in GIT_WRITE_KEYS)))
++_QUOTE_DOLLAR = re.compile(r"\$(?=['\"])")
 +_EXPAND = re.compile(r"\$\{(HOME|PWD)\}|\$(HOME|PWD)(?![A-Za-z0-9_])")
 +# Words: split at whitespace and ; & | ( ) { } < > ` (so `$(` too); a redirection that writes is
 +# the word ">", a duplication (>&1, >&-) is dropped.
@@ -108,8 +109,8 @@
 +_LEADS = {e[:j] for e, _ in _ENTRIES for j in range(1, len(e))}  # a protected entry's ancestors
 +_SPAN = max(len(e) for e, _ in _ENTRIES)
 +_DIR_FIRST = {e[0] for e in _DIR_ENTRIES}
-+
-+
+ 
+ 
 +class _Ctx:
 +    """What a command's operands are compared with: the event's cwd and home, folded and as
 +    written, and the components of every worktree root (one `git worktree list`)."""
@@ -198,7 +199,9 @@
 +    """The write rule (ADR 0047): block a write to a protected path or under ~/.claude."""
 +    if len(cwd) > CWD_MAX or cwd.count("/") > CWD_PARTS_MAX:
 +        raise Block("the working directory is too long to check a write")
-+    t = text.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
++    # a $ right before a quote ($'x', $"x": ANSI-C and locale quoting) goes with the quotes, so
++    # $'GIT_TRACE' is the name GIT_TRACE and $'ops/judge' the path ops/judge (#1296 R1.1, R1.2)
++    t = _QUOTE_DOLLAR.sub("", text.replace("\\\n", "")).replace("'", "").replace('"', "").replace("\\", "")
 +    if (len(_EXPAND.findall(t)) + t.count("~")) * max(len(cwd), len(HOME)) > WRITE_MAX:
 +        raise Block("too many home and directory expansions to check (ADR 0047 clause 4)")
 +    dirs = bool(_DIR_NAMES.search(_EXPAND.sub(" ", t)))
@@ -284,10 +287,12 @@
 +        for s in cands:
 +            if ctx.reaches(s):
 +                raise Block("modifying protected paths is not allowed (CONSTITUTION 12): '%s'" % w[:200])
- 
- 
++
++
  def flat_view(cmd):
-@@ -705,6 +950,10 @@
+     """The command with backslash-newlines, quotes and backslashes removed and whitespace
+     collapsed (#182). The shell drops them from a word, so `"gh"`, `g\\h` and `g''h` read as gh
+@@ -705,6 +953,10 @@
  
  
  def check_bash(cmd, cwd):
@@ -298,7 +303,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -727,51 +976,11 @@
+@@ -727,51 +979,11 @@
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
@@ -355,7 +360,7 @@
  
  
  # ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
-@@ -937,12 +1146,19 @@
+@@ -937,12 +1149,19 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -377,7 +382,7 @@
          sys.exit(2)
      sys.exit(0)
  
-@@ -1135,7 +1351,7 @@
+@@ -1135,7 +1354,7 @@
          ("Bash", {"command": "sed -i '' 's/a/b/' deny.toml"}, True),
          ("Bash", {"command": "sed -n 1,5p deny.toml"}, False),
          ("Bash", {"command": "cp /tmp/x .claude/hooks/guard.py"}, True),
@@ -386,7 +391,7 @@
          ("Bash", {"command": "rm -rf supply-chain"}, True),
          ("Bash", {"command": "cargo vet certify foo 1.0"}, True),
          ("Bash", {"command": "cargo nextest run --workspace"}, False),
-@@ -1145,7 +1361,11 @@
+@@ -1145,7 +1364,11 @@
          ("Bash", {"command": "git checkout -b t/1-x"}, False),
          ("Bash", {"command": "security find-generic-password -s x"}, True),
          ("Bash", {"command": "git apply /tmp/p.diff"}, True),

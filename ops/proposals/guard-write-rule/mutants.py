@@ -113,6 +113,7 @@ MUTANTS = [
     ("environment names folded (#1296)", r'_ENV_WRITE = re.compile(r"(?<!', r'_ENV_WRITE = re.compile(r"(?i)(?<!'),
     ("no identifier boundary (#1296)", r'_ENV_WRITE = re.compile(r"(?<![A-Za-z0-9_])%s', r'_ENV_WRITE = re.compile(r"%s'),
     ("trace2 keys in exact case (#1296)", r'(?![A-Za-z0-9_])|(?i:%s)" % (', r'(?![A-Za-z0-9_])|(?:%s)" % ('),
+    ("a dollar before a quote kept (#1296 R1.1)", '_QUOTE_DOLLAR.sub("", text.replace(', '(text.replace('),
     ("no trace2 keys (#1296)", '"|".join(re.escape(k) for k in GIT_WRITE_KEYS)',
      '"|".join(re.escape(k) + "-" for k in GIT_WRITE_KEYS)'),
 ]
