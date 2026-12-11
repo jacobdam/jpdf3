@@ -12,11 +12,13 @@
 use std::io::Write;
 
 mod crypto;
+mod filters;
 mod flate;
 pub mod json;
 mod store;
 
 pub use crypto::{CRYPTO_HEADER_LEN, CryptoCase, crypto_from_fuzz_bytes, crypto_seeds};
+pub use filters::{ascii_hex_encode, ascii85_encode, filters_seeds, run_length_encode};
 pub use flate::{MAX_FLATE_OPS, deflate_from_fuzz_ops, flate_seeds};
 pub use store::{
     MAX_STORE_OPS, STORE_HEADER_LEN, STORE_OP_LEN, StoreCase, StoreOp, store_byte,

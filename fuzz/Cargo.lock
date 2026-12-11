@@ -88,7 +88,17 @@ name = "jpdf-engine"
 version = "0.0.0"
 dependencies = [
  "jpdf-cos",
+ "jpdf-mem",
  "jpdf-syntax",
+]
+
+[[package]]
+name = "jpdf-filters"
+version = "0.0.0"
+dependencies = [
+ "jpdf-mem",
+ "jpdf-syntax",
+ "jpdf-traits",
 ]
 
 [[package]]
@@ -98,6 +108,7 @@ dependencies = [
  "jpdf-alloc",
  "jpdf-backends",
  "jpdf-engine",
+ "jpdf-filters",
  "jpdf-mem",
  "jpdf-syntax",
  "jpdf-testgen",

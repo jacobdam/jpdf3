@@ -538,7 +538,7 @@ pipeline (not yet).
   39; `/EarlyChange` 0 and 1 vs 2 for FlateDecode).
 - **What these tests can't see:** the process's real allocations (covered by `jpdf-mem`'s
   admission and, once the pipeline is on the jpdf-cli path, the limits harness, P8); inputs the
-  tables don't list are #986's fuzz target's, LZWDecode's and the predictors' are #996's, and
+  tables don't list are the `filters` fuzz target's, LZWDecode's and the predictors' are #996's, and
   FlateDecode's are #1005's.
 
 ## Accessibility
@@ -586,7 +586,7 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   the file and read helpers with `engine_table.rs` (`tests/support/mod.rs`).
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
-- Fuzz: #986 (part 2 of #572) adds the `filters` target, with a structure template that
-  encodes the fuzz bytes with each filter and checks they decode back at their exact output cap;
-  #996 (part 2 of #573) adds LZWDecode and the predictors to it, and #1005 (part 2 of #574)
+- Fuzz: the `filters` target (`fuzz/fuzz_targets/filters.rs`, #986, part 2 of #572), with a
+  structure template that encodes the fuzz bytes with each filter and checks they decode back at their exact output cap
+  and fail one below (specs/tooling/fuzz.md); #996 (part 2 of #573) adds LZWDecode and the predictors to it, and #1005 (part 2 of #574)
   FlateDecode.
