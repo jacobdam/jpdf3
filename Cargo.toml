@@ -98,9 +98,9 @@ opt-level = 3
 opt-level = 3
 
 # The raster conformance suite (jpdf-traits conformance::raster) draws every case through the toy
-# rasterizer in jpdf-traits itself; unoptimized it was the largest test binary in CI (140 s of the 544 s summed test time,
-# ~9 s per caught_* test). Locally its summed time fell from 111 s to 20 s for about 2 s more
-# compile. xtask and jpdf-arlington were measured too and left out: about 11% and 0% faster
-# tests for about 25 s more compile between them.
+# rasterizer in jpdf-traits itself; unoptimized it was the largest test binary in CI (140 s of
+# the 544 s summed test time, ~9 s per caught_* test). Locally its summed time fell from 111 s
+# to 20 s for about 2 s more compile. xtask and jpdf-arlington were measured too and left out:
+# about 11% and 0% faster tests for about 25 s more compile between them.
 [profile.dev.package.jpdf-traits]
 opt-level = 3
