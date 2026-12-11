@@ -188,10 +188,12 @@ gate them.
    that lists the group, and name it in `ops/QUEUE.md`. **An audit's `design` issue** (ADR 0030
    invariant 2; ops/tick/audit.md, Groups), in any milestone or none: list the open `design`
    issues without `ready` (`gh issue list --state open --label design --search "-label:ready"
-   --limit 200`) and, for each one an audit filed, add `ready` when its group meets this test
-   with that issue itself left out of "no open `design` issue covering it", else say why in a
-   tagged comment on it. Only a full run does this: a `planner new-issues` rerun skips step 2a,
-   so such an issue waits for the next full Planner run.
+   --limit 200`) and, for each tagged one (by `jacobdam`) whose body names an audit record
+   (`docs/audits/NNNN.md`), add `ready` when its group meets this test with that issue itself
+   left out of "no open `design` issue covering it", else say why in a tagged comment on it,
+   unless your newest such comment there already gives that reason. Only a full run does this:
+   a `planner new-issues` rerun skips step 2a, so such an issue waits for the next full Planner
+   run.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it

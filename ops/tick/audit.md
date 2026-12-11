@@ -30,12 +30,12 @@ g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 
   and low), so the release gate sees it; the map names both. Other labels, milestones and grades
   are those ADR 0009, ops/tick/record.md's Discoveries and ADR 0011 §4 give.
 - **Groups** (ADR 0030 invariant 2): the record's Main findings names each root-cause group
-  the audit sees, by its issues. File a `design` issue for a group, without `ready` and
-  listing the group, only when it meets ops/tick/planner.md step 2a's test (whose Planner run
-  then readies it): a follow-up chain of 3 or more issues, or 5 or more open issues on one
-  subsystem, with no open `design` issue or merged design ADR covering it (else name the open
-  one covering it).
-  A group below that test stays plain issues, and no finding is held back for a design.
+  the audit sees, by its issues. File a `design` issue for a group, without `ready`, listing
+  the group and naming its record `docs/audits/NNNN.md`, only when it meets
+  ops/tick/planner.md step 2a's test (a full Planner run's step 2a then readies it): a
+  follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with no open
+  `design` issue or merged design ADR covering it (else name the open one covering it). A
+  group below that test stays plain issues, and no finding is held back for a design.
 - **Test strength:** `cargo mutants` on changed crates; weak spots → issues, filed as in Filing.
 - **Completeness:** compare journeys + PLAN §4 with PDFgear's feature inventory and platform
   conventions (Save As, unsaved-changes prompt, file changed on disk, recent files, shortcuts,
