@@ -248,7 +248,7 @@ Reading FILE (#77), in order:
    - The whole file at the first answer (this floor), at 64 and 500 MiB: every case passes,
      times within 10 % of main's, footprints within 1 % of main's (`cache-history` at 500 MiB
      20 % below), every counted peak but `memory-cap`'s 28 to 49 KB above main's at 64 MiB
-     (246 KB for `re-resolve`'s 320 MiB) and 374 to 385 KB at 500: each chunk is now an allocation of its own (`FileBytes::supply`'s copy and its
+     (246 KB for `re-resolve`, whose generator pads it to `max(target, 320 MiB)`: 320 MiB at `--mib 64`) and 374 to 385 KB at 500: each chunk is now an allocation of its own (`FileBytes::supply`'s copy and its
      `Arc`) where `from_vec`'s chunks shared one buffer, and the first `NeedData` adds the read
      log. `memory-cap`'s counted peak rose from about 2 KB to about 0.99 MB (994 632 bytes at
      64 MiB, 985 737 at 500), under its baseline's tolerance (`B + B / 10 + 1 MiB`): chunks are

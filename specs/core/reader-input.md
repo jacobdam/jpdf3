@@ -114,7 +114,8 @@ None.
 No new error kind. `NeedData` (specs/core/file-bytes.md) can come from every read listed above
 when the store lacks a chunk; with every chunk held (the fuzz targets' stores, and jpdf-cli's
 after its first answer, specs/cli/jpdf-cli.md, Reading FILE) no read returns it. jpdf-cli's
-first run starts from an empty store, so its first read returns it (#1260). Through the engine it is
+first run starts from an empty store, so for a non-empty file its first read returns it (#1260);
+an empty file's reads cover empty ranges, which need no chunk, so its one run ends without it. Through the engine it is
 `EngineError::NeedData` (item 9; specs/core/supply-loop.md). A refused copy is `LimitExceeded("memory")`, as every `jpdf-mem` charge.
 
 ## Limits
