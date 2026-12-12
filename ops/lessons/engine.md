@@ -37,7 +37,11 @@ journal links are relative to `ops/`, as they were there.
   [journal](journal/2026-12-11/0445-1008-flate-chunks.md)); a two-pass message runs each `Display` twice (PR #1287,
   [journal](journal/2026-12-10/0852-802-cli-messages.md)); refuse a small input that claims `isize::MAX`, use a
   mode-0200 file for "rejected before reading", a hang timeout for FIFOs, and a schedule paused in a callback for
-  atomicity (PR #104, [journal](journal/2026-11-21.md); PR #551, [journal](journal/2026-11-28/2052-510-jpdf-mem.md)).
+  atomicity (PR #104, [journal](journal/2026-11-21.md); PR #551, [journal](journal/2026-11-28/2052-510-jpdf-mem.md));
+  that a resumable reader's rerun goes on from its last commit point (ADR 0045 point 7) isn't shown by equal results,
+  charges or monotone positions (a rerun that starts over and catches up passes them, PR #1471 R2.1): at each restore
+  rebuild the store without the chunks wholly before the byte ahead of the continuation's floor, assert no later ask
+  names one, and run the "starts over on every call" mutant ([journal](journal/2026-12-12/0050-1161-scan-resume.md)).
 - Scanning or lexing hostile input → test the early stop of an over-long token (PR #140, [journal](journal/2026-11-21.md)),
   check the lexing budget before every answer on all exit paths (PR #540, [journal](journal/2026-11-28/1448-78-lenient-read.md)),
   reject overlapping objects by byte span (PR #24, [journal](journal/2026-11-20.md)); a byte scanner charges each
