@@ -528,6 +528,30 @@ fn measured_stream_readings() {
     assert_eq!(parse_err(&comment), at_comment);
 }
 
+/// A stream section read past white space starts at its header (#1027), which a `/Prev 0` is
+/// compared by (R2.1 of PR #1219): a file without a header whose one section is a stream
+/// after two line feeds, read at `startxref 1` (the second), and whose `/Prev 0` (the first)
+/// leads back to it, ends the chain there (`PrevZero`) instead of reading the section again,
+/// which overlaps it.
+#[test]
+fn a_prev_zero_back_to_a_stream_past_white_space_ends_the_chain() {
+    let build = |catalog: usize| {
+        let mut out = b"\n\n".to_vec();
+        let d = recs(&[(0, 0, 255), (1, 2, 0), (1, catalog, 0)]);
+        put_stream(&mut out, 1, "/Size 3 /W [1 4 1] /Root 2 0 R /Prev 0", &d);
+        let at = put(&mut out, 2, CATALOG);
+        tail(&mut out, 1);
+        (out, at)
+    };
+    let (_, catalog) = build(0);
+    let (data, again) = build(catalog);
+    assert_eq!(again, catalog);
+    let doc = parse(&data).expect("opens");
+    let kinds = Tolerances::of(&[Tolerance::OffsetBeforeToken, Tolerance::PrevZero]);
+    assert_eq!(doc.recovery(), Recovery::with_tolerances(kinds));
+    assert!(value(&doc, 2).is_ok_and(|o| o.as_dict().is_some()));
+}
+
 /// `max_xref_entries` counts every `/Index` subsection and every section of a chain, tables
 /// and streams alike: at the limit the file opens, one past it fails (a stream's subsection
 /// before its records are read, a table's entry once it is read, #1141).

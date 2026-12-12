@@ -95,7 +95,7 @@ fn build(kind: &str, prefix: &[u8], length: Option<&str>, four: &str) -> Vec<u8>
     let four_at = obj(&mut out, 4, &four.replace("free", &DATA_LEN.to_string()));
     obj(&mut out, 3, &page(99));
     let stream_at = out.len();
-    let at = stream_at + prefix.len();
+    let at = stream_at.saturating_add(prefix.len());
     let four_rec = if four == "free" {
         rec(0, 0, 0)
     } else {
