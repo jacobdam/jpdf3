@@ -209,19 +209,27 @@ fn each_object_is_read_inside_its_slot() {
     assert!(matches!(got, Err(SyntaxError::Malformed { .. })), "{got:?}");
 }
 
-/// The object stream's dictionary: `/Type /ObjStm`, no filter (absent, null or `[]`), `/N` and
-/// `/First` non-negative integers, `/First` at most the data's length.
+/// The object stream's dictionary: no filter (absent, null or `[]`), `/N` and `/First`
+/// non-negative integers, `/First` at most the data's length; a `/Type` other than the name
+/// `ObjStm` is read alike and noted as `ObjStmType` (#1038).
 #[test]
 fn the_object_streams_dictionary_is_checked() {
     let data = b"4 0 (a)";
     let resolve = |dict: &str| value_in(&file(dict, data, "null", &[(4, 1, 0)]), 4);
     let ok = Ok(string("a"));
     let usual = "/Type /ObjStm /N 1 /First 4";
-    assert_eq!(resolve(usual), ok);
-    let no_type = Err(bad("object stream without /Type /ObjStm", AT));
-    for t in "|/Type /XRef|/Type (ObjStm)|/Type null".split('|') {
+    let kinds = |dict: &str| {
+        let doc = parse(&file(dict, data, "null", &[(4, 1, 0)]));
+        let value = doc.resolve(obj(4)).map(|v| (*v).clone());
+        (value, doc.recovery().tolerances())
+    };
+    assert_eq!(kinds(usual), (ok.clone(), Tolerances::NONE));
+    // tests/objstm_type.rs checks every shape the engine table measured; these are the shapes
+    // a `/Type` check could tell apart from the name `ObjStm`.
+    let typed = Tolerances::of(&[Tolerance::ObjStmType]);
+    for t in "|/Type /XRef|/Type (ObjStm)|/Type null|/Type 2 0 R".split('|') {
         let dict = usual.replace("/Type /ObjStm", t);
-        assert_eq!(resolve(&dict), no_type, "{t}");
+        assert_eq!(kinds(&dict), (ok.clone(), typed), "{t}");
     }
     for f in "/Filter null;/Filter []".split(';') {
         assert_eq!(resolve(&format!("{usual} {f}")), ok, "{f}");
@@ -331,11 +339,13 @@ fn the_object_stream_is_an_in_use_stream() {
         value_in(&not_stream, 4),
         Err(bad("object stream is not a stream", two_at))
     );
+    // The cross-reference stream, read as an object stream whatever its `/Type` (#1038), has no
+    // `/N`.
     let xref = with("null", &[(4, 3, 0)]);
     let three_at = find(&xref, "3 0 obj");
     assert_eq!(
         value_in(&xref, 4),
-        Err(bad("object stream without /Type /ObjStm", three_at))
+        Err(bad("invalid /N in object stream", three_at))
     );
     let nested = Err(bad("object stream in an object stream", 0));
     assert_eq!(value_in(&with("null", &[(4, 4, 0)]), 4), nested);
@@ -615,6 +625,33 @@ fn a_failed_compressed_resolve_keeps_no_state() {
     assert_eq!(doc.recovery().tolerances(), noted);
     let opened = parse(&data).lexed();
     assert_eq!(doc.lexed() - lexed, fresh.lexed() - opened);
+}
+
+/// #1038: `ObjStmType` is noted in the table's read, so a resolve that then fails takes it back
+/// (run twice, the same) while the table stays cached, and the next resolve through the cached
+/// table notes it again from the table's record.
+#[test]
+fn the_type_kind_is_taken_back_and_replayed() {
+    let (dict, body) = objstm(&USUAL);
+    let data = file(
+        &dict.replace("/Type /ObjStm ", ""),
+        &body,
+        "null",
+        &[(7, 1, 0), (4, 1, 0)],
+    );
+    let doc = parse(&data);
+    for _ in 0..2 {
+        assert!(doc.resolve(obj(7)).is_err());
+        assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
+        assert!(doc.objstm_cost(1).is_some(), "the table is cached");
+    }
+    doc.resolve(obj(4)).unwrap();
+    let typed = Tolerances::of(&[Tolerance::ObjStmType]);
+    assert_eq!(doc.recovery().tolerances(), typed);
+    // As on a fresh document, where the table is read, not replayed.
+    let other = parse(&data);
+    other.resolve(obj(4)).unwrap();
+    assert_eq!(other.recovery().tolerances(), typed);
 }
 
 /// R1.5 of PR #1036: reading a compressed `/Length` doesn't cache the length (until #1449

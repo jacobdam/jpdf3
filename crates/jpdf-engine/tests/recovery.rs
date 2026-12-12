@@ -875,6 +875,33 @@ fn cases() -> Option<Vec<Case>> {
             vec![RepeatedKey],
         ),
         (
+            "repeat-objstm-type-last",
+            stream_file("/Type /XRef", "", None),
+            vec![RepeatedKey, ObjStmType],
+        ),
+        // An object stream's `/Type` other than `/ObjStm` (#1038; specs/core/xref.md, Object
+        // streams item 2), keeping every offset: no key, then another name.
+        (
+            "objstm-type-missing",
+            swap(
+                stream_file("", "", None),
+                "/Type /ObjStm",
+                "/Xype /ObjStm",
+                0,
+            )?,
+            vec![ObjStmType],
+        ),
+        (
+            "objstm-type-xref",
+            swap(
+                stream_file("", "", None),
+                "/Type /ObjStm",
+                "/Type /XRef  ",
+                0,
+            )?,
+            vec![ObjStmType],
+        ),
+        (
             "repeat-objstm-n",
             stream_file("/N 2", "", None),
             vec![RepeatedKey],

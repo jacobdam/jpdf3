@@ -1,0 +1,21 @@
+# qpdf version 12.4.2; mutool version 1.28.6; pdfinfo version 26.11.0
+type	fnv	qpdf	qpdf_pages	qpdf_warn	mutool	mutool_pages	mutool_warn	pdfinfo_pages	pdfinfo_warn
+/Type /ObjStm	948f8484a62100fb	(in)	1	-	(in)	1	-	1	-
+-	4dfdd8072dc4d568	(in)	1	WARNING: F (object 5 0, offset 307): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type null	bbd888d998b24afb	(in)	1	WARNING: F (object 5 0, offset 318): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type /XRef	dc9c6fbe2b7eb558	(in)	1	WARNING: F (object 5 0, offset 319): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type /objstm	3fb37879a1aeef7b	(in)	1	WARNING: F (object 5 0, offset 321): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type /ObjSt	6e4cebc1ee6febec	(in)	1	WARNING: F (object 5 0, offset 320): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type /ObjStmX	bb5584961c54c581	(in)	1	WARNING: F (object 5 0, offset 322): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type (ObjStm)	da6facb3fd9d9785	(in)	1	WARNING: F (object 5 0, offset 322): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type /	c61d733a5ec968ad	(in)	1	WARNING: F (object 5 0, offset 315): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type /Obj#53tm	40a5179667984bab	(in)	1	-	(in)	1	-	1	-
+/Type 1	f07f638d75f23d97	(in)	1	WARNING: F (object 5 0, offset 315): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type 1.5	61015062b4a6f4ce	(in)	1	WARNING: F (object 5 0, offset 317): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type true	5686ce05e0ca4912	(in)	1	WARNING: F (object 5 0, offset 318): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type [/ObjStm]	e8b9fd391c30ee49	(in)	1	WARNING: F (object 5 0, offset 323): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type << /ObjStm 1 >>	63109c031b1b0a1a	(in)	1	WARNING: F (object 5 0, offset 329): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type 7 0 R	af37ffd064a3ec23	(in)	1	-	(in)	1	-	1	-
+/Type 8 0 R	08dd40f003124de2	(in)	1	WARNING: F (object 5 0, offset 158): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type 9 0 R	63f611955ddf0c19	(in)	1	WARNING: F (object 5 0, offset 319): supposed object stream 5 has wrong type	(in)	1	-	1	-
+/Type 5 0 R	e40f4bf54387ddb5	(in)	1	WARNING: F (object 5 0, offset 319): supposed object stream 5 has wrong type	(in)	1	-	1	-
