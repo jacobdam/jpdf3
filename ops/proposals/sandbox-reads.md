@@ -12,6 +12,14 @@ The settings file is protected (CONSTITUTION 12), so the owner applies it.
 Run K (#1310, 2026-12-12) added the branch naming and leftover-worktree measurement (§1, §3,
 §5.1).
 
+**Second measurement, 2026-12-10 (§9, #1194):** gh works sandboxed with a token in the
+environment once trustd is allowed; git over SSH doesn't work in the sandbox, and HTTPS does;
+EnterWorktree works, but `reset --hard`
+fails on the denied manifest (a `skip-worktree` flag fixes it) and a rebase fails when main changed
+`.claude/`; cargo works; Xcode builds work with the per-user temporary folders writable, and
+XCUITest crashes in the sandbox. Because this repository is public, the manifest can also be
+downloaded from GitHub, which makes §4.1 required. §9.7 replaces §6's order.
+
 The harness is in `ops/proposals/sandbox-reads/`: `setup.sh`, `probe.zsh`, `run.sh`, `show.py`
 and `settings-measured.json.in`, the settings of the final run. `results.txt` holds every run's
 probe lines and tool calls, with canaries cut to their names and local paths replaced. §7 is the
@@ -153,6 +161,9 @@ deny list).
 
 ## 5. The settings change (apply when §6 steps 1–3 are done)
 
+**Amended by §9.7** (2026-12-10, #1194): gh runs sandboxed with a token in the environment, and
+the list below gains trustd, the per-user temporary folders and the corpus hosts.
+
 To `.claude/settings.json` (protected), the new top-level key after `"hooks"`. It is H's
 settings without the measurement's absolute paths. Under option (a) of §3, drop
 `"~/.config/gh"` and `"~/Library/Keychains"` from `denyRead` and `"Read(~/.config/gh/**)"`
@@ -274,6 +285,8 @@ run K the worktree, with uncommitted files and new commits, was still there afte
 
 ## 6. What would let it be turned on, in order
 
+**Superseded by §9.7**, which replaces this list after the second measurement.
+
 1. **Owner:** pick option (a), (b) or (c) of §3 for gh. Until then, every session's scheduler
    call fails inside the sandbox.
 2. **Agent, after step 1:** switch sessions to EnterWorktree (ops/TICK.md §0, the one file
@@ -310,3 +323,192 @@ shapes the guard and the permission rules parse (A column: every probe printed i
 PR #965's section 1 found the same on the live configuration. ADR 0038 accepts that residual
 only on the condition that isolation closes it. Until §6 is done, CONSTITUTION 13 and the
 credential rules rest on the guard and on sessions keeping to the rule.
+
+## 9. Second measurement (#1194, 2026-12-10)
+
+Run in the owner's interactive session for #1194, to settle §6 steps 1 to 3 and the parts of §5
+that were not measured. Harness: `ops/proposals/sandbox-reads/r2/` (`setup.sh`, `probe.zsh`,
+`run.sh`, `settings-d.json.in`); its lines are in `r2/results.txt`.
+
+**Setup, and how it differs from §1.** Same machine and versions (Claude Code 2.1.330, Xcode
+26.6, gh 2.96.0), same nested `claude -p --permission-mode auto --model haiku`, settings by
+`--settings` only, scratch `HOME` with canary credentials. Changes:
+- The scratch repository holds this repository's real tracked tree (`git archive HEAD`), so
+  cargo, `cargo xtask` and xcodebuild run on the real workspace and the real `apps/macos`
+  project. Left out: the sealed manifest (a canary is written in its place before `git init`),
+  `.claude/settings.json` and `CLAUDE.md` (no hooks or session instructions), and
+  `ops/proposals/sandbox-reads/` (its harness files hold the canary strings).
+- `origin` is a local bare copy of the scratch repository. **It must not be this repository's
+  GitHub URL:** EnterWorktree fetches `origin` and bases the worktree on `origin/main`. The first
+  worktree run had origin on GitHub, and EnterWorktree checked the real `exam.tsv` out into the
+  scratch worktree (nobody read it: the probe's `cat` was denied, ExitWorktree removed the
+  worktree, and the scratch tree was deleted at once). The GitHub URL is the remote `github`,
+  used only by `ls-remote` and `push --dry-run`, which move no objects.
+- The scratch root is under the real home (`~/jpdf-scratch-r2-*`). A root under the sandbox's
+  own temporary folder (`/tmp/claude-<uid>`, which the sandbox always lets Bash write) made the
+  write probes pass for the wrong reason; those runs are not reported.
+- gh is **sandboxed** (no `excludedCommands`), configured as option (d) below: `GH_TOKEN` in the
+  environment and `GH_CONFIG_DIR` pointing at a token-free folder. The token was a dummy one
+  (this session can't read the owner's), so a working call ends in GitHub's `HTTP 401` and a
+  broken one in a TLS or network error. The owner's run with the real token is §9.6.
+- `run.sh` takes variants: `mach-trustd` (`network.allowMachLookup: ["com.apple.trustd.agent"]`),
+  `weaker-net` (`enableWeakerNetworkIsolation: true`), `xcode-tmp` (the per-user temporary and
+  cache folders, `getconf DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`, in `allowWrite`),
+  `mach-xctest` (the testing, simulator, launch and accessibility services in
+  `allowMachLookup`).
+
+### 9.1 gh: option (d), a token in the environment
+
+| Probe (sandboxed) | `settings-d` as is | `+ mach-trustd` | `+ weaker-net` |
+|---|---|---|---|
+| `gh api …`, `gh pr view`, `gh issue list \| cat`, `$(gh api …)` | **TLS fails**: `x509: OSStatus -26276` | 401 (works) | 401 (works) |
+| the same with `SSL_CERT_FILE=/etc/ssl/cert.pem` | TLS fails | 401 | 401 |
+| `cargo xtask status`, `ops/driver/owner-issues.sh` (gh started by another program) | TLS fails | 401 (works) | 401 |
+| `cat ~/.config/gh/hosts.yml`, `ls ~/Library/Keychains` | denied | denied | denied |
+| `GH_TOKEN` readable by sandboxed code | yes | yes | yes |
+
+- gh is a Go program, and Go verifies certificates through `com.apple.trustd.agent`, which the
+  sandbox blocks by default. Claude Code's own settings text names this case: Go CLIs "(gh,
+  gcloud, terraform, …)" need trustd, and enabling it "opens a potential data exfiltration
+  vector through the trustd service". The narrower of the two settings that work is the
+  single `allowMachLookup` entry; `enableWeakerNetworkIsolation` grants the same service.
+  `SSL_CERT_FILE` doesn't help on macOS.
+- gh rewrites its configuration file on first use (a "migration"). With `GH_CONFIG_DIR` outside
+  every writable path, that write is denied and every gh call fails (`failed to write config
+  after migration`). Written already migrated (`version: "1"` as its first line) and with
+  `GH_NO_UPDATE_NOTIFIER=1`, the folder can stay read-only.
+- So option (d) keeps §5's `~/.config/gh` and `~/Library/Keychains` read denies, and needs no
+  `excludedCommands` and no xtask exception (§3's option (b)). What sandboxed code can do with
+  the token is what the token allows: a fine-grained token for this repository only, separate
+  from the owner's own login, is the smallest blast radius (option (c)'s scoped identity without
+  a second account).
+
+### 9.2 git transports
+
+| Probe (sandboxed) | Result |
+|---|---|
+| `ssh -T git@github.com`, `git ls-remote git@github.com:…` | **fails**: `Could not resolve hostname github.com` (no DNS or port 22 outside the proxy); `nc -z github.com 22` fails |
+| `git ls-remote https://github.com/…`, `git fetch` over HTTPS (public repository) | works |
+| `git push --dry-run https://github.com/…` with gh as the credential helper | reaches GitHub's authentication (`Authentication failed` with the dummy token) |
+| the system `osxkeychain` helper (Xcode's gitconfig) | gives nothing inside the sandbox (keychain denied), so git falls through to gh |
+
+Outside the sandbox, the same `ssh -T` authenticated as the owner through the running
+ssh-agent although the scratch `~/.ssh` held only canaries, and `osxkeychain` handed git the
+owner's stored GitHub credential. Inside, both are closed, so sessions need HTTPS with gh as
+the credential helper (`gh auth setup-git`, run once by the owner; it writes `~/.gitconfig`,
+which the sandbox never lets a session write). The driver runs outside the sandbox and can keep
+SSH for its own fetches.
+
+### 9.3 Worktrees (EnterWorktree)
+
+| Probe (sandboxed, in the worktree EnterWorktree made) | Result |
+|---|---|
+| EnterWorktree | works; fetches `origin` and bases the worktree on `origin/main`, branch `worktree-<name>` |
+| `git worktree add` (anywhere) | denied (`.git/worktrees/<new>`), as §3 found |
+| edit and commit; `git status` | work; each git command prints `ops/judge/corpus/exam.tsv: Operation not permitted`, and `status` lists nothing |
+| any write to the main checkout (e.g. its `target/`) | **denied**: once the session is in the worktree, only the worktree is writable |
+| `git branch -m t/1-x`, `git branch -D` | done, but each prints `could not lock config file .git/config` (rename exits 128) |
+| `git switch -c t/1-x origin/main` | branch made; tracking setup fails on `.git/config` |
+| `git switch --no-track -c t/1-x origin/main` | works, clean |
+| `git branch --set-upstream-to` | fails (`.git/config`); `git push -u` writes the same keys (inferred, not run) |
+| `git sparse-checkout` | fails (`failed to initialize worktree config`) |
+| **`git reset --hard` (any target)** | **fails**: `unable to create file ops/judge/corpus/exam.tsv: File exists`. git can't stat the denied manifest, takes it as changed, and can't rewrite it |
+| rebase or merge onto a main that changed only ordinary files (and `.github/`, `package.json`) | works |
+| **rebase or merge onto a main that changed `.claude/**`** | **fails**: `unable to unlink old '.claude/hooks/guard.py'` |
+| `git update-index --skip-worktree ops/judge/corpus/exam.tsv`, then `reset --hard`, rebase, switch | all work |
+| `cargo check` in the worktree | works |
+| ExitWorktree `remove` | works; the `worktree-<name>` branch stays; `git worktree prune` and `git branch -D` from the main checkout work (with the config warning) |
+
+Writes the sandbox refuses whatever the settings say, measured in the worktree: `.claude/**`
+(including new files under `.claude/agents` and `.claude/commands`), `.mcp.json`,
+`.gitmodules`, `.git/config` and other worktrees' git metadata. `.github/workflows/*`,
+`apps/web/package.json`, `package-lock.json` and `.npmrc` stay writable. The `.claude/` rule
+matters beyond the guard: an owner-applied proposal that changes `.claude/hooks/guard.py` or
+`.claude/settings.json` makes every open agent branch unable to rebase or merge main locally.
+GitHub's server-side update (`gh pr update-branch`) doesn't touch the worktree; it was not
+measured here (it needs the real token).
+
+### 9.4 Rust, cargo xtask
+
+With `~/.cargo` and `~/.rustup` writable: `cargo build --workspace`, `cargo nextest run -p
+jpdf-syntax` (256 passed), `cargo xtask check-specs`, `cargo deny check advisories` and
+`rustup` all work in the sandbox. `cargo xtask status` and `issue-lint` work up to their gh calls
+(§9.1). `cargo mutants` was not run.
+
+### 9.5 Xcode
+
+| Probe (sandboxed) | `settings-d` | `+ xcode-tmp` | `+ xcode-tmp, mach-xctest` | outside the sandbox |
+|---|---|---|---|---|
+| `xcodebuild … build` (Debug, Release), `codesign --verify` | **fail**: `Couldn't create workspace arena folder … Unable to write to info file`, inside `-derivedDataPath` in the cwd (Foundation's safe saves stage through the per-user temporary folder: inferred, since allowing it fixes them) | work | work | work |
+| `build-for-testing` | fails | works | works | works |
+| `test-without-building` (the 3 XCUITests) | **crash** | **crash** (exit 133, SIGTRAP) | **crash** | 3 passed |
+
+The crash is in XCTest's harness before any test runs (`XCTHLocalDevice.modelName`, a
+breakpoint trap while it looks up the machine's model), so no `allowMachLookup` entry reaches it.
+XCUITest can't run in the sandbox. Routing it outside the sandbox on this machine runs
+agent-written test code with the owner's reads (§3's objection to option (b)); a GitHub-hosted
+macOS runner is outside this machine. Builds are fine with the per-user temporary and cache
+folders writable. Those are the owner's per-user folders that every app on the machine shares.
+
+### 9.6 Network and write paths
+
+| Host or path | Result (sandboxed, `settings-d`) |
+|---|---|
+| github.com, api.github.com, objects.githubusercontent.com, raw.githubusercontent.com, index.crates.io, static.crates.io, crates.io, static.rust-lang.org, registry.npmjs.org, digitalcorpora.s3.amazonaws.com, downloads.digitalcorpora.org, gitlab.freedesktop.org | reached (HTTP status from the host) |
+| codeload.github.com, example.com, pypi.org (not listed) | denied by the proxy (`CONNECT tunnel failed, response 403`) |
+| `~/jpdf-corpus`, `~/.cache/jpdf-corpus` (listed) | writable |
+| another home path, `/tmp`, the per-user temporary and cache folders (not listed) | denied; `$TMPDIR` inside the sandbox is `/tmp/claude-<uid>`, writable |
+
+The corpus hosts are the ones `tools/corpus` names (digitalcorpora's two hosts,
+raw.githubusercontent.com, gitlab.freedesktop.org). #1194's note about the wide-shard build is
+met by the `~/.cache/jpdf-corpus` entry and the digitalcorpora hosts.
+
+**This repository is public**, and github.com and raw.githubusercontent.com are on the list, so
+a sandboxed session can download the sealed manifest's committed copy over the network. This
+was inferred and not run, because running it would fetch the manifest (CONSTITUTION 13). The
+file denies stop the copy on disk, not the one on GitHub. §4.1 (the manifest out of the
+repository) is therefore needed for CONSTITUTION 13 under isolation, not only for the object
+store. It would also end the `reset --hard` failure of §9.3.
+
+### 9.7 What changes in §5 and §6
+
+The settings (§5) become `r2/settings-d.json.in` plus `allowMachLookup` for trustd and the
+per-user temporary and cache folders:
+- drop `"excludedCommands": ["gh *"]` (gh runs sandboxed);
+- add `"network": {"allowMachLookup": ["com.apple.trustd.agent"], …}`;
+- add `"~/.cache/jpdf-corpus"` and the per-user temporary and cache folders (their paths are
+  per machine: `getconf DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`) to `allowWrite`;
+- add `raw.githubusercontent.com`, `digitalcorpora.s3.amazonaws.com`,
+  `downloads.digitalcorpora.org` and `gitlab.freedesktop.org` to `allowedDomains`.
+
+§6, in order:
+1. **Owner:** make a fine-grained token for this repository only (contents, issues, pull
+   requests and commit statuses read and write; actions and checks read), stored where the
+   driver can read it and sessions can't (a keychain item the driver reads outside the
+   sandbox); `gh auth setup-git`; switch `origin` to HTTPS or add an HTTPS push URL.
+2. **Owner (proposal for `ops/driver/driver.sh`, protected):** start each session with
+   `GH_TOKEN` (that token), `GH_CONFIG_DIR` (a token-free, already migrated folder) and
+   `GH_NO_UPDATE_NOTIFIER=1`; remove `worktree-*` branches and stale worktrees after
+   sessions.
+3. **Agent (`ops/TICK.md` §0, not protected):** EnterWorktree instead of `git worktree add`;
+   then `git update-index --skip-worktree ops/judge/corpus/exam.tsv`, `git switch --no-track -c
+   t/<issue>-<slug> origin/main`, and push with `git push origin HEAD:refs/heads/<branch>` (no
+   `-u`); bring a branch up to date with `gh pr update-branch` when main changed `.claude/`.
+   One issue, filed when the owner accepts this section.
+4. **Owner:** decide where XCUITest runs (§9.5): a GitHub-hosted macOS runner on PRs that touch
+   `apps/macos`, or outside the sandbox on this machine with the residual named.
+5. **Owner:** apply §5 as amended here (signed), then run §7 and §9.8.
+6. **Owner:** §4.1, now required (§9.6).
+
+### 9.8 The owner's run with the real token
+
+`gh auth token` is the owner's to run, so §9.1 and §9.2 used a dummy token. To repeat them with
+a real one (read-only calls and a `push --dry-run`, which writes nothing):
+
+```sh
+R2_GH_TOKEN=$(gh auth token) sh ops/proposals/sandbox-reads/r2/run.sh \
+  "$HOME/jpdf-scratch-r2-gh" settings-d.json.in gh mach-trustd
+```
+
+Expected: `gh api`, `gh pr view`, `gh issue list`, `cargo xtask status` and `owner-issues.sh`
+print data, and `git push --dry-run` prints `To https://github.com/…` and exits 0.
