@@ -181,8 +181,8 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
    stream by §7.6.3.2 Algorithm 1 with its own RC4 (`r3`, `r2`) or `openssl enc -aes-128-cbc`
    and a fixed IV (`r4`); it prints the three encrypted streams to stderr, and the test holds
    them as constants (`OBJSTM_R4`, `OBJSTM_R3`, `OBJSTM_R2`), tied by the `fnv`. The reader
-   controls (Security) check that both passwords show the `r4` base file's page. A reading is item 2's: the
-   page widths, `e` (the engine refused the password it was given, or asked for one) or `x` (an
+   controls (Security) check that both passwords show the `r4` base file's page. A reading is
+   item 2's: the page widths, `e` (the engine refused the password it was given, or asked for one) or `x` (an
    error, or no page). It is the page output, not whether the engine authenticated a password:
    an `x` can be a password the engine accepted with a stream it decrypted to other bytes (or
    didn't decrypt: the `trailer.Encrypt` `-` and `n` files name no encryption dictionary, and
@@ -316,7 +316,7 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
    in part 1's, 432 in part 2's), and every duplicate row of
    crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv reads, in each engine and in jpdf, as
    the row with its last entry alone. Where the engines split on a repeat (part 1's 31 `SPLIT`
-   rows, part 2's 111), they split as on its last entry alone, on what that value means, not
+   rows, part 2's 92 since #1092), they split as on its last entry alone, on what that value means, not
    on which entry they take, so the rule refuses no repeat of its own: such a row reads as jpdf
    reads its last entry (item 5's question, unchanged), and ADR 0025 point 3's exception is not
    used. A split repeat row that jpdf opens still meets ADR 0039's test for an exempt split
@@ -421,8 +421,9 @@ Self-check:
      the first-entry reading instead: 319 rows unlike the last), and pins `r2.U:ab` (refused,
      `incorrect password`, as every engine refuses it) and `r2.U:ba` (as `a`);
      `jpdf_unlocks_the_base_files_by_password` pins the whole reading (`User`, `Owner`, a
-     password required) of each base file and its `aa` repeat, so a reading that reported every
-     unlock as `User` fails. A change that reads `a` and `b` alike still passes the row model
+     password required, and since #1092 the stream and string crypt filters: `AesV2` for `r4`,
+     `Rc4` for `r3` and `r2`) of each base file and its `aa` repeat, so a reading that reported
+     every unlock as `User` fails. A change that reads `a` and `b` alike still passes the row model
      (the one-entry readings are not this table's question, item 5);
      `jpdf_tells_a_from_b_on_the_keys_it_reads` catches it.
 - **Secrets (P12):** part 2's test gives password text to `jpdf_crypt::unlock` only and reads
@@ -436,7 +437,12 @@ Self-check:
   both values' page alike (`/EFF` in all three; `/StrF`, `/CFM /None` and the `/StdCF`
   `/Length` in qpdf: the files hold no encrypted string or embedded file, item 7); how an
   engine decrypts a string; whether an engine authenticated a password or read the file as
-  unencrypted (item 7); revision 5 and 6 keys beyond item 11's record.
+  unencrypted (item 7); revision 5 and 6 keys beyond item 11's record. jpdf's reading is the
+  password and the crypt filters `unlock` reports: jpdf decrypts no stream yet (no
+  `Decryptor` outside tests implements it; crates/jpdf-syntax/src/encrypted.rs: #581 adds
+  stream data, #576 object streams), so a handler that reports the last entry's filter but decrypts the object stream
+  with another one, or with a wrong `/AESV2` object key, passes every jpdf test here; once one
+  of them lands, jpdf's reading should take the page from its own page tree.
 
 ## Accessibility
 None.
@@ -468,6 +474,7 @@ Part 2, `crates/jpdf-crypt/tests/repeated_keys.rs`:
 - `every_engine_reads_a_lone_null_as_no_entry`
 - `identical_files_read_alike`
 - `jpdf_tells_a_from_b_on_the_keys_it_reads`
+- `jpdf_reads_the_crypt_filter_of_the_last_entry` (#1092)
 - `jpdf_reads_a_repeated_key_as_its_last_entry` (#976; it replaces
   `jpdf_reads_a_repeated_key_as_its_first_entry_today` and
   `jpdf_reads_these_repeat_rows_unlike_their_last_entry`)

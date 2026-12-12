@@ -242,6 +242,13 @@ fn build(row: &str, shape: &str) -> Vec<u8> {
 
 /// The bytes of a hex constant (two lowercase digits per byte).
 fn hex(text: &str) -> Vec<u8> {
+    assert!(
+        text.len().is_multiple_of(2)
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "not lowercase hex of whole bytes: {text}"
+    );
     text.as_bytes()
         .chunks(2)
         .map(|pair| {
