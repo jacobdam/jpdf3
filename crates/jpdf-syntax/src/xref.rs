@@ -2445,7 +2445,7 @@ mod tests {
     }
 
     /// Appends an xref table (objects 1.. at `offsets`) and a trailer to `out`.
-    fn with_xref(mut out: Vec<u8>, offsets: &[usize]) -> Vec<u8> {
+    pub(super) fn with_xref(mut out: Vec<u8>, offsets: &[usize]) -> Vec<u8> {
         let xref_at = out.len();
         let size = offsets.len().saturating_add(1);
         out.extend(format!("xref\n0 {size}\n0000000000 65535 f\r\n").as_bytes());
@@ -3662,3 +3662,7 @@ mod tests {
 #[cfg(test)]
 #[path = "read_key_tests.rs"]
 mod read_key_tests;
+
+#[cfg(test)]
+#[path = "value_cache_tests.rs"]
+mod value_cache_tests;

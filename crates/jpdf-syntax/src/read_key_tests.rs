@@ -466,7 +466,7 @@ fn a_restore_keeps_the_admissions_before_its_commit_point() {
 
 /// The object stream of `objects` with `extra` added to its dictionary, as object 1, object 2
 /// `two`, and a type 2 entry for each object (#1238's cases).
-fn compressed_file(objects: &[(u32, &str)], extra: &str, two: &str) -> Vec<u8> {
+pub(super) fn compressed_file(objects: &[(u32, &str)], extra: &str, two: &str) -> Vec<u8> {
     let (dict, body) = crate::objstm_tests::objstm(objects);
     let rows: Vec<(u32, u32, u32)> = (0u32..)
         .zip(objects)
