@@ -547,6 +547,39 @@ fn measured_stream_readings() {
     assert_eq!(parse_err(&comment), at_comment);
 }
 
+/// The white space before an `/XRefStm` stream's header is charged through the whole open
+/// (S3.4 of PR #1498): with the lexing budget a slack alone, the hybrid file whose `/XRefStm` is
+/// one byte early opens at one unit more than the exact one and, one unit short, fails with
+/// the budget's limit error, never read as an ignored stream.
+#[test]
+fn white_space_at_xrefstm_is_charged_through_the_open() {
+    let at = stream_at(&hybrid("", "", "ok"));
+    let exact = hybrid("", &format!("/XRefStm {at}"), "ok");
+    let early = hybrid("", &format!("/XRefStm {}", at.saturating_sub(1)), "ok");
+    assert_eq!(exact.len(), early.len());
+    let open = |data: &[u8], slack: usize| {
+        let l = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: slack,
+            ..Limits::default()
+        };
+        XrefDocument::parse(data, &l).map(|doc| doc.recovery())
+    };
+    let least = (0..5000).find(|s| open(&exact, *s).is_ok()).unwrap_or(5000);
+    assert!(least < 5000);
+    assert_eq!(open(&exact, least), Ok(Recovery::with_tolerances(NONE)));
+    let before = NONE.with(Tolerance::OffsetBeforeToken);
+    assert_eq!(
+        open(&early, least + 1),
+        Ok(Recovery::with_tolerances(before))
+    );
+    let short = open(&early, least);
+    assert!(
+        matches!(short, Err(SyntaxError::LimitExceeded(_))),
+        "{short:?}"
+    );
+}
+
 /// A comment before a stream's header holds no section (#1027), so a `/Prev 0` that reaches a
 /// stream past the file header is read as no `/Prev` (`PrevZero`), as qpdf and pdfinfo read
 /// it, not as a bad section to rebuild from (S1.4 of PR #1498): the table's object 2 is read,

@@ -41,8 +41,9 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    signed, or which its records don't list in use, is `Malformed("cross-reference stream past
    white space without its own unsigned number")` (`BadSection`, or `XRefStmIgnored`). That
    check is narrower than the engines' reading, not a copy of it: they also read a stream past
-   white space whose own record is free or points elsewhere (R2.1 of PR #1498), which the reader
-   refuses; measuring those shapes is part of #1499. At the offset itself the number is
+   white space whose own record is free (R2.1 of PR #1498), which the reader refuses; it looks
+   at the record's number and kind only, so an in-use own record whose offset is elsewhere
+   (past the end, say) is read (S3.3). Measuring those shapes is part of #1499. At the offset itself the number is
    compared with nothing, as before #1027: of those rows (`+5`, `-5`, `15`, `1115`) the
    engines agree on a read only for leading zeros; mutool repairs every other one and qpdf
    reads some (`15`, `+5`) and repairs others (`-5`, `1115`), where both repair and the
