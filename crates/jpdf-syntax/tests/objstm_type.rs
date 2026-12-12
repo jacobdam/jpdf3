@@ -12,18 +12,18 @@
 //! of the file, ties them) and checks:
 //! - the table has exactly this test's rows, in order, each tied to its file;
 //! - jpdf (`XrefDocument::parse`) reads each row as the table says (ADR 0025 point 4): where qpdf
-//!   and mutool print object 6 alike and the three engines show one page, the same page object
-//!   with the same media box, jpdf resolves object 6 to that value and the page object to a
-//!   page with that box, with no rebuild; on any other row it refuses the file or one of those
-//!   objects;
-//! - jpdf notes `ObjStmType` (alone) exactly where `/Type`, as `Dict::get` reads it (P22; a
+//!   and mutool print object 6 alike and the three engines show the same pages (qpdf's page
+//!   objects, mutool's and pdfinfo's media boxes), jpdf resolves object 6 to that value and its
+//!   own page tree (`/Root`, `/Pages`, `/Kids`) reaches exactly those page objects with those
+//!   boxes, with no rebuild; on any other row it refuses the file or an object on that path;
+//! - jpdf notes `ObjStmType` (alone, in the raw set and in its iteration) exactly where `/Type`, as `Dict::get` reads it (P22; a
 //!   reference is not followed), is not the name `ObjStm`: on every row but `/Type /ObjStm` and
 //!   `/Type /Obj#53tm`;
 //! - the measurement the spec states: all 22 rows are agreed, and qpdf's only warning is that
 //!   the object stream "has wrong type" where `/Type`, resolved, is not `/ObjStm` (with a loop
 //!   warning before it for `6 0 R`); mutool and pdfinfo print none.
 
-use jpdf_syntax::{Limits, ObjRef, Object, Tolerance, XrefDocument};
+use jpdf_syntax::{Limits, ObjRef, Object, Tolerance, Tolerances, XrefDocument};
 
 const TABLE: &str = include_str!("engines/objstm_type.tsv");
 
@@ -149,8 +149,8 @@ fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
 }
 
-/// A reading: object 6's string, the page object's number and the page's media box.
-type Reading = (Vec<u8>, u32, Vec<f64>);
+/// A reading: object 6's string, and each page as its object number and media box, in order.
+type Reading = (Vec<u8>, Vec<(u32, Vec<f64>)>);
 
 /// Numbers separated by spaces, as reals.
 fn numbers(text: &str) -> Option<Vec<f64>> {
@@ -158,9 +158,8 @@ fn numbers(text: &str) -> Option<Vec<f64>> {
 }
 
 /// What the table says jpdf reads on a row: object 6's string (qpdf and mutool print it alike,
-/// as a literal string), the one page object qpdf lists and its media box (mutool's and
-/// pdfinfo's alike), when the three engines show exactly that one page; `None` on any other
-/// row.
+/// as a literal string) and the pages: the page objects qpdf lists, in order, each with its media
+/// box (mutool's and pdfinfo's alike, one per page); `None` on any other row.
 fn agreed(qpdf: &str, refs: &str, mutool: &str, boxes: &str, pdfinfo: &str) -> Option<Reading> {
     if qpdf != mutool {
         return None;
@@ -170,38 +169,61 @@ fn agreed(qpdf: &str, refs: &str, mutool: &str, boxes: &str, pdfinfo: &str) -> O
         .strip_suffix(')')?
         .as_bytes()
         .to_vec();
-    let page: u32 = refs.strip_suffix(" 0 R")?.parse().ok()?;
-    let media = numbers(boxes)?;
-    (media.len() == 4 && numbers(pdfinfo)? == media).then_some((six, page, media))
+    let refs = refs
+        .split(';')
+        .map(|r| r.strip_suffix(" 0 R")?.parse().ok())
+        .collect::<Option<Vec<u32>>>()?;
+    let media = boxes.split(';').map(numbers).collect::<Option<Vec<_>>>()?;
+    let info = pdfinfo
+        .split(';')
+        .map(numbers)
+        .collect::<Option<Vec<_>>>()?;
+    (media == info && refs.len() == media.len() && media.iter().all(|m| m.len() == 4))
+        .then(|| (six, refs.into_iter().zip(media).collect()))
 }
 
-/// jpdf's reading of a file, in [`agreed`]'s terms for the page object `page`, and the kinds it
-/// noted; `None` when the file doesn't open with its own cross-reference (no rebuild) or either
-/// object doesn't resolve to those shapes (object 6 a string, `page` a `/Type /Page` dictionary
-/// with a media box of numbers).
-fn jpdf(data: &[u8], page: u32) -> Option<(Reading, Vec<Tolerance>)> {
-    let doc = XrefDocument::parse(data, &Limits::default()).ok()?;
-    let Object::String(six) = (*doc.resolve(obj(6)).ok()?).clone() else {
-        return None;
-    };
-    let resolved = doc.resolve(obj(page)).ok()?;
-    let dict = resolved.as_dict()?;
-    if dict.get(b"Type").and_then(Object::as_name) != Some(b"Page") {
-        return None;
-    }
-    let media = dict
-        .get(b"MediaBox")?
-        .as_array()?
+/// A numeric array's values, as reals.
+fn reals(array: &[Object]) -> Option<Vec<f64>> {
+    array
         .iter()
         .map(|n| match n {
             Object::Integer(i) => i.to_string().parse().ok(),
             Object::Real(r) => Some(*r),
             _ => None,
         })
-        .collect::<Option<Vec<f64>>>()?;
+        .collect()
+}
+
+/// jpdf's reading of a file, in [`agreed`]'s terms, the pages found from its own page tree (the
+/// trailer's `/Root`, its `/Pages`, that node's `/Kids`, each kid a `/Type /Page` dictionary with
+/// a numeric media box; the files have one level), and the kinds it noted, as the raw set and as
+/// its public iteration; `None` when the file doesn't open with its own cross-reference (no
+/// rebuild) or an object on that path doesn't resolve to those shapes.
+fn jpdf(data: &[u8]) -> Option<(Reading, Tolerances, Vec<Tolerance>)> {
+    let doc = XrefDocument::parse(data, &Limits::default()).ok()?;
+    let Object::String(six) = (*doc.resolve(obj(6)).ok()?).clone() else {
+        return None;
+    };
+    let root = doc.trailer().get(b"Root")?.as_ref()?;
+    let catalog = doc.resolve(root).ok()?;
+    let tree = doc
+        .resolve(catalog.as_dict()?.get(b"Pages")?.as_ref()?)
+        .ok()?;
+    let kids = tree.as_dict()?.get(b"Kids")?.as_array()?;
+    let pages = kids
+        .iter()
+        .map(|kid| {
+            let kid = kid.as_ref()?;
+            let page = doc.resolve(kid).ok()?;
+            let dict = page.as_dict()?;
+            (dict.get(b"Type").and_then(Object::as_name) == Some(b"Page")).then_some(())?;
+            Some((kid.num, reals(dict.get(b"MediaBox")?.as_array()?)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
     let recovery = doc.recovery();
     recovery.rebuild().is_none().then_some(())?;
-    Some(((six, page, media), recovery.tolerances().iter().collect()))
+    let kinds = recovery.tolerances();
+    Some(((six, pages), kinds, kinds.iter().collect()))
 }
 
 /// The table's rows, after its version line and header, as cells.
@@ -252,19 +274,20 @@ fn jpdf_reads_every_object_stream_type_as_the_engines_do() {
         } else {
             vec![Tolerance::ObjStmType]
         };
+        let set = Tolerances::of(&kinds);
         match &expected {
             Some(reading) => {
                 agreed_rows += 1;
-                let got = jpdf(&data, reading.1);
-                assert_eq!(got, Some((reading.clone(), kinds)), "{type_text}");
+                let got = jpdf(&data);
+                assert_eq!(got, Some((reading.clone(), set, kinds)), "{type_text}");
             }
             // A split row: jpdf refuses the file or one of the two objects.
-            None => assert_eq!(jpdf(&data, 3), None, "{type_text}"),
+            None => assert_eq!(jpdf(&data), None, "{type_text}"),
         }
         // The measurement as the spec states it.
         assert_eq!(
             expected,
-            Some((b"in".to_vec(), 3, vec![0.0, 0.0, 13.0, 17.0])),
+            Some((b"in".to_vec(), vec![(3, vec![0.0, 0.0, 13.0, 17.0])])),
             "{type_text}: agreed, with the page and its box"
         );
         assert_eq!((mutool_warn, pdfinfo_warn), ("-", "-"), "{type_text}");
