@@ -81,8 +81,10 @@ its resumable form in ADR 0045 (points 6 to 9) and ADR 0052 (Requirements on fut
    indirect `/Length`) that finds the in-use entry not holding its object marks the view as
    having missed an entry (`XrefDocument::missed_entry`); the read answers its `Malformed`
    error as before. An entry doesn't hold its object when its offset is inside
-   an object read before (`indirect objects overlap`: by §7.3.10 objects don't overlap, so the
-   bytes there aren't read), when the header there fails to lex, or when it isn't `N G obj`
+   an object or section the job read before (`indirect objects overlap`: by §7.3.10 objects
+   don't overlap, so the bytes there aren't read; found only by an outer read's overlap check,
+   specs/core/resolve-cache.md item 5, so since #1240 an indirect `/Length` read there is no
+   miss), when the header there fails to lex, or when it isn't `N G obj`
    with the entry's number and generation (`object header does not match xref`), an offset at
    or past the end of the file included. Such an entry stays in use (past `u32`, kept as
    `u32::MAX`), where #78 read it as free (`OffsetPastEnd`, removed; ADR 0021 point 7). A

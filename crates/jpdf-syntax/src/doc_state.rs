@@ -54,6 +54,12 @@ pub(crate) struct LexBudget {
     /// the tally or of `DocState`'s undo: every frame is popped by the read that pushed it,
     /// whatever its result, so none is left when a restore runs.
     frames: RefCell<Vec<Frame>>,
+    /// The span events the outer read in progress appended so far, in order, its dependencies'
+    /// and its replays' included (ADR 0046 point 6; specs/core/resolve-cache.md item 5): the
+    /// outer read checks them against the sections and the tally's spans when it ends. A read
+    /// that fails takes back the ones it appended, so the list is empty outside every outer
+    /// read. Not part of the tally or of `DocState`'s undo, for the same reason as `frames`.
+    unchecked: RefCell<Vec<(usize, usize)>>,
 }
 
 /// One event of a job's trace that a production appends to its record (ADR 0046 point 3), as a
@@ -74,8 +80,8 @@ pub(crate) enum Event {
     Mark,
     /// The kinds put back to the mark of this number ([`LexBudget::take_back`]).
     TakeBack(u32),
-    /// An object's byte span, `start..end`. Recorded, not replayed: overlap is checked as
-    /// before ADR 0046 (task 2 part 4 checks it on outer reads).
+    /// An object's byte span, `start..end`. Checked by no production: the outer read that
+    /// appended it checks it when it ends (ADR 0046 point 6; [`LexBudget::span`]).
     Span(usize, usize),
     /// A value read through `read(key)` ([`crate::XrefDocument`]'s value path): an object or an
     /// object stream's table.
@@ -221,7 +227,8 @@ pub(crate) struct Mark {
 
 /// The per-job counters and tolerance kinds of the job in progress (ADR 0046 points 3 and 9
 /// (b); specs/core/job-tally.md), and the values it admitted (point 5;
-/// specs/core/resolve-cache.md item 3). Zero when the budget is built, at the start of the read
+/// specs/core/resolve-cache.md item 3), and the spans its outer reads checked (point 6; item
+/// 5). Zero when the budget is built, at the start of the read
 /// that opens the document (its first job's start), and at every later [`DocState::begin`] of
 /// another job; commit points don't reset it. Outside any job (no operation begun since the
 /// last `end`) it keeps counting from where the last job left it, as the per-document budget
@@ -243,6 +250,12 @@ struct Tally {
     order: RefCell<Vec<(Key, u64)>>,
     /// Their retained costs, added up.
     admitted_total: Cell<u64>,
+    /// Byte spans (start → end) of the objects the job's outer reads parsed or replayed and
+    /// checked (ADR 0046 point 6): objects in a well-formed file never overlap (ISO 32000-2
+    /// §7.3.10, §7.5.3); hostile files overlap them so that many references re-parse the same
+    /// expensive bytes. Rejecting overlap within a job keeps its object parsing to about one
+    /// pass over the file. Logged as `DocState`'s maps are.
+    spans: RefCell<BTreeMap<usize, usize>>,
 }
 
 impl Tally {
@@ -254,6 +267,7 @@ impl Tally {
             admitted: RefCell::new(BTreeMap::new()),
             order: RefCell::new(Vec::new()),
             admitted_total: Cell::new(0),
+            spans: RefCell::new(BTreeMap::new()),
         }
     }
 }
@@ -266,7 +280,38 @@ impl LexBudget {
             max_objects: limits.max_objects_per_job,
             cancel: Cancel::never(),
             frames: RefCell::new(Vec::new()),
+            unchecked: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Whether a production or a replay is in progress: a `read(key)` made now is not an outer
+    /// read (ADR 0046 point 6).
+    pub(crate) fn in_production(&self) -> bool {
+        !self.frames.borrow().is_empty()
+    }
+
+    /// Appends the span event `start..end` (ADR 0046 point 3): to the innermost production's
+    /// record, and to the spans the outer read in progress checks when it ends
+    /// ([`Self::take_unchecked`]). A refused charge for either is returned.
+    pub(crate) fn span(&self, start: usize, end: usize) -> Result<(), SyntaxError> {
+        self.record(Event::Span(start, end));
+        self.refused()?;
+        mem::push(&mut self.unchecked.borrow_mut(), (start, end))
+    }
+
+    /// Span events appended so far in the outer read in progress.
+    pub(crate) fn unchecked(&self) -> usize {
+        self.unchecked.borrow().len()
+    }
+
+    /// Takes back the span events after the first `since`: a read that fails.
+    pub(crate) fn truncate_unchecked(&self, since: usize) {
+        self.unchecked.borrow_mut().truncate(since);
+    }
+
+    /// The outer read's span events, in order, leaving none.
+    pub(crate) fn take_unchecked(&self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.unchecked.borrow_mut())
     }
 
     /// The signal every later check reads.
@@ -568,11 +613,10 @@ impl UndoLog {
 #[derive(Debug)]
 pub(crate) struct DocState {
     budget: LexBudget,
-    /// Byte spans (start → end) of xref sections and indirect objects parsed so far. Objects in a well-formed
-    /// file never overlap (ISO 32000-2 §7.3.10, §7.5.3); hostile files overlap them so that
-    /// many references re-parse the same expensive bytes. Rejecting overlap keeps total object
-    /// parsing to about one pass over the file.
-    spans: RefCell<BTreeMap<usize, usize>>,
+    /// Byte spans (start → end) of the cross-reference sections and trailers `open` read, fixed
+    /// when the view is built (empty for a rebuilt view): every outer read's spans are checked
+    /// against them as against the tally's (ADR 0046 point 6).
+    sections: BTreeMap<usize, usize>,
     /// Values read so far, objects and object streams' tables, each with its record, so a
     /// shared object (a resource dictionary every page points to) is parsed once instead of once
     /// per reference (specs/core/resolve-cache.md). Beside `kept` it holds at most
@@ -655,12 +699,12 @@ impl DocState {
     /// view built during one, [`Self::rebuilt`]), whose commit point is this state.
     pub(crate) fn new(
         budget: LexBudget,
-        spans: BTreeMap<usize, usize>,
+        sections: BTreeMap<usize, usize>,
         op: Option<Operation>,
     ) -> Self {
         let state = Self {
             budget,
-            spans: RefCell::new(spans),
+            sections,
             cache: ValueCache::default(),
             kept: Cell::new(0),
             missed: Cell::new(false),
@@ -686,8 +730,10 @@ impl DocState {
 
     /// What a new view built from this state keeps (the rebuild, ADR 0045 point 6): the budget
     /// with every charge made so far and the kinds noted, and the operation in progress.
-    /// Everything else is dropped, the job's admitted values with the cache (ADR 0046 point 5).
+    /// Everything else is dropped, the job's admitted values with the cache and the tally's
+    /// spans (ADR 0046 point 5).
     pub(crate) fn rebuilt(mut self) -> (LexBudget, Option<Operation>) {
+        self.budget.tally.spans.get_mut().clear();
         self.budget.tally.admitted.get_mut().clear();
         self.budget.tally.order.get_mut().clear();
         self.budget.tally.admitted_total.set(0);
@@ -772,7 +818,7 @@ impl DocState {
         }
         self.set_counters(self.at.get());
         let log = std::mem::replace(&mut *self.log.borrow_mut(), UndoLog::EMPTY);
-        let spans = undo(&mut self.spans.borrow_mut(), log.spans);
+        let spans = undo(&mut self.budget.tally.spans.borrow_mut(), log.spans);
         let admitted = undo(&mut self.budget.tally.admitted.borrow_mut(), log.admitted);
         spans.and(admitted)
     }
@@ -818,17 +864,23 @@ impl DocState {
         self.budget.set_cancel(cancel);
     }
 
+    /// The tally's spans: the objects the job's outer reads checked (ADR 0046 point 6).
     pub(crate) fn spans(&self) -> Ref<'_, BTreeMap<usize, usize>> {
-        self.spans.borrow()
+        self.budget.tally.spans.borrow()
     }
 
-    /// Records the span `start..end`, logged; the span the key held before, if any.
+    /// The spans of the sections and trailers `open` read.
+    pub(crate) fn sections(&self) -> &BTreeMap<usize, usize> {
+        &self.sections
+    }
+
+    /// Records the span `start..end` in the tally, logged; the span the key held before, if any.
     pub(crate) fn insert_span(
         &self,
         start: usize,
         end: usize,
     ) -> Result<Option<usize>, SyntaxError> {
-        let mut spans = self.spans.borrow_mut();
+        let mut spans = self.budget.tally.spans.borrow_mut();
         if self.op.is_some() {
             log_first(&mut self.log.borrow_mut().spans, &spans, start)?;
         }
@@ -838,7 +890,7 @@ impl DocState {
     /// Takes back the span at `start` that the same call's [`Self::insert_span`] added to an
     /// absent key, which logged the key first: nothing more is logged.
     pub(crate) fn take_back_span(&self, start: usize) {
-        self.spans.borrow_mut().remove(&start);
+        self.budget.tally.spans.borrow_mut().remove(&start);
     }
 
     /// The entry cached as `key`, with no change of recency (a peek).

@@ -16,7 +16,8 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
 1. **What it holds.** `DocState` (in `doc_state.rs`, its fields private to that module) holds
    every `Cell` and `RefCell` the reader had: the lexing budget (`LexBudget`, moved there from
    `lexer.rs`: bytes lexed `used`, objects built `objects`, tolerances `noted`), and from
-   `XrefDocument` the spans, the value cache (objects and object-stream tables, one map keyed
+   `XrefDocument` the spans (the tally's since #1240, specs/core/resolve-cache.md item 5,
+   beside the sections' spans `open` fixed), the value cache (objects and object-stream tables, one map keyed
    by `Key` since #1238; since #1239 a `ValueCache` of `value_cache.rs`, which is not in the
    undo log, specs/core/resolve-cache.md item 8), the non-evictable retained charges (`kept`),
    the missed-entry flag and the object-stream load flag. `XrefDocument` keeps one field, `state`,
@@ -42,8 +43,8 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
 4. **No operation in progress.** Writes are not logged, nothing more is charged, and
    `restore`, `commit` and `cancel` do nothing. Every read today runs without one, so reads,
    their results and their charges are as before this part.
-5. **Writes.** Each map write goes through one method that logs first: `insert_span` (a
-   resolve's `finish`, a compressed resolve's object-stream span and a replayed span event),
+5. **Writes.** Each map write goes through one method that logs first: `insert_span` (an
+   outer read's overlap check, specs/core/resolve-cache.md item 5),
    `admit` (a miss's and a hit's admission). The cache's writes (`cache_admitted`, `keep`'s
    eviction) are not logged (ADR 0046 point 9 (c)). The
    removals take back inserts made after the commit point, which those inserts logged first,

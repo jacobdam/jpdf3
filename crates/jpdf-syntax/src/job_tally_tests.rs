@@ -21,8 +21,8 @@ fn limits(bytes: usize, objects: usize) -> Limits {
     }
 }
 
-/// `begin` of another job sets bytes lexed, objects built and the tolerance kinds noted to zero,
-/// and keeps the spans, the cache, `retained`, both flags (the missed-entry flag set by a read
+/// `begin` of another job sets bytes lexed, objects built, the tolerance kinds noted and the
+/// spans to zero (ADR 0046 points 3 and 6), and keeps the cache, `retained`, both flags (the missed-entry flag set by a read
 /// that missed) and the view's own tolerances.
 #[test]
 fn begin_sets_the_tally_to_zero_and_keeps_the_rest() {
@@ -40,7 +40,7 @@ fn begin_sets_the_tally_to_zero_and_keeps_the_rest() {
     let after = seen(&doc);
     assert_eq!((after.used, after.objects), (0, 0));
     assert_eq!(after.recovery.tolerances(), Tolerances::NONE);
-    assert_eq!(after.spans, before.spans);
+    assert!(after.spans.is_empty() && !before.spans.is_empty());
     assert_eq!(
         (
             after.kept,

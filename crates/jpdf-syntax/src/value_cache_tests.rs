@@ -181,13 +181,13 @@ fn a_hit_whose_table_produced_again_evicts_its_entry() {
 }
 
 /// A restore leaves the cache as it is (ADR 0046 point 9 (c)), so a rerun finds cached what the
-/// stopped run read; the replay of its span is checked as its production's check was, so the
-/// rerun's result is a fresh run's. Object 2 lies inside object 1's string: read 2, restore,
-/// then read 1 and 2: 2 replays its span, which overlaps 1's, as the fresh read of 1 then 2
-/// does. The failed read leaves 2 cached and evictable, and its lookup made it the most recently
-/// used: after 3, which the stopped run read after it.
+/// stopped run read; the restore took its span out of the tally, so the rerun's result is a
+/// fresh run's. Object 2 lies inside object 1's string: read 2, restore, then read 1 and 2: 2's
+/// offset lies inside 1's span, so its outer read is refused before its replay (#1240), as the
+/// fresh read of 1 then 2 is. The failed read leaves 2 cached and evictable, and its lookup made
+/// it the most recently used: after 3, which the stopped run read after it.
 #[test]
-fn a_replayed_span_is_checked_as_its_production_was() {
+fn a_rerun_after_a_restore_reads_as_a_fresh_run() {
     let mut out = b"%PDF-1.7\n".to_vec();
     let one = out.len();
     out.extend(b"1 0 obj\n(");

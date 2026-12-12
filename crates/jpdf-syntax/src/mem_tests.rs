@@ -457,10 +457,12 @@ fn every_allocation_site_is_a_charge() {
         4 + 1 + 1 + 2 + (4 + 4 + 2) + 1 + 2 * 2 + (1 + 2) + 1,
         "open"
     );
-    // Name `A`, string `b`, 1 entry; the object's span; its `Arc`; its cache entry. Then its
-    // record (specs/core/resolve-cache.md item 2): the production's frame, one charge per
-    // event (each adds one, none is taken out), the exact copy (sized and extended), the
-    // entry's `Arc`, and the admission (its place in the admission order, then the set).
+    // Name `A`, string `b`, 1 entry; the span event in the outer read's list of spans to
+    // check; its `Arc`; its cache entry. Then its record (specs/core/resolve-cache.md item 2):
+    // the production's frame, one charge per event (each adds one, none is taken out), the
+    // exact copy (sized and extended), the entry's `Arc`, and the admission (its place in the
+    // admission order, then the set). Then the outer read's overlap check (item 5): its list of
+    // the spans it added, and the span in the tally.
     let (_, n) = charges_of(|| doc.resolve(obj(1)).unwrap());
     let record = doc.state().cached(obj(1)).unwrap().record().clone();
     assert_eq!(
@@ -476,7 +478,7 @@ fn every_allocation_site_is_a_charge() {
     );
     assert_eq!(
         n,
-        6 + 1 + record.events().len() + 2 + 1 + (1 + 1),
+        6 + 1 + record.events().len() + 2 + 1 + (1 + 1) + 2,
         "resolve"
     );
     assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 0, "cached");
@@ -749,8 +751,9 @@ fn a_retry_pays_the_per_document_budgets_again() {
         let twin = XrefDocument::parse(&data, &limits).unwrap();
         gauge.set_room(usize::MAX);
         assert_eq!(twin.resolve(obj(1)).as_deref(), Ok(&Object::Bool(true)));
-        // The resolve's last read is its cache entry's admission.
-        let last = gauge.reads().saturating_sub(1);
+        // The resolve's last two reads are its overlap check's (its list of the spans it
+        // added, the span in the tally); the one before is its cache entry's admission.
+        let last = gauge.reads().saturating_sub(3);
         let doc = XrefDocument::parse(&data, &limits).unwrap();
         gauge.refuse_only(last);
         assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY), "limit {max}");
@@ -772,6 +775,41 @@ fn a_retry_pays_the_per_document_budgets_again() {
             "cached on the retry, limit {max}"
         );
     }
+}
+
+/// A resolve refused at its admission, after its production appended its span event, takes the
+/// event back (specs/core/resolve-cache.md item 5): object 1 is a string holding object 2, so
+/// after 1's refused resolve, 2 reads as on a fresh document, and 1 then overlaps it.
+#[test]
+fn a_refused_resolve_leaves_no_span_to_check() {
+    let gauge = fake();
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let one = data.len();
+    data.extend(b"1 0 obj (x ");
+    let two = data.len();
+    data.extend(b"2 0 obj 3 endobj y)\nendobj\n");
+    let xref_at = data.len();
+    data.extend(b"xref\n0 3\n0000000000 65535 f\r\n");
+    data.extend(format!("{one:010} 00000 n\r\n{two:010} 00000 n\r\n").as_bytes());
+    data.extend(format!("trailer\n<< /Size 3 >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    gauge.set_room(usize::MAX);
+    let twin = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    gauge.set_room(usize::MAX);
+    twin.resolve(obj(1)).unwrap();
+    // As in `a_retry_pays_the_per_document_budgets_again`: the admission's read.
+    let admission = gauge.reads().saturating_sub(3);
+    let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    gauge.refuse_only(admission);
+    assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY));
+    gauge.set_room(usize::MAX);
+    assert_eq!(doc.resolve(obj(2)).as_deref(), Ok(&Object::Integer(3)));
+    assert_eq!(
+        doc.resolve(obj(1)).map(|_| ()),
+        Err(SyntaxError::Malformed {
+            what: "indirect objects overlap",
+            offset: one,
+        })
+    );
 }
 
 /// The refused resolve's lexed bytes count against the lexing budget at its exact boundary
@@ -918,21 +956,23 @@ fn the_encrypted_open_propagates_a_refusal() {
 
 /// The gauge reads the encrypted open adds to the plain open of the same file, as measured:
 /// for the indirect dictionary its resolve (the lexing budget's checks, the token after the
-/// value that tells a stream, the `Arc`, the span, its record (the frame, the event buffer's growth and
-/// its exact copy), the cache entry's `Arc`, the cache entry and its admission, in the order and
-/// the set) and the exempt set; for
+/// value that tells a stream, the `Arc`, the span event, its record (the frame, the event buffer's
+/// growth and its exact copy), the cache entry's `Arc`, the cache entry and its admission, in
+/// the order and the set, and the overlap check's list and the span in the tally) and the
+/// exempt set; for
 /// the direct one its `Arc` and the exempt set (a checkpoint and an insert per reference).
 /// Removing the direct `Arc`'s charge or the walk's checkpoint changes them.
-const EXTRA_INDIRECT: usize = 147;
+const EXTRA_INDIRECT: usize = 149;
 const EXTRA_DIRECT: usize = 6;
 
 /// #576: a compressed resolve (the object stream's read, its offset table, the object
 /// and its cache entry) passes every refused charge through as the memory limit: each gauge
 /// read of the resolve refused in turn, alone, ends it there with the memory error, and leaves
-/// no span recorded and nothing admitted (specs/core/syntax-memory.md item 5). The object is
-/// not cached; the table, a value of its own read through `read(key)`, stays cached when the
-/// refusal comes after its entry (specs/core/resolve-cache.md item 1), and the retained bytes
-/// are its entry's cost then, else 0. Both cases occur.
+/// no span recorded and nothing admitted (specs/core/syntax-memory.md item 5). The table, a
+/// value of its own read through `read(key)`, stays cached when the refusal comes after its
+/// entry (specs/core/resolve-cache.md item 1), and so does the object when the refusal is in
+/// the outer read's overlap check, after the object's entry (item 5): the retained bytes are
+/// the costs of the entries cached, none admitted. Each case occurs.
 #[test]
 fn the_compressed_resolve_propagates_a_refusal() {
     let gauge = fake();
@@ -949,7 +989,7 @@ fn the_compressed_resolve_propagates_a_refusal() {
     doc.resolve(four).expect("resolves");
     let total = gauge.reads();
     drop(doc);
-    let mut kept = [false, false];
+    let mut kept = [false, false, false];
     assert!(
         total > opened.saturating_add(5),
         "{opened} then {total} reads"
@@ -968,20 +1008,25 @@ fn the_compressed_resolve_propagates_a_refusal() {
             "ended at read {k} of {opened}..{total}"
         );
         let table = doc.objstm_cost(1);
+        let object = doc.state().cached(four).map(|c| c.cost());
         assert_eq!(
             (doc.retained_bytes(), doc.read_state().1),
-            (table.unwrap_or(0), spans),
+            (table.unwrap_or(0) + object.unwrap_or(0), spans),
             "read {k} refused"
         );
         assert!(
-            !doc.is_cached(four) && doc.state().admitted_total() == 0,
+            !doc.state().is_admitted(four) && doc.state().admitted_total() == 0,
             "{k}"
         );
-        kept[usize::from(table.is_some())] = true;
+        // The object is cached exactly when the refusal is one of the overlap check's two
+        // reads (its list of spans added, the span in the tally), the resolve's last two.
+        assert_eq!(object.is_some(), k >= total.saturating_sub(2), "{k}");
+        assert!(object.is_none() || table.is_some(), "{k}");
+        kept[usize::from(table.is_some()) + usize::from(object.is_some())] = true;
     }
     assert_eq!(
         kept,
-        [true, true],
-        "refusals before and after the table's entry"
+        [true, true, true],
+        "refusals before the table's entry, after it, and in the overlap check"
     );
 }
