@@ -425,7 +425,10 @@ impl XrefDocument {
 
     /// The scan's view with `cause` set ([`Self::rebuild`]), or the store back when the scan
     /// finds no root. `op` is the operation in progress, which goes on in the new view with its state
-    /// as a commit point (ADR 0045 point 6: the decision to rebuild is one).
+    /// as a commit point (ADR 0045 point 6: the decision to rebuild is one). The scan runs over
+    /// that state, which holds its continuation and makes its commit points
+    /// (specs/core/rebuild.md item 7); the scan's end is one more, after the kinds its lexer
+    /// noted are dropped.
     fn rebuilt_by_scan(
         bytes: FileBytes,
         limits: &Limits,
@@ -433,12 +436,15 @@ impl XrefDocument {
         cause: RebuildCause,
         op: Option<Operation>,
     ) -> Result<Result<Self, FileBytes>, ReadFailure> {
-        let view = match scan::scan(Input::from(&bytes), limits, &budget) {
+        let state = DocState::new(budget, BTreeMap::new(), op);
+        scan::ScanState::start(&state, limits);
+        let view = match scan::scan(Input::from(&bytes), limits, &state) {
             Ok(Some(view)) => view,
             Ok(None) => return Ok(Err(bytes)),
             Err(e) => return Err(ReadFailure::new(e, bytes)),
         };
-        budget.restore(Tolerances::NONE);
+        state.budget().restore(Tolerances::NONE);
+        state.commit();
         Ok(Ok(Self {
             bytes,
             limits: limits.clone(),
@@ -446,7 +452,7 @@ impl XrefDocument {
             trailer: view.trailer,
             tolerances: view.tolerances,
             rebuilt: Some(cause),
-            state: DocState::new(budget, BTreeMap::new(), op),
+            state,
             decryptor: None,
             encrypted: false,
         }))

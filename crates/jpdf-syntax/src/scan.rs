@@ -4,20 +4,28 @@
 //! Spec: specs/core/rebuild.md.
 
 use crate::Limits;
+use crate::doc_state::DocState;
 use crate::error::{SyntaxError, malformed};
+use crate::file_bytes::CHUNK;
 use crate::input::Input;
-use crate::lexer::{LexBudget, ParseError, Parser, Resume, Token, is_regular, is_whitespace};
+use crate::lexer::{
+    LexBudget, ParseError, Parser, Resume, Search, Token, is_regular, is_whitespace,
+};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::recovery::{Tolerance, Tolerances};
 use crate::stream;
 use crate::xref::{Entry, newest_per_number, root_is_ref};
 
-/// The look-back before `obj` steps over any run of white space, between the generation and
-/// `obj` and between the number and the generation (specs/core/rebuild.md item 2): it stops at
-/// the first byte that is neither, at the latest at the previous keyword the search found, so
-/// no byte is looked back over twice (S1.7).
-const MAX_SPACE: usize = usize::MAX;
+/// The look-back before `obj` steps over a run of white space of at most this many bytes,
+/// between the generation and `obj` and between the number and the generation
+/// (specs/core/rebuild.md item 2): it stops at the first byte that is neither, at the latest at
+/// the previous keyword the search found, so no byte is looked back over twice (S1.7). A longer
+/// run heads nothing. One batch (ADR 0052 Requirements on future callers point 1): the bytes
+/// the forward search passed between values are never read again in one step past two
+/// batches, so an `obj` after a long run of white space adds at most about 2 MiB to its
+/// segment (PR #1471 S1.1, S2.1).
+const MAX_SPACE: usize = BATCH_BYTES;
 /// The longest run of digits the look-back reads for the number and for the generation: an
 /// object number fits in 10 digits (`u32`), a generation in 5, leading zeros allowed up to 10.
 const MAX_DIGITS: usize = 10;
@@ -30,6 +38,18 @@ const OBJ: &[u8] = b"obj";
 const TRAILER: &[u8] = b"trailer";
 /// A comment outside any object: the rest of its line is not searched (S1.4).
 const COMMENT: &[u8] = b"%";
+/// The end of a comment's line (ISO 32000-2 §7.2.4).
+const LINE_END: [&[u8]; 2] = [b"\n", b"\r"];
+
+/// The window of a `NeedData` of the scan: it names the chunks not held among this many from
+/// the first its read needs on, besides every chunk the read named (ADR 0045 point 8's batch;
+/// ADR 0052 task 2 adds the cap term).
+pub(crate) const REBUILD_BATCH: usize = 16;
+/// The scan's batch in bytes: while it passes bytes between values (a comment's line, white
+/// space, junk), it makes a commit point at every multiple of this offset it reaches (ADR 0052
+/// Requirements on future callers point 1). The offsets are fixed, so a starved run makes the
+/// same commit points as the run with every chunk held (ADR 0045 point 7).
+pub(crate) const BATCH_BYTES: usize = REBUILD_BATCH * CHUNK;
 
 /// The view the scan built: one in-use entry per number (the last definition in file order)
 /// and a trailer holding `/Root` alone.
@@ -42,7 +62,7 @@ pub(crate) struct Rebuilt {
 }
 
 /// A definition whose value is a dictionary that could be the document's root.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Mark {
     num: u32,
     generation: u16,
@@ -58,6 +78,7 @@ struct Mark {
 /// The `/Root` references of the newest `cap` trailers found, in a ring: a push past `cap`
 /// overwrites the oldest (ADR 0021 point 4). Every trailer dictionary takes a slot, `None`
 /// when it names no root, so a newer trailer without `/Root` still drops the oldest (S1.6).
+#[derive(Debug)]
 struct Roots {
     refs: Vec<Option<ObjRef>>,
     /// The slot the next push overwrites once the ring is full: the oldest.
@@ -101,7 +122,7 @@ impl Roots {
 /// scan's view, ADR 0021 point 3; S1.5). A trailer here is a `trailer` dictionary or a
 /// cross-reference stream's dictionary. Each entry is the one `Dict::get` reads (P22: a
 /// repeated key's last entry, none when that is null; #976), as in the chain read.
-#[derive(Default)]
+#[derive(Debug, Default, Clone)]
 struct Encryption {
     /// The newest trailer's `/Root`, as `Dict::get` reads it, is a reference.
     newest_root_is_ref: bool,
@@ -151,6 +172,7 @@ enum Value {
 }
 
 /// The scan's position rules (specs/core/rebuild.md item 3).
+#[derive(Debug, Clone)]
 struct Cursor {
     /// Where the next keyword search starts: after a parse, the furthest point it reached,
     /// look-aheads included (`Lexer::reach`), so nothing it lexed is searched again.
@@ -189,61 +211,129 @@ impl Cursor {
     }
 }
 
-/// Scans `data` from its first byte (ADR 0021 point 4; specs/core/rebuild.md). Every byte it
-/// searches or lexes is charged to `budget`, which the chain read has already drawn from; every
+/// The scan's continuation (ADR 0045 point 6): every value it holds from one commit point to
+/// the next. It lives in `DocState` ([`DocState::scan_state`]) and is written only at a commit
+/// point, right before [`DocState::commit`], so a run that ends in `NeedData` leaves it as the
+/// last commit point did and a rerun goes on from there.
+#[derive(Debug)]
+pub(crate) struct ScanState {
+    /// The definitions found, in file order.
+    entries: Vec<Entry>,
+    /// The definitions that could be the root.
+    marks: Vec<Mark>,
+    roots: Roots,
+    cur: Cursor,
+    /// The search is inside a comment's line: from `cur.search` it looks for the line's end,
+    /// and moves `floor` there when it finds it (specs/core/rebuild.md item 2).
+    in_comment: bool,
+}
+
+impl ScanState {
+    fn new(limits: &Limits) -> Self {
+        Self {
+            entries: Vec::new(),
+            marks: Vec::new(),
+            roots: Roots::new(limits.max_xref_sections),
+            cur: Cursor {
+                search: 0,
+                floor: 0,
+                no_endstream_from: None,
+                encryption: Encryption::default(),
+            },
+            in_comment: false,
+        }
+    }
+
+    /// Puts a new continuation, at the file's first byte, in `state`: part of the decision to
+    /// rebuild (ADR 0045 point 6), made before the scan's first read, so a run that ends in
+    /// `NeedData` before its first commit point finds it as the decision left it.
+    pub(crate) fn start(state: &DocState, limits: &Limits) {
+        *state.scan_state() = Some(Self::new(limits));
+    }
+
+    /// Where the search goes on, and whether it is inside a comment's line (tests).
+    #[cfg(test)]
+    pub(crate) fn position(&self) -> (usize, bool) {
+        (self.cur.search, self.in_comment)
+    }
+
+    /// The floor: no byte before the one ahead of it is read again (tests; specs/core/rebuild.md
+    /// items 2 and 3: the look-back stops at it, the byte before a header or `trailer` is at
+    /// most one before it).
+    #[cfg(test)]
+    pub(crate) fn floor(&self) -> usize {
+        self.cur.floor
+    }
+
+    /// A commit point (ADR 0045 point 6): the cursor and the comment flag become `cur` and
+    /// `in_comment`, then `state` commits, so the continuation and every counter agree.
+    fn commit(&mut self, state: &DocState, cur: Cursor, in_comment: bool) {
+        self.cur = cur;
+        self.in_comment = in_comment;
+        state.commit();
+    }
+}
+
+/// The first offset after `at` where the scan's batch ends: the next multiple of
+/// [`BATCH_BYTES`].
+fn batch_end(at: usize) -> usize {
+    at.checked_div(BATCH_BYTES)
+        .unwrap_or_default()
+        .saturating_add(1)
+        .saturating_mul(BATCH_BYTES)
+}
+
+/// Scans `data` from its first byte (ADR 0021 point 4; specs/core/rebuild.md), or from the
+/// continuation `state` holds (ADR 0045 point 6; [`ScanState::start`] puts the first one there,
+/// at the decision to rebuild). A state with no continuation has no scan in progress: the
+/// answer is `None`, as for a file with no root, and nothing is read. Every byte it searches or
+/// lexes is charged to `state`'s budget, which the chain read has already drawn from; every
 /// definition it records counts against `max_xref_entries`, every object it builds against
-/// `max_objects_per_job`. `None`: no `/Root` was found, so the file can't be repaired.
-/// A limit or unsupported error is final; a `Malformed` object or trailer is stepped over.
+/// `max_objects_per_job`.
+/// `None`: no `/Root` was found, so the file can't be repaired. A limit or unsupported error
+/// is final; a `Malformed` object or trailer is stepped over.
+///
+/// It makes a commit point after each step: a value, a trailer, an `obj` that heads nothing,
+/// a comment's start and end, and each batch end it reaches while it searches. A `NeedData`
+/// leaves the continuation at the last one and names the chunks not held among the
+/// [`REBUILD_BATCH`] from its read's first on, besides those the read named
+/// ([`Input::forward`]). Once it answers anything else the
+/// continuation is gone.
 pub(crate) fn scan(
     data: Input<'_>,
     limits: &Limits,
-    budget: &LexBudget,
+    state: &DocState,
 ) -> Result<Option<Rebuilt>, SyntaxError> {
-    let mut entries: Vec<Entry> = Vec::new();
-    let mut marks: Vec<Mark> = Vec::new();
-    let mut roots = Roots::new(limits.max_xref_sections);
-    let mut cur = Cursor {
-        search: 0,
-        floor: 0,
-        no_endstream_from: None,
-        encryption: Encryption::default(),
-    };
-    loop {
-        let mut finder = Parser::new(data, cur.search, limits, budget);
-        let Some((at, which)) = finder.lexer.find_first_of(&[OBJ, TRAILER, COMMENT])? else {
-            break;
+    let searched = {
+        let mut slot = state.scan_state();
+        let Some(st) = slot.as_mut() else {
+            return Ok(None);
         };
-        let keyword_end = finder.lexer.pos();
-        cur.search = keyword_end;
-        if which == 2 {
-            // ISO 32000-2 §7.2.4: a comment runs to the end of its line. Its `obj` and
-            // `trailer` are not keywords, and no header starts inside it (S1.4).
-            if finder.lexer.find_first_of(&[b"\n", b"\r"])?.is_none() {
-                break;
-            }
-            cur.search = finder.lexer.pos();
-            cur.floor = cur.floor.max(cur.search);
-            continue;
-        }
-        if which == 0 {
-            let found = definition(data, limits, budget, at, &mut cur)?;
-            if let Some((num, generation, start, value)) = found {
-                if entries.len() >= limits.max_xref_entries {
-                    return Err(SyntaxError::LimitExceeded("cross-reference entries"));
-                }
-                let offset =
-                    u32::try_from(start).map_err(|_| malformed("offset too large", start))?;
-                mem::push(&mut entries, Entry::in_use(num, offset, generation))?;
-                if let Value::Dict(d) = &value
-                    && let Some(mark) = mark(d, num, generation, offset)
-                {
-                    mem::push(&mut marks, mark)?;
-                }
-            }
-        } else if let Some(root) = trailer(data, limits, budget, at, keyword_end, &mut cur)? {
-            roots.push(root)?;
-        }
+        search(data, limits, state, st)
+    };
+    if let Err(e) = searched {
+        let e = match e {
+            SyntaxError::NeedData(need) => match data.forward(&need, REBUILD_BATCH) {
+                Ok(batch) => return Err(SyntaxError::NeedData(batch)),
+                // A refused batch (`LimitExceeded("memory")`) is final, as any other error.
+                Err(refused) => refused,
+            },
+            e => e,
+        };
+        *state.scan_state() = None;
+        return Err(e);
     }
+    let Some(ScanState {
+        mut entries,
+        marks,
+        roots,
+        cur,
+        ..
+    }) = state.scan_state().take()
+    else {
+        return Ok(None);
+    };
+    let budget = state.budget();
     let tolerances = cur.encryption.check()?;
     // Every `Ok` comes after a check of every byte charged (ADR 0021 point 4): the last search
     // checked, and so does this.
@@ -263,6 +353,77 @@ pub(crate) fn scan(
         trailer: Dict(trailer),
         tolerances,
     }))
+}
+
+/// The scan's steps from the continuation `st` to the end of the file, each followed by a
+/// commit point ([`scan`]). Between commit points it writes nothing of `st`: each step works on
+/// a copy of the cursor, and adds to `st` only right before its commit point.
+fn search(
+    data: Input<'_>,
+    limits: &Limits,
+    state: &DocState,
+    st: &mut ScanState,
+) -> Result<(), SyntaxError> {
+    let budget = state.budget();
+    loop {
+        let mut cur = st.cur.clone();
+        let stop = batch_end(cur.search);
+        let mut finder = Parser::new(data, cur.search, limits, budget);
+        if st.in_comment {
+            // ISO 32000-2 §7.2.4: a comment runs to the end of its line. Its `obj` and
+            // `trailer` are not keywords, and no header starts inside it (S1.4).
+            let found = match finder.lexer.find_first_of_before(&LINE_END, stop)? {
+                Search::End => return Ok(()),
+                Search::Stopped => false,
+                Search::Found(..) => true,
+            };
+            cur.search = finder.lexer.pos();
+            if found {
+                cur.floor = cur.floor.max(cur.search);
+            }
+            st.commit(state, cur, !found);
+            continue;
+        }
+        let (at, which) = match finder
+            .lexer
+            .find_first_of_before(&[OBJ, TRAILER, COMMENT], stop)?
+        {
+            Search::End => return Ok(()),
+            Search::Stopped => {
+                cur.search = finder.lexer.pos();
+                st.commit(state, cur, false);
+                continue;
+            }
+            Search::Found(at, which) => (at, which),
+        };
+        let keyword_end = finder.lexer.pos();
+        cur.search = keyword_end;
+        if which == 2 {
+            st.commit(state, cur, true);
+            continue;
+        }
+        if which == 0 {
+            let found = definition(data, limits, budget, at, &mut cur)?;
+            if let Some((num, generation, start, value)) = found {
+                if st.entries.len() >= limits.max_xref_entries {
+                    return Err(SyntaxError::LimitExceeded("cross-reference entries"));
+                }
+                let offset =
+                    u32::try_from(start).map_err(|_| malformed("offset too large", start))?;
+                let mark = match &value {
+                    Value::Dict(d) => mark(d, num, generation, offset),
+                    Value::Other => None,
+                };
+                mem::push(&mut st.entries, Entry::in_use(num, offset, generation))?;
+                if let Some(mark) = mark {
+                    mem::push(&mut st.marks, mark)?;
+                }
+            }
+        } else if let Some(root) = trailer(data, limits, budget, at, keyword_end, &mut cur)? {
+            st.roots.push(root)?;
+        }
+        st.commit(state, cur, false);
+    }
 }
 
 /// The header and value of the object whose `obj` keyword starts at `at`: `None` when the bytes
@@ -571,7 +732,10 @@ fn fallbacks(kept: &[u32], marks: &[Mark]) -> (Option<Mark>, Option<Mark>, usize
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, fallbacks, header_start, scan};
+    use super::{MAX_SPACE, Mark, fallbacks, header_start, scan};
+    use std::collections::BTreeMap;
+
+    use crate::doc_state::DocState;
     use crate::lexer::LexBudget;
     use crate::object::{ObjRef, Object};
     use crate::{Limits, SyntaxError};
@@ -591,10 +755,11 @@ mod tests {
                 lex_budget_slack: slack,
                 ..Limits::default()
             };
-            let budget = LexBudget::new(data.len(), &limits);
+            let state = DocState::new(LexBudget::new(data.len(), &limits), BTreeMap::new(), None);
+            super::ScanState::start(&state, &limits);
             (
-                scan((&data).into(), &limits, &budget).map(|r| r.is_some()),
-                budget.used(),
+                scan((&data).into(), &limits, &state).map(|r| r.is_some()),
+                state.budget().used(),
             )
         };
         // 0, 1 and 10 bytes left after `obj`: the look-back reads one byte more (S4.2).
@@ -645,6 +810,27 @@ mod tests {
 
     /// `MAX_DIGITS` (specs/core/rebuild.md item 2): a number or generation of 10 digits is
     /// read, 11 are not (the byte before the 10 it reads is a digit, so regular).
+    /// `MAX_SPACE` (specs/core/rebuild.md item 2): a run of white space of exactly one batch
+    /// between the generation and `obj`, or between the number and the generation, still heads
+    /// a definition; one byte more heads nothing, and the look-back reads one byte past the
+    /// bound, never the rest of the run (64 MiB of spaces before a bare `obj`: 1 MiB + 1 read).
+    #[test]
+    fn the_look_back_steps_over_one_batch_of_white_space() {
+        let start = |number: &str, gap: usize, between: usize| {
+            let data = format!(" {number}{}0{}obj", " ".repeat(between), " ".repeat(gap));
+            header_start(data.as_bytes().into(), data.len() - 3, 0, usize::MAX)
+        };
+        assert_eq!(start("7", MAX_SPACE, 1).map(|h| h.0), Ok(Some(1)));
+        assert_eq!(start("7", MAX_SPACE + 1, 1).map(|h| h.0), Ok(None));
+        assert_eq!(start("7", 1, MAX_SPACE).map(|h| h.0), Ok(Some(1)));
+        assert_eq!(start("7", 1, MAX_SPACE + 1).map(|h| h.0), Ok(None));
+        let mut data = b"z".to_vec();
+        data.resize(64 * MAX_SPACE, b' ');
+        data.extend(b"obj");
+        let found = header_start(data.as_slice().into(), data.len() - 3, 0, usize::MAX);
+        assert_eq!(found, Ok((None, MAX_SPACE + 1)));
+    }
+
     #[test]
     fn the_look_back_reads_ten_digits() {
         let start = |header: &str| {
@@ -671,8 +857,9 @@ mod tests {
                 forged.len() - gap
             );
             let limits = Limits::default();
-            let budget = LexBudget::new(data.len(), &limits);
-            scan(data.as_bytes().into(), &limits, &budget)
+            let state = DocState::new(LexBudget::new(data.len(), &limits), BTreeMap::new(), None);
+            super::ScanState::start(&state, &limits);
+            scan(data.as_bytes().into(), &limits, &state)
                 .map(|r| r.and_then(|r| r.trailer.get(b"Root").and_then(Object::as_ref)))
         };
         let num = |n| {
