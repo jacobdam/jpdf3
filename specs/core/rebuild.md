@@ -116,7 +116,9 @@ its resumable form in ADR 0045 (points 6 to 9) and ADR 0052 (Requirements on fut
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves
    there, so an `obj` or `trailer` in a comment is no keyword and no header starts inside it.
    At an `obj`, it looks back for `N G`: white space, digits, white space, digits, each run at
-   least one byte, any length for white space and at most 10 bytes for digits, preceded by the
+   least one byte, at most `BATCH_BYTES` (1 MiB, item 7) for white space and at most 10 bytes
+   for digits (a longer run heads nothing; `scan::tests::
+   the_look_back_steps_over_one_batch_of_white_space`), preceded by the
    start of the file or a byte that is neither regular (§7.2.3) nor `/` (after `/` the digits
    are a name). It then lexes from that start: the tokens must be the integer `N` (a `u32`),
    the integer `G` (a `u16`) and the keyword `obj` ending where the found `obj` ends; anything
@@ -227,11 +229,11 @@ its resumable form in ADR 0045 (points 6 to 9) and ADR 0052 (Requirements on fut
    - **Batch ends** (ADR 0052 Requirements on future callers point 1). While the search passes
      bytes between values (a comment's line, white space, junk), it stops at every multiple of
      `BATCH_BYTES` = `REBUILD_BATCH` × `CHUNK` (1 MiB) and commits there, so the forward
-     search makes no top-level comment or run of junk one segment. Not yet the header
-     look-back: an `obj` after a run of white space looks back over the whole run, down to
-     `floor`, in its own step, however many batch ends the run spans (#1472, which lands before
-     the cap, #1460). The offsets are fixed, so a starved run makes the
-     same commit points as the run with every chunk held (point 7). A stop splits the search
+     search makes no top-level comment or run of junk one segment, and the header look-back
+     reads at most one batch of each of its two white-space runs (item 2), so an `obj` after a
+     long run of white space adds at most about 2 MiB to its step (#1472). The offsets are
+     fixed, so a starved run makes the same commit points as the run with every chunk held
+     (point 7). A stop splits the search
      only: a keyword that starts before it and ends after it is found, and the bytes charged in
      all are those one search charges. A commit point inside a comment's line keeps the flag;
      the rerun searches for the line's end and moves `floor` there when it finds it (item 2).

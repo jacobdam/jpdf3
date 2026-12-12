@@ -17,11 +17,15 @@ use crate::recovery::{Tolerance, Tolerances};
 use crate::stream;
 use crate::xref::{Entry, newest_per_number, root_is_ref};
 
-/// The look-back before `obj` steps over any run of white space, between the generation and
-/// `obj` and between the number and the generation (specs/core/rebuild.md item 2): it stops at
-/// the first byte that is neither, at the latest at the previous keyword the search found, so
-/// no byte is looked back over twice (S1.7).
-const MAX_SPACE: usize = usize::MAX;
+/// The look-back before `obj` steps over a run of white space of at most this many bytes,
+/// between the generation and `obj` and between the number and the generation
+/// (specs/core/rebuild.md item 2): it stops at the first byte that is neither, at the latest at
+/// the previous keyword the search found, so no byte is looked back over twice (S1.7). A longer
+/// run heads nothing. One batch (ADR 0052 Requirements on future callers point 1): the bytes
+/// the forward search passed between values are never read again in one step past two
+/// batches, so an `obj` after a long run of white space adds at most about 2 MiB to its
+/// segment (PR #1471 S1.1, S2.1).
+const MAX_SPACE: usize = BATCH_BYTES;
 /// The longest run of digits the look-back reads for the number and for the generation: an
 /// object number fits in 10 digits (`u32`), a generation in 5, leading zeros allowed up to 10.
 const MAX_DIGITS: usize = 10;
@@ -282,9 +286,10 @@ fn batch_end(at: usize) -> usize {
 /// Scans `data` from its first byte (ADR 0021 point 4; specs/core/rebuild.md), or from the
 /// continuation `state` holds (ADR 0045 point 6; [`ScanState::start`] puts the first one there,
 /// at the decision to rebuild). A state with no continuation has no scan in progress: the
-/// answer is `None`, as for a file with no root, and nothing is read. Every byte it searches or lexes is charged to
-/// `state`'s budget, which the chain read has already drawn from; every definition it records
-/// counts against `max_xref_entries`, every object it builds against `max_objects_per_job`.
+/// answer is `None`, as for a file with no root, and nothing is read. Every byte it searches or
+/// lexes is charged to `state`'s budget, which the chain read has already drawn from; every
+/// definition it records counts against `max_xref_entries`, every object it builds against
+/// `max_objects_per_job`.
 /// `None`: no `/Root` was found, so the file can't be repaired. A limit or unsupported error
 /// is final; a `Malformed` object or trailer is stepped over.
 ///
@@ -727,7 +732,7 @@ fn fallbacks(kept: &[u32], marks: &[Mark]) -> (Option<Mark>, Option<Mark>, usize
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, fallbacks, header_start, scan};
+    use super::{MAX_SPACE, Mark, fallbacks, header_start, scan};
     use std::collections::BTreeMap;
 
     use crate::doc_state::DocState;
@@ -805,6 +810,27 @@ mod tests {
 
     /// `MAX_DIGITS` (specs/core/rebuild.md item 2): a number or generation of 10 digits is
     /// read, 11 are not (the byte before the 10 it reads is a digit, so regular).
+    /// `MAX_SPACE` (specs/core/rebuild.md item 2): a run of white space of exactly one batch
+    /// between the generation and `obj`, or between the number and the generation, still heads
+    /// a definition; one byte more heads nothing, and the look-back reads one byte past the
+    /// bound, never the rest of the run (64 MiB of spaces before a bare `obj`: 1 MiB + 1 read).
+    #[test]
+    fn the_look_back_steps_over_one_batch_of_white_space() {
+        let start = |number: &str, gap: usize, between: usize| {
+            let data = format!(" {number}{}0{}obj", " ".repeat(between), " ".repeat(gap));
+            header_start(data.as_bytes().into(), data.len() - 3, 0, usize::MAX)
+        };
+        assert_eq!(start("7", MAX_SPACE, 1).map(|h| h.0), Ok(Some(1)));
+        assert_eq!(start("7", MAX_SPACE + 1, 1).map(|h| h.0), Ok(None));
+        assert_eq!(start("7", 1, MAX_SPACE).map(|h| h.0), Ok(Some(1)));
+        assert_eq!(start("7", 1, MAX_SPACE + 1).map(|h| h.0), Ok(None));
+        let mut data = b"z".to_vec();
+        data.resize(64 * MAX_SPACE, b' ');
+        data.extend(b"obj");
+        let found = header_start(data.as_slice().into(), data.len() - 3, 0, usize::MAX);
+        assert_eq!(found, Ok((None, MAX_SPACE + 1)));
+    }
+
     #[test]
     fn the_look_back_reads_ten_digits() {
         let start = |header: &str| {
