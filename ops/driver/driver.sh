@@ -9,6 +9,13 @@ REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 OWNER="jacobdam"
 GH_REPO="jacobdam/jpdf3"
 PAUSE="${JPDF_PAUSE:-120}"              # seconds between sessions
+IDLE_PAUSE_MIN="${JPDF_IDLE_PAUSE_MIN:-300}"  # first wait after an idle pick, doubled per idle pick
+IDLE_PAUSE_MAX="${JPDF_IDLE_PAUSE_MAX:-1800}" # cap of that wait
+IDLE_POLL="${JPDF_IDLE_POLL:-120}"            # seconds between checks for owner text while it waits
+# Each a positive whole number, else its default (a 0 step would never end a wait).
+[[ "$IDLE_PAUSE_MIN" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_PAUSE_MIN=300
+[[ "$IDLE_PAUSE_MAX" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_PAUSE_MAX=1800
+[[ "$IDLE_POLL" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_POLL=120
 SESSION_MAX="${JPDF_SESSION_MAX:-10800}" # hard cap per session (3 h)
 SETTLE_GRACE="${JPDF_SETTLE_GRACE:-120}" # idle seconds allowed after a session's final result
 POLL="${JPDF_POLL:-10}"                  # seconds between checks of a running session
@@ -317,15 +324,67 @@ run_session() {
   return "$rc"
 }
 
+# Idle back-off (#539). The pick of the session that started at UTC time $1
+# (YYYY-MM-DDTHH:MM:SSZ): field 3 of the newest pick line of the pick log written after $1
+# (specs/tooling/next-session.md, Pick log; a pick line's field 2 is 0, 1 or 2, an outcome line's
+# a word). A line from $1's own second is passed over: it may be the previous session's, and a
+# session needs seconds to reach its scheduler. Empty when there is none, or for an exit 1 or 2
+# line. Only the log's last 64 KiB are read. Sessions can write the log, so its text is compared
+# to "idle" and nothing else: a forged line can only make the driver wait, up to IDLE_PAUSE_MAX,
+# never stop the loop.
+session_pick() {
+  tail -c 65536 ops/state/picks.tsv 2>/dev/null | LC_ALL=C awk -F'\t' -v t="$1" '
+    $1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ &&
+    ($2 == "0" || $2 == "1" || $2 == "2") && ($1 "") > (t "") { p = ($2 == "0") ? $3 : "" }
+    END { print p }'
+}
+
+# Owner text created or edited at or after $1 (UTC): an untagged conversation comment or inline
+# review comment by the owner, or an untagged issue or PR the owner opened. One API page each,
+# newest first; a gh or jq error counts as none, since the wait is capped. A review body has no
+# repo-wide list, so it waits for the cap.
+owner_count() {  # owner_count <API path> <time field> <since>: prints how many match
+  gh api "repos/$GH_REPO/$1" 2>/dev/null | jq -r --arg o "$OWNER" --arg f "$2" --arg s "$3" \
+    '[.[]? | objects | select(.user.login? == $o and (.[$f] | type) == "string" and .[$f] >= $s
+       and (((.body // "") | tostring | test("^\\s*🤖 jpdf-agent")) | not))] | length' 2>/dev/null
+}
+owner_active() {
+  local q n
+  for q in "issues/comments?since=$1&sort=updated&direction=desc&per_page=100 updated_at" \
+           "pulls/comments?since=$1&sort=updated&direction=desc&per_page=100 updated_at" \
+           "issues?creator=$OWNER&state=all&sort=created&direction=desc&per_page=30 created_at"; do
+    n=$(owner_count "${q% *}" "${q##* }" "$1")
+    [[ "$n" =~ ^[1-9][0-9]*$ ]] && return 0
+  done
+  return 1
+}
+
+# Waits $1 seconds after an idle pick, in steps of IDLE_POLL; ends early on ops/HALT or on owner
+# text since $2 (the session's start; its scheduler saw what came before, so a comment between
+# the start and the pick only ends one wait early).
+idle_sleep() {
+  local total=$1 since=$2 slept=0 step
+  while (( slept < total )); do
+    step=$(( total - slept < IDLE_POLL ? total - slept : IDLE_POLL ))
+    sleep "$step"; slept=$(( slept + step ))
+    [[ -f ops/HALT ]] && return 0
+    if owner_active "$since"; then log "owner text since $since: idle wait ended after ${slept}s"; return 0; fi
+  done
+}
+
 backoff=300; limit_wait=1800
+idle_wait=$IDLE_PAUSE_MIN
 while true; do
   halted; h=$?
   if (( h == 0 )); then log "halted; exiting"; notify "loop halted"; exit 0; fi
   if (( h == 2 )); then [[ "$MODE" == "once" ]] && exit 1; sleep 300; continue; fi
   if ! disk_ok; then sleep 3600; continue; fi
   sync_main || { log "git sync failed"; sleep 600; continue; }
+  started=$(date -u +%FT%TZ)
   run_session; rc=$?
   [[ "$MODE" == "once" ]] && exit "$rc"
+  pick=$(session_pick "$started")
+  [[ "$pick" == idle ]] || idle_wait=$IDLE_PAUSE_MIN
   if (( rc == 42 )); then
     log "usage limit: sleeping ${limit_wait}s"; notify "usage limit: sleeping $((limit_wait/60)) min"; sleep "$limit_wait"
     limit_wait=$(( limit_wait * 2 > 7200 ? 7200 : limit_wait * 2 )); continue
@@ -338,5 +397,9 @@ while true; do
     backoff=$(( backoff * 2 > 3600 ? 3600 : backoff * 2 )); continue
   fi
   backoff=300
-  if slow_mode; then log "judge alarm > 7 days: slow mode (24 h)"; notify "judge alarm: slow mode"; sleep 86400; else sleep "$PAUSE"; fi
+  if slow_mode; then log "judge alarm > 7 days: slow mode (24 h)"; notify "judge alarm: slow mode"; sleep 86400
+  elif [[ "$pick" == idle ]]; then
+    log "idle pick: waiting up to ${idle_wait}s"; idle_sleep "$idle_wait" "$started"
+    idle_wait=$(( idle_wait * 2 > IDLE_PAUSE_MAX ? IDLE_PAUSE_MAX : idle_wait * 2 ))
+  else sleep "$PAUSE"; fi
 done

@@ -12,7 +12,9 @@ lexing budget's counters per job and names each `Limits` field's kind. The rest 
 (events, records, admission, the overlap check per job: task 2, #1106; file reads and the
 resident cap: task 3, #1107; cancellation: task 4, #1108, specs/core/cancel.md; the decode
 budget in the tally: #1242, after ADR 0049 task 1, #1024)
-comes later, so the cache, the spans and `retained` stay per document here.
+comes later: the spans stayed per document here until #1240 made them the tally's
+(specs/core/resolve-cache.md item 5), and the value cache is per replica (out of the undo log
+since #1239, specs/core/resolve-cache.md item 8).
 
 ## Behavior
 1. **The tally.** `LexBudget`'s counters (bytes lexed `used`, objects built `objects`, the
@@ -24,8 +26,10 @@ comes later, so the cache, the spans and `retained` stay per document here.
    job's first commit point. `begin` of the job in progress (its rerun after `NeedData`),
    `commit`, `restore`, `end` and `cancel` don't reset it: a restore goes back to the
    commit point's tally, which is zero for a job with no commit point after `begin`. Every
-   other field of `DocState` (the spans, the cache, the object-stream tables, `retained`, the
-   two flags) is kept by `begin`.
+   other field of `DocState` (the non-evictable retained charges, the two flags) is kept by
+   `begin`; the spans are the tally's since #1240, so `begin` empties them. So is the value
+   cache kept, which is not in `DocState`'s undo log: `begin`
+   makes the previous job's admitted values evictable (specs/core/resolve-cache.md item 8).
 3. **No job in progress.** Reads with no job in progress (`XrefDocument::parse`, `open` and
    `resolve` as `jpdf-cos`, the fuzz targets and the tests call them) count on from where the
    tally is: the budget's first value, zero, is set when the reader is built, and nothing
@@ -99,8 +103,9 @@ The messages change from `… per document` to `… per job`; no exit code chang
   work of every product path is bounded as before this part.
 - **History.** Within this part a later job's result can depend on an earlier one: a cache
   hit charges nothing, and the spans an earlier job recorded can make a later job's read
-  `Malformed`. Task 2 (#1106) removes that dependence (ADR 0046 points 4 to 6); until then
-  nothing in the product runs a second job on a document (above).
+  `Malformed`. Task 2 (#1106) removes that dependence (ADR 0046 points 4 to 6; the spans in
+  its part 4, #1240); until then nothing in the product runs a second job on a document
+  (above).
 - **Exact boundaries.** Each per-job counter at the second job's own charge passes and one
   below fails, after a first job that used most of the budget; both reads in one job fail at
   that value (the control that shows the reset is what lets them pass). `open` at the least
@@ -113,8 +118,8 @@ Self-check before review:
 - **Arithmetic on input- or caller-derived values.** None added in the product: the counters'
   `saturating_add` is unchanged. The tests' `- 1`s are on charges measured above 0.
 - **What broken implementation still passes?** A `begin` that resets only some counters:
-  `begin_sets_the_tally_to_zero_and_keeps_the_rest` checks all three, and that the spans, the
-  cache, `retained` and both flags stay. A reset at the rerun, at `commit` or at `end`:
+  `begin_sets_the_tally_to_zero_and_keeps_the_rest` checks all three, that the spans are
+  emptied (#1240), and that the cache, `retained` and both flags stay. A reset at the rerun, at `commit` or at `end`:
   `only_another_job_resets_the_tally`. An `open` whose walk runs in a job of its own (the
   read's charges dropped): both `jpdf-engine` `job.rs` tests fail (run by hand: 2 of 2
   failed). A field with the wrong kind:

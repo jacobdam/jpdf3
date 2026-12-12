@@ -16,17 +16,20 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
 1. **What it holds.** `DocState` (in `doc_state.rs`, its fields private to that module) holds
    every `Cell` and `RefCell` the reader had: the lexing budget (`LexBudget`, moved there from
    `lexer.rs`: bytes lexed `used`, objects built `objects`, tolerances `noted`), and from
-   `XrefDocument` the spans, the value cache (objects and object-stream tables, one map keyed
-   by `Key` since #1238), `retained`, the missed-entry flag and the object-stream load flag. `XrefDocument` keeps one field, `state`,
+   `XrefDocument` the spans (the tally's since #1240, specs/core/resolve-cache.md item 5,
+   beside the sections' spans `open` fixed), the value cache (objects and object-stream tables, one map keyed
+   by `Key` since #1238; since #1239 a `ValueCache` of `value_cache.rs`, which is not in the
+   undo log, specs/core/resolve-cache.md item 8), the non-evictable retained charges (`kept`),
+   the missed-entry flag and the object-stream load flag. `XrefDocument` keeps one field, `state`,
    and no read writes its other fields: they are set when its view is built, except
    `decryptor`, which `EncryptedDocument::attach` sets through `&mut self` (item 6). After this
    part no `Cell` or `RefCell` field is left in `jpdf-syntax` outside `doc_state.rs` (the
    thread-local charge counter of `mem.rs` is test-only, not a field).
-2. **Counters and maps.** The counters (`used`, `objects`, `noted`, `retained`, the missed flag,
+2. **Counters and maps.** The counters (`used`, `objects`, `noted`, `kept`, the missed flag,
    the load flag, and the job's admitted total and admission count, specs/core/resolve-cache.md
    item 3) are recorded as a whole at each commit point, once, however often they are
    written (ADR 0045 point 4); a restore truncates the admission order to its count. The maps
-   (spans by start, the cache and the admitted set by `Key`) are logged per key: at a key's first write since the commit point, the log records
+   (spans by start, the admitted set by `Key`) are logged per key: at a key's first write since the commit point, the log records
    what the key held then, `None` or the value.
 3. **Operations.** `XrefDocument::begin(op)` begins `op` (an `Operation`, a number the engine
    chooses): the state now is its first commit point. `begin` with `op` while `op` is in
@@ -40,9 +43,10 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
 4. **No operation in progress.** Writes are not logged, nothing more is charged, and
    `restore`, `commit` and `cancel` do nothing. Every read today runs without one, so reads,
    their results and their charges are as before this part.
-5. **Writes.** Each map write goes through one method that logs first: `insert_span` (a
-   resolve's `finish` and a compressed resolve's object-stream span), `cache_value`
-   (`remember`, for an object or a table), `admit` (`remember` and a hit's admission). The
+5. **Writes.** Each map write goes through one method that logs first: `insert_span` (an
+   outer read's overlap check, specs/core/resolve-cache.md item 5),
+   `admit` (a miss's and a hit's admission). The cache's writes (`cache_admitted`, `keep`'s
+   eviction) are not logged (ADR 0046 point 9 (c)). The
    removals take back inserts made after the commit point, which those inserts logged first,
    so they log nothing: `take_back_span` takes back an insert of the same call into an absent
    key, and `take_back_admissions` takes back the admissions made since a mark or since a
@@ -62,6 +66,12 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
 8. **The tally** (ADR 0046 point 9 (b), task 1; specs/core/job-tally.md): `begin` of another
    operation sets the lexing budget's counters and kinds to zero before its commit point;
    nothing else of this spec changes.
+9. **The resumable readers' continuations.** The rebuild scan's (specs/core/rebuild.md) and
+   the page tree walk's (specs/core/page-walk.md) are fields of `DocState`. Each is changed
+   only at its reader's commit points, right before the commit, so no restore changes them and
+   the log has no entry for them, or taken out once the reader answers something final, with no
+   commit point (the scan in `scan`; the walk by `drop_page_walk`), after which no rerun reads
+   it. `end` (so `cancel`, and a `begin` of another operation) takes the walk's out too.
 
 ## Persistence
 None: the state lives as long as its document.
@@ -78,11 +88,12 @@ This is the reader's undo, not the user's: no user action is undone.
 ## Limits
 - The log holds at most one entry per distinct key written since the commit point, whatever
   the number of writes: span starts (bounded by the objects and sections the operation reads,
-  `max_xref_sections` and `max_objects_per_job`), cached and admitted keys, references and
+  `max_xref_sections` and `max_objects_per_job`), admitted keys, references and
   table numbers (bounded by the entries the view lists, `max_xref_entries`). Each entry is one `jpdf-mem`
   charge (`btree_insert`), made before the write. The values it keeps are values the maps held
-  at the commit point (the `Arc`s or `usize` ends), already counted in `retained` then; only a
-  value overwritten in place keeps an extra reference, and no write overwrites a cache entry
+  at the commit point (`usize` ends and unit values; no cached value since #1239), so the log
+  keeps nothing alive that eviction would free; a value overwritten in place keeps nothing
+  either, and no write overwrites an admitted key
   today (each is looked up first). Task 10 adds the log's bound to P8's derivation.
 - The counters' record is one fixed-size value per document.
 - The log charges only while an operation is in progress (item 4), so `mem_tests`' pinned
@@ -91,15 +102,16 @@ This is the reader's undo, not the user's: no user action is undone.
 ## Security
 Self-check before review:
 - **Arithmetic on input- or caller-derived values.** None added: `restore` copies recorded
-  values; `retained`'s updates are the existing `saturating_add`/`saturating_sub` at the
+  values; `kept`'s updates are the existing `saturating_add`/`saturating_sub` at the
   callers. The test-only `log_len` adds three lengths with `saturating_add`.
 - **What broken implementation still passes?** A write method that skips the log on a path no
   test resolves under an operation: the tests cover each method through a resolve (a cached
   object and its span, an object stream's table and span, a compressed `/Length`'s table)
   and directly; the starved-source harness (task 6) checks every fixture. A restore that
   puts back the counters but not a map, or the reverse: each test compares the whole observable
-  state (`used`, `objects`, the recovery report, `retained`, the cache's size, every span, both
-  flags) and the table's presence. A `begin` that restarts its own rerun: `begin` with the same
+  state (`used`, `objects`, the recovery report, `kept`, the admitted total and count, every
+  span, both flags) and the table's presence; since #1239 a restore leaves the cache, and the
+  tests check the values it kept are evictable. A `begin` that restarts its own rerun: `begin` with the same
   operation must keep the log, and a later restore must still reach `begin`'s state. An
   `end` that keeps the log: `end_keeps_the_writes` checks the log is empty and that a restore
   after it changes nothing. A log that records the last value instead of the commit point's:
@@ -134,10 +146,10 @@ insert per distinct key; a restore walks the log once.
 
 ## Tests
 `crates/jpdf-syntax/src/doc_state_tests.rs`: a restore after each kind of write (bytes lexed,
-objects built, a span, a cache entry, `retained` by a resolve and by `retain`, a noted
-tolerance, the missed flag, an object-stream table, the load flag, a span written over a
-commit-point value), with the rerun after it making the same writes and the same number of
-`jpdf-mem` charges; `begin` as the commit point after earlier writes; one log entry
+objects built, a span, an admission, `kept` by `retain`, a noted tolerance, the missed flag, an
+object-stream table's admission, the load flag, a span written over a commit-point value), with
+the rerun after it making the same writes (since #1239 it replays the values the first run
+cached, which stay cached, and makes no more `jpdf-mem` charges than the first run); `begin` as the commit point after earlier writes; one log entry
 per key; `commit`, `end`, `cancel` and `begin` (same and another operation); no logging and no
 extra charge without an operation, one charge per distinct key with one; a refused log charge
 and a refused map charge after it; a refused re-insert on restore; clearing the caches; the

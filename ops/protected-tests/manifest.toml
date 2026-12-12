@@ -134,7 +134,7 @@ name = "m1-decrypt-probe"
 script = "m1-decrypt-probe/test-unlock.py"
 targets = ["ops/judge/verdict.py", "ops/judge/run_untrusted.py", "ops/judge/reference.py", "ops/judge/gates.toml"]
 platforms = ["linux", "macos"]
-tools = ["python=python3.14|python3.13|python3.12|python3.11"]
+tools = ["python=python3.14|python3.13|python3.12|python3.11", "qpdf"]
 
 [[entry]]
 name = "guard-read-case"
@@ -142,3 +142,10 @@ script = "guard-read-case/test-read-case.py"
 targets = [".claude/hooks/guard.py"]
 platforms = ["macos"]
 tools = ["python=python3"]
+
+[[entry]]
+name = "driver-idle-backoff"
+script = "driver-idle-backoff/test.sh"
+targets = ["ops/driver/driver.sh"]
+platforms = ["macos"]
+tools = ["bash", "jq"]

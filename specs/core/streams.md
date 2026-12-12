@@ -49,21 +49,22 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
    when it holds the bytes `endstream`. A regular byte right after them (§7.2.3: the keyword
    runs on) reports `Tolerance::EndstreamGlued` (#980); that one byte is looked at, not charged,
    and the rebuild scan's check doesn't look at it (specs/core/rebuild.md item 4).
-6. **Indirect `/Length`** (§7.3.8.2). The referenced object's value is parsed (header checked,
-   overlap checked) **without** looking for a stream body after it. So reading a length never
+6. **Indirect `/Length`** (§7.3.8.2). The referenced object's value is parsed (header checked;
+   no overlap check, which only an outer read makes, specs/core/resolve-cache.md item 5)
+   **without** looking for a stream body after it. So reading a length never
    reads another stream, and a length that names the stream itself, or names a stream whose own
    length names the first, can't recurse: each is a dictionary, not an integer, so it is
    unusable. A reference to the stream itself is answered without parsing anything. In an
    encrypted document the value goes through the handler (`Decryptor::decrypt_object`, ADR
    0022 point 7) as any parsed object does, and a handler error other than `Malformed` fails
-   the stream's resolve. The value is neither recorded (its span) nor cached, an integer
+   the stream's resolve. The value appends no span event and is not cached, an integer
    included: the stream's resolve may still fail, and a failed resolve leaves no span and no
    cache entry (specs/core/syntax-memory.md item 5); what the read noted (`OffsetBeforeToken`)
    is taken back with the stream's notes if it fails, and when the value is unusable. A later
    resolve of the length object parses it again. A free, missing or
    generation-mismatched reference (null, §7.3.10), a value that is not an integer (a real, a
-   string, a reference, a dictionary), and a `Malformed` object (a header that doesn't match,
-   an overlap) are unusable. A `LimitExceeded` error while reading it is returned for the
+   string, a reference, a dictionary), and a `Malformed` object (a header that doesn't match)
+   are unusable. A `LimitExceeded` error while reading it is returned for the
    stream (limits are final, ADR 0021 point 3).
 7. **Data end, recovered.** When `/Length` is missing, not an integer, unusable (item 6),
    negative, past the end of the file, or not followed by `endstream`, the data runs from its
@@ -76,7 +77,7 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
 8. **The object's span** runs from its header to just after `endstream` (an `endobj` is not
    required, as before). The data is inside the span, so an object listed at an offset inside a
    stream's data overlaps the stream (`Malformed("indirect objects overlap")`) in either resolve
-   order, as any two overlapping objects do.
+   order within a job, as any two overlapping objects do.
 
 ### Consensus behavior (CONSTITUTION 17)
 Each fixture below is object 4 (a page's `/Contents`) of a small file written by a script; its

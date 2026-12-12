@@ -149,7 +149,8 @@ type Case = (&'static str, Vec<u8>, Answer, Vec<Vec<usize>>);
 
 /// Every path of the open that reads the file stops for a missing chunk and, once supplied,
 /// answers what the open with every chunk held answers (ADR 0045 point 7): the chain read and
-/// the walk (`spread`), the chain read's rebuild (`no-startxref`, its scan reading every chunk),
+/// the walk (`spread`), the chain read's rebuild (`no-startxref`, its scan reading every chunk
+/// and asking for the chunks forward from its read in one batch),
 /// the used-entry rebuild and its second walk (`misplaced-page`), an error (`bad-kid`) and a
 /// one-chunk file. The asks are pinned, so each path is shown to stop where the fixture puts its
 /// bytes, and the read log is the chunks in the order first asked.
@@ -173,7 +174,9 @@ fn a_starved_open_answers_as_the_whole_open() {
                 1,
                 Recovery::new(Some(RebuildCause::NoStartxref), Tolerances::NONE),
             )),
-            vec![vec![2, 3], vec![0], vec![1]],
+            // The scan's ask names the chunks forward from its read (ADR 0045 point 8's batch,
+            // specs/core/rebuild.md item 7): 0 and 1 at once.
+            vec![vec![2, 3], vec![0, 1]],
         ),
         (
             "misplaced-page",

@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use crate::error::SyntaxError;
-use crate::file_bytes::{CHUNK, FileBytes, FileSlice};
+use crate::file_bytes::{CHUNK, ChunkSet, FileBytes, FileSlice};
 
 /// Where the bytes come from.
 #[derive(Debug, Clone, Copy)]
@@ -87,6 +87,16 @@ impl<'a> Input<'a> {
         Ok(self
             .held(at)?
             .and_then(|(start, run)| run.get(at.checked_sub(start)?).copied()))
+    }
+
+    /// The chunks a `NeedData` for `need` names when the rebuild scan returns it: `need` and
+    /// the chunks not held among `count` from its first on ([`FileBytes::forward`]). A slice
+    /// holds every byte, so nothing is added to what it never asks for.
+    pub(crate) fn forward(self, need: &ChunkSet, count: usize) -> Result<ChunkSet, SyntaxError> {
+        match self.source {
+            Source::Slice(_) => Ok(need.clone()),
+            Source::File(bytes) => bytes.forward(need, count),
+        }
     }
 
     /// The bytes around `at` that one borrow can give, with the offset of their first byte:

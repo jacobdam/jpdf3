@@ -24,9 +24,10 @@ pub const SCOPE: [(&str, bool); 3] = [
 ];
 
 /// The modules that may hold a `Cell` or `RefCell` (spec item 5).
-pub const CELL_MODULES: [&str; 2] = [
+pub const CELL_MODULES: [&str; 3] = [
     "crates/jpdf-syntax/src/doc_state.rs",
     "crates/jpdf-syntax/src/file_bytes.rs",
+    "crates/jpdf-syntax/src/value_cache.rs",
 ];
 
 /// Larger source files are an error (the largest on main is under 200 KiB).
@@ -98,12 +99,13 @@ const fn entry(file: &'static str, function: &'static str, rule: Rule, why: Why)
 const XREF: &str = "crates/jpdf-syntax/src/xref.rs";
 const TRY_FROM: Why = Why::Reason("a `try_from`, whose error is `TryFromIntError`");
 const ENGINE: &str = "crates/jpdf-engine/src/lib.rs";
+const SCAN: &str = "crates/jpdf-syntax/src/scan.rs";
 /// A `ReadFailure` carries the error with the store to the engine's supply loop, which takes
 /// `NeedData` out of it (ADR 0045 point 11; `From<ReadFailure> for Stop`).
 const TO_LOOP: Why = Why::Reason("`Err(e)` goes on unchanged in a `ReadFailure` with the store");
 
 /// The allow list (spec items 6 and 7).
-pub const ENTRIES: [Entry; 17] = [
+pub const ENTRIES: [Entry; 19] = [
     entry(XREF, "compressed", Rule::CatchAll, TRY_FROM),
     entry(XREF, "read_chain", Rule::CatchAll, TRY_FROM),
     entry(XREF, "parse_section", Rule::CatchAll, TRY_FROM),
@@ -197,6 +199,21 @@ pub const ENTRIES: [Entry; 17] = [
             ),
         )
     },
+    entry(
+        SCAN,
+        "scan",
+        Rule::NeedDataArm,
+        Why::Reason(
+            "ADR 0045 point 8's scan batch: the `NeedData` goes on naming every chunk it named \
+             and the chunks not held forward from its read",
+        ),
+    ),
+    entry(
+        SCAN,
+        "scan",
+        Rule::CatchAll,
+        Why::Reason("`Err(e)` after the arm that takes every `NeedData` (the batch)"),
+    ),
 ];
 
 /// What one run read and found.

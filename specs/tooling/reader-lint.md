@@ -66,11 +66,12 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
    specific, not catch-alls. An arm whose pattern names `NeedData` is judged by item 2 only.
 5. **Rule `cell`.** In `jpdf-syntax` and `jpdf-cos` only, every `Cell` or `RefCell` identifier
    (a field's type, a type alias, a local, a path such as `std::cell::Cell::get`) outside
-   `CELL_MODULES`: `crates/jpdf-syntax/src/doc_state.rs` (`DocState`) and
+   `CELL_MODULES`: `crates/jpdf-syntax/src/doc_state.rs` (`DocState`),
    `crates/jpdf-syntax/src/file_bytes.rs` (`FileBytes`, whose pins and recency ADR 0045 point 8
-   keeps outside the restore). It reads every identifier, not only fields, so an alias or a
-   wrapper can't hide one. `OnceCell` and other names are not read (the ADR names these two).
-   ADR 0046 task 2 adds the value cache's module to `CELL_MODULES` (ADR 0046 point 9 (c)).
+   keeps outside the restore) and `crates/jpdf-syntax/src/value_cache.rs` (the value cache,
+   whose values, records and recency ADR 0046 point 9 (c) keeps outside the restore; #1239). It
+   reads every identifier, not only fields, so an alias or a wrapper can't hide one. `OnceCell`
+   and other names are not read (the ADRs name these two).
 6. **Allow list** (`ENTRIES`): each entry names a file, a function (the innermost `fn` whose body
    holds the site; `-` outside any), a rule, an exact count and a reason, and covers exactly that
    many sites of that rule in that function. A count that doesn't match (more sites or fewer,
@@ -104,7 +105,11 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
      one `catch-all` (`walk => Ok((xref, walk))`, after it); `run`, `need-data-arm`
      (`Opening::run` asks for the chunks); `run_once`, `need-data-arm` (`Step::NeedData`
      becomes `EngineError::NeedData`); and `open_store`'s other `catch-all`,
-     `walk => (first, walk)`, whose `NeedData` `walk` took out.
+     `walk => (first, walk)`, whose `NeedData` `walk` took out;
+   - the rebuild scan's batch (ADR 0045 point 8; #1161), in `scan.rs` `scan`: one
+     `need-data-arm` (the `NeedData` goes on naming every chunk it named plus the chunks not
+     held forward from its read, specs/core/rebuild.md item 7) and one `catch-all` (`Err(e)`,
+     after that arm).
 7. **No known findings.** Every entry has a reason. Before #1159 merged, this lint's draft
    held `From<SyntaxError> for EngineError`, which mapped `NeedData` to `Unsupported`, as a
    known finding naming #1159 (#1158's note from PR #1221 R1.4); PR #1261 replaced that arm with

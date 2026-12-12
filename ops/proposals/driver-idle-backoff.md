@@ -1,6 +1,8 @@
 # Proposal: the driver waits longer after an idle pick (#539)
 
-Status: proposed 2026-12-10 for #539 (retro 0003, root cause 2). Touches `ops/driver/driver.sh`
+Status: **applied** by the owner for #1307, 2026-12-12, in one signed commit: `driver.diff` as
+is, `test.sh` moved to `ops/protected-tests/driver-idle-backoff/test.sh` with its manifest entry,
+the proposal's `driver.sh` copy deleted. Proposed 2026-12-10 for #539 (retro 0003, root cause 2). Touches `ops/driver/driver.sh`
 (protected, CONSTITUTION 12), so the owner applies it with signed commits. Made against main at
 521fba9.
 

@@ -15,6 +15,7 @@ use crate::lexer::{LexBudget, ParseError, Parser, Token, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object, Stream};
 use crate::objstm;
+use crate::page_walk::PageWalk;
 use crate::recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 use crate::scan;
 use crate::stream;
@@ -132,10 +133,6 @@ pub(crate) fn newest_per_number(entries: &mut Vec<Entry>) -> Result<(), SyntaxEr
     entries.dedup_by_key(|e| e.num);
     Ok(())
 }
-
-/// What a production wrote besides its value (`XrefDocument::produce`): the key of the span it
-/// recorded, if it added one, taken back when the value's read then fails.
-type Made = Option<usize>;
 
 /// Where [`XrefDocument::locate`] finds an object.
 enum Location {
@@ -425,7 +422,10 @@ impl XrefDocument {
 
     /// The scan's view with `cause` set ([`Self::rebuild`]), or the store back when the scan
     /// finds no root. `op` is the operation in progress, which goes on in the new view with its state
-    /// as a commit point (ADR 0045 point 6: the decision to rebuild is one).
+    /// as a commit point (ADR 0045 point 6: the decision to rebuild is one). The scan runs over
+    /// that state, which holds its continuation and makes its commit points
+    /// (specs/core/rebuild.md item 7); the scan's end is one more, after the kinds its lexer
+    /// noted are dropped.
     fn rebuilt_by_scan(
         bytes: FileBytes,
         limits: &Limits,
@@ -433,12 +433,15 @@ impl XrefDocument {
         cause: RebuildCause,
         op: Option<Operation>,
     ) -> Result<Result<Self, FileBytes>, ReadFailure> {
-        let view = match scan::scan(Input::from(&bytes), limits, &budget) {
+        let state = DocState::new(budget, BTreeMap::new(), op);
+        scan::ScanState::start(&state, limits);
+        let view = match scan::scan(Input::from(&bytes), limits, &state) {
             Ok(Some(view)) => view,
             Ok(None) => return Ok(Err(bytes)),
             Err(e) => return Err(ReadFailure::new(e, bytes)),
         };
-        budget.restore(Tolerances::NONE);
+        state.budget().restore(Tolerances::NONE);
+        state.commit();
         Ok(Ok(Self {
             bytes,
             limits: limits.clone(),
@@ -446,7 +449,7 @@ impl XrefDocument {
             trailer: view.trailer,
             tolerances: view.tolerances,
             rebuilt: Some(cause),
-            state: DocState::new(budget, BTreeMap::new(), op),
+            state,
             decryptor: None,
             encrypted: false,
         }))
@@ -747,17 +750,25 @@ impl XrefDocument {
     /// Charges `cost` bytes, kept for as long as this document, to
     /// `Limits::max_retained_bytes_per_document` (the encrypted open's dictionary, `/ID` and
     /// exempt set, ADR 0017 requirement 5): past it, `LimitExceeded("retained bytes")`.
+    /// It is checked beside the job's admitted values, as an admission is (ADR 0046 point 5):
+    /// values the job hasn't admitted are evicted, least recently used first, to make room.
     pub(crate) fn retain(&self, cost: u64) -> Result<(), SyntaxError> {
-        let total = self.state.retained().saturating_add(cost);
-        if total > self.limits.max_retained_bytes_per_document {
+        if !self.fits_job(cost) {
             return Err(SyntaxError::LimitExceeded("retained bytes"));
         }
-        self.state.set_retained(total);
-        self.state.set_kept(self.state.kept().saturating_add(cost));
+        self.state
+            .keep(cost, self.limits.max_retained_bytes_per_document);
         Ok(())
     }
 
-    /// Whether `r`, a parsed object, is cached (so its `Arc` is already charged).
+    /// Whether the job admitted `r` (ADR 0046 point 5): cached, charged, and not evicted until
+    /// the job releases it.
+    pub(crate) fn is_admitted(&self, r: ObjRef) -> bool {
+        self.state.is_admitted(r)
+    }
+
+    /// Whether `r` is cached (tests).
+    #[cfg(test)]
     pub(crate) fn is_cached(&self, r: ObjRef) -> bool {
         self.state.is_cached(r)
     }
@@ -815,6 +826,32 @@ impl XrefDocument {
     /// a later [`Self::restore`] goes back to the state now. Without one, nothing happens.
     pub fn commit(&self) {
         self.state.commit();
+    }
+
+    /// What `read` answers from the page tree walk's continuation (ADR 0045 point 6;
+    /// specs/core/page-walk.md): `None` when no walk is in progress. `read` must not call this
+    /// document's other page walk methods.
+    pub fn page_walk<R>(&self, read: impl FnOnce(Option<&PageWalk>) -> R) -> R {
+        self.state.page_walk(read)
+    }
+
+    /// A commit point of the page tree walk: `write` changes its continuation, then the
+    /// document commits ([`Self::commit`]). A `write` that fails must leave the continuation as
+    /// it found it; nothing commits then. This is the continuation's only write but
+    /// [`Self::drop_page_walk`], so a restore never needs to change it. `write` must not call
+    /// this document's other methods.
+    pub fn commit_page_walk<E>(
+        &self,
+        write: impl FnOnce(&mut Option<PageWalk>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.state.commit_page_walk(write)
+    }
+
+    /// Takes the page tree walk's continuation out once the walk answers something final (an
+    /// error other than `NeedData`), with no commit point. [`Self::end`] and [`Self::cancel`]
+    /// take it out too.
+    pub fn drop_page_walk(&self) {
+        self.state.drop_page_walk();
     }
 
     /// Puts the document's state back to the last commit point of the operation in progress,
@@ -897,9 +934,19 @@ impl XrefDocument {
         Self::rebuilt_by_scan(bytes, &limits, budget, RebuildCause::UsedEntry, op)
     }
 
-    /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
+    /// Bytes charged against `Limits::max_retained_bytes_per_document`: the value cache's
+    /// costs, the values the job in progress admitted and those it may evict, and the
+    /// non-evictable charges (`retain`). A restore leaves the cache's part as it is (ADR 0046
+    /// point 9 (c)).
     pub fn retained_bytes(&self) -> u64 {
         self.state.retained()
+    }
+
+    /// The retained costs of the values the job in progress admitted (ADR 0046 point 5): part
+    /// of the tally, so a restore puts it back to the commit point and `begin` of another job
+    /// sets it to 0.
+    pub fn admitted_bytes(&self) -> u64 {
+        self.state.admitted_total()
     }
 
     /// The retained cost of the cache entry of object stream `stream`'s offset table
@@ -924,11 +971,16 @@ impl XrefDocument {
         self.state.budget().objects()
     }
 
-    /// Bytes charged to the lexing budget so far and object spans recorded (tests). A token read
+    /// Bytes charged to the lexing budget so far, and the spans held: the sections' and the
+    /// tally's (tests). A token read
     /// that charges no byte (such as a lexer error at the first byte) leaves both unchanged.
     #[cfg(test)]
     pub(crate) fn read_state(&self) -> (usize, usize) {
-        (self.state.budget().used(), self.state.spans().len())
+        let spans = self.state.spans().len();
+        (
+            self.state.budget().used(),
+            spans.saturating_add(self.state.sections().len()),
+        )
     }
 
     /// Resolves an indirect reference. ISO 32000-2 §7.3.10: a reference to a free or missing
@@ -967,50 +1019,152 @@ impl XrefDocument {
     /// read of an object or an object stream's table, without the restore after `NeedData`. It
     /// appends the value-read event to the production that reads `key`, if any, then: a value
     /// the job admitted is returned as it is; a cached one replays its record
-    /// ([`Self::replay`]), then is admitted if it fits; any other is produced with its record and
-    /// cached and admitted if it fits ([`Self::remember`]). A read that fails takes back the
-    /// kinds it noted and caches and admits nothing.
+    /// ([`Self::replay`]), then is admitted if it fits ([`Self::admit`]); any other is produced
+    /// with its record and cached and admitted if it fits ([`Self::remember`]). A read that
+    /// fails takes back the kinds it noted and admits nothing; a value it cached or looked up
+    /// stays cached, evictable.
+    ///
+    /// The read holds the entry it replays (ADR 0046 point 4): when a dependency produced again
+    /// during the replay evicts it (#1060's R4.5), the entry, charged through `jpdf-mem` when it
+    /// was made, stays alive until the read ends, and its admission caches it again.
     fn read_key(&self, key: Key) -> Result<Value, SyntaxError> {
         let budget = self.state.budget();
+        let outer = !budget.in_production();
         budget.record(Event::Read(key));
         budget.refused()?;
-        let hit = self.state.cached(key);
+        let hit = self.state.lookup(key);
         if let Some(entry) = &hit
             && self.state.is_admitted(key)
         {
             return Ok(entry.value().clone());
         }
+        if outer {
+            self.check_start(key)?;
+        }
         let noted = budget.noted();
         let admissions = budget.admissions();
+        let unchecked = budget.unchecked();
         let got = match hit {
             Some(entry) => self.replay(entry.record()).and_then(|()| {
-                if self.fits_job(entry.cost()) {
-                    self.state.admit(key, entry.cost())?;
-                }
+                self.admit(key, &entry)?;
                 Ok(entry.value().clone())
             }),
             None => self.produce(key),
         };
+        let got = match got {
+            Ok(value) if outer => self.check_spans().map(|()| value),
+            got => got,
+        };
         if got.is_err() {
             budget.restore(noted);
-            budget.take_back_admissions(admissions);
+            self.state.take_back_admissions(admissions);
+            budget.truncate_unchecked(unchecked);
         }
         got
     }
 
+    /// The overlap check of an outer read of an object, before its production or replay: where
+    /// its one span event would start (an in-use object's offset; a compressed object's object
+    /// stream offset, when its production would get that far) inside a span the sections or the
+    /// tally hold is `Malformed("indirect objects overlap")` at once, and a missed entry
+    /// ([`Self::check_spans`]). An object's production appends exactly that one span event (its
+    /// dependencies, object-stream tables and an inline `/Length`, append none), so when the
+    /// production succeeds the check after it fails there too; when it would fail first (a
+    /// header that doesn't match, a limit), the overlap is the answer instead, as the header
+    /// check gave it before #1240. Checking first keeps the job from parsing those bytes again,
+    /// so the objects a job parses stay about one pass over the file (a file hiding each page
+    /// inside the previous one's string, `jpdf-engine`'s
+    /// `objects_nested_in_strings_are_rejected_as_overlapping`; an object stream hidden in a
+    /// string, `objstm_tests::an_object_stream_inside_a_checked_span_is_refused_before_its_read`).
+    /// It reads only the tally and what `open` fixed, outside every production (ADR 0046 point 6).
+    fn check_start(&self, key: Key) -> Result<(), SyntaxError> {
+        let Key::Object(r) = key else {
+            return Ok(());
+        };
+        let offset = match self.locate(r) {
+            Location::At(offset) => offset,
+            // `Self::compressed` refuses these before it reads the object stream.
+            Location::Compressed { stream, index } if !self.encrypted && index.is_some() => {
+                let s = ObjRef {
+                    num: stream,
+                    generation: 0,
+                };
+                match self.locate(s) {
+                    Location::At(at) => at,
+                    _ => return Ok(()),
+                }
+            }
+            _ => return Ok(()),
+        };
+        if starts_inside(self.state.sections(), offset)
+            || starts_inside(&self.state.spans(), offset)
+        {
+            self.state.set_missed(true);
+            return Err(malformed("indirect objects overlap", offset));
+        }
+        Ok(())
+    }
+
+    /// The overlap check of an outer read (ADR 0046 point 6; specs/core/resolve-cache.md item
+    /// 5), when its production or replay has ended: each span event it appended, in order, is
+    /// checked against the spans of the sections and trailers `open` read and the tally's spans,
+    /// then added to the tally's. A span at the start of one already there is the same object
+    /// read again: it passes and adds nothing. An overlap is `Malformed("indirect objects
+    /// overlap")` at the span's start, and the spans this check added are taken back (the read
+    /// takes back the rest of what it wrote, [`Self::read_key`]). A span that starts inside an
+    /// earlier one is an entry not holding its object (specs/core/rebuild.md item 1): the view
+    /// keeps that it missed an entry, as a header read there did before ADR 0046.
+    fn check_spans(&self) -> Result<(), SyntaxError> {
+        let spans = self.state.budget().take_unchecked();
+        let mut added: Vec<usize> = Vec::new();
+        let mut checked = Ok(());
+        for &(start, end) in &spans {
+            let tally = self.state.spans();
+            let sections = self.state.sections();
+            if overlaps(sections, start, Some(end)) || overlaps(&tally, start, Some(end)) {
+                if starts_inside(sections, start) || starts_inside(&tally, start) {
+                    self.state.set_missed(true);
+                }
+                checked = Err(malformed("indirect objects overlap", start));
+                break;
+            }
+            if tally.contains_key(&start) || sections.contains_key(&start) {
+                continue;
+            }
+            drop(tally);
+            // Its slot first, so a span added is always taken back on failure.
+            if let Err(e) = mem::push(&mut added, start) {
+                checked = Err(e);
+                break;
+            }
+            if let Err(e) = self.state.insert_span(start, end) {
+                added.pop();
+                checked = Err(e);
+                break;
+            }
+        }
+        if checked.is_err() {
+            for &start in &added {
+                self.state.take_back_span(start);
+            }
+        }
+        checked
+    }
+
     /// The production of the object `r`: parsed where its entry puts it.
-    fn produce_object(&self, r: ObjRef) -> Result<(Value, Made), SyntaxError> {
-        let (value, span) = match self.locate(r) {
+    fn produce_object(&self, r: ObjRef) -> Result<Value, SyntaxError> {
+        let value = match self.locate(r) {
             Location::At(offset) => self.parse_at(r, offset)?,
             Location::Compressed { stream, index } => self.compressed(r, stream, index, true)?,
-            Location::Null => (mem::arc(Object::Null)?, None),
+            Location::Null => mem::arc(Object::Null)?,
         };
-        Ok((Value::Object(value), span))
+        Ok(Value::Object(value))
     }
 
     /// Produces `key` with its record (a miss of [`Self::read_key`]), then caches it if it
     /// fits. An object is parsed where its entry puts it; a table is read from its object
-    /// stream ([`Self::objstm_table`]). A failure takes back the span the production added.
+    /// stream ([`Self::objstm_table`]). A failure leaves no record and caches nothing; the read
+    /// takes back the span events it appended ([`Self::read_key`]).
     fn produce(&self, key: Key) -> Result<Value, SyntaxError> {
         if let Key::Object(r) = key
             && let Location::Null = self.locate(r)
@@ -1021,17 +1175,13 @@ impl XrefDocument {
         budget.begin_frame(true)?;
         let made = match key {
             Key::Object(r) => self.produce_object(r),
-            Key::Table(stream) => self.objstm_table(stream).map(|t| (Value::Table(t), None)),
+            Key::Table(stream) => self.objstm_table(stream).map(Value::Table),
         };
         // A production that fails keeps no record: its frame is dropped, with nothing copied.
-        let (value, made) = made.inspect_err(|_| budget.drop_frame())?;
-        let remembered = budget
+        let value = made.inspect_err(|_| budget.drop_frame())?;
+        budget
             .end_frame()
-            .and_then(|record| self.remember(key, &value, record));
-        if let Err(e) = remembered {
-            self.undo_made(made);
-            return Err(e);
-        }
+            .and_then(|record| self.remember(key, &value, record))?;
         Ok(value)
     }
 
@@ -1041,6 +1191,11 @@ impl XrefDocument {
     /// reader keeps only its value-read event). A value-read event reads its value through
     /// [`Self::read_key`]; a `Malformed` or `Unsupported` there is what the production caught, so
     /// the replay goes on.
+    ///
+    /// A span event is appended as the production appended it ([`LexBudget::span`]), for the
+    /// outer read to check when it ends (ADR 0046 point 6): a restore takes the tally's spans
+    /// back but leaves the cache (ADR 0046 point 9 (c)), so a rerun that finds the value cached
+    /// checks its span again, as the first run did.
     fn replay(&self, record: &Record) -> Result<(), SyntaxError> {
         let budget = self.state.budget();
         budget.begin_frame(false)?;
@@ -1067,11 +1222,10 @@ impl XrefDocument {
                         usize::try_from(number).ok().and_then(|i| marks.get(i))
                     {
                         budget.restore(kinds);
-                        budget.take_back_admissions(admissions);
+                        self.state.take_back_admissions(admissions);
                     }
                 }
-                // Overlap is checked as before ADR 0046 (specs/core/resolve-cache.md item 5).
-                Event::Span(..) => {}
+                Event::Span(start, end) => budget.span(start, end)?,
                 Event::Read(dep) => match self.read_key(dep) {
                     Ok(_) | Err(SyntaxError::Malformed { .. } | SyntaxError::Unsupported(_)) => {}
                     Err(e) => return Err(e),
@@ -1091,13 +1245,6 @@ impl XrefDocument {
             .saturating_add(self.state.admitted_total())
             .saturating_add(cost)
             <= self.limits.max_retained_bytes_per_document
-    }
-
-    /// Takes back what a production made, for a read that then fails.
-    fn undo_made(&self, made: Made) {
-        if let Some(at) = made {
-            self.state.take_back_span(at);
-        }
     }
 
     /// [`Self::resolve`] for a read that only feeds the recovery report (specs/core/recovery.md
@@ -1190,13 +1337,14 @@ impl XrefDocument {
     }
 
     /// Reads the `N G obj` header of `r` at `offset`, the offset of `r`'s in-use entry; the
-    /// returned parser stands before the object's value. An offset inside an object parsed
-    /// before is not read (`indirect objects overlap`). When the entry doesn't hold its object
-    /// (that overlap, a header that doesn't match or fails to lex, an offset at or past the end
-    /// of the file), the view keeps that it missed an entry
-    /// ([`Self::missed_entry`]; specs/core/rebuild.md item 1); a limit is not a miss.
+    /// returned parser stands before the object's value. When the entry doesn't hold its object
+    /// (a header that doesn't match or fails to lex, an offset at or past the end of the file),
+    /// the view keeps that it missed an entry ([`Self::missed_entry`]; specs/core/rebuild.md
+    /// item 1); a limit is not a miss. An offset inside an object read before is found by the
+    /// outer read's overlap check ([`Self::check_spans`]), not here: a production branches only
+    /// on what the bytes decide (ADR 0046 point 4).
     fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'_, '_>, SyntaxError> {
-        let header = self.check_no_overlap(offset, None).and_then(|()| {
+        let header = (|| {
             let mut p = Parser::new(self.input(), offset, &self.limits, self.state.budget());
             let header = (
                 p.lexer.next_token()?,
@@ -1211,7 +1359,7 @@ impl XrefDocument {
                 }
                 _ => Err(malformed("object header does not match xref", offset)),
             }
-        });
+        })();
         let p = match header {
             Ok(p) => p,
             Err(e @ SyntaxError::Malformed { .. }) => {
@@ -1228,8 +1376,8 @@ impl XrefDocument {
     }
 
     /// The object `r` whose entry gives `offset`: its header, its value (and a stream's body),
-    /// then the span.
-    fn parse_at(&self, r: ObjRef, offset: usize) -> Result<(Arc<Object>, Made), SyntaxError> {
+    /// then the span event.
+    fn parse_at(&self, r: ObjRef, offset: usize) -> Result<Arc<Object>, SyntaxError> {
         let mut p = self.open_object(r, offset)?;
         // `endobj` is not required: the value, and the body of a stream, is all we need.
         let mut value = match p.parse_object()? {
@@ -1244,25 +1392,13 @@ impl XrefDocument {
             value => value,
         };
         let end = p.lexer.pos();
-        self.check_no_overlap(offset, Some(end))?;
         // ADR 0022 point 7: the handler decides what in it is decrypted, and decrypts it.
         if let Some(decryptor) = &self.decryptor {
             decryptor.decrypt_object(r, &mut value)?;
         }
         let value = mem::arc(value)?;
-        let span = self.record_span(offset, end)?;
-        Ok((value, span))
-    }
-
-    /// Records the span `start..end` of an object just parsed, as a span event too; its key when
-    /// this call added it, so that a read that then fails takes it back
-    /// ([`Self::undo_made`]; specs/core/syntax-memory.md item 5) and makes no other object
-    /// overlap. The `Arc` comes before the span, and the cache entry after it.
-    fn record_span(&self, start: usize, end: usize) -> Result<Option<usize>, SyntaxError> {
-        self.state.budget().record(Event::Span(start, end));
-        self.state.budget().refused()?;
-        let added = self.state.insert_span(start, end)?.is_none();
-        Ok(added.then_some(start))
+        self.state.budget().span(offset, end)?;
+        Ok(value)
     }
 
     /// The value of the indirect `/Length` `l` of the stream object `stream` (ISO 32000-2
@@ -1301,11 +1437,11 @@ impl XrefDocument {
             // it made) is taken back, as for an in-use one.
             Location::Compressed { stream: s, index } => {
                 let mark = self.state.budget().mark()?;
-                let (value, _) = self.compressed(l, s, index, false)?;
+                let value = self.compressed(l, s, index, false)?;
                 return Ok(match value.as_integer() {
                     Some(n) => stream::Length::Value(n),
                     None => {
-                        self.state.budget().take_back(mark);
+                        self.state.take_back(mark);
                         stream::Length::Unusable
                     }
                 });
@@ -1315,7 +1451,6 @@ impl XrefDocument {
         let mark = self.state.budget().mark()?;
         let read = self.open_object(l, offset).and_then(|mut p| {
             let mut value = p.parse_object()?;
-            self.check_no_overlap(offset, Some(p.lexer.pos()))?;
             if let Some(decryptor) = &self.decryptor {
                 decryptor.decrypt_object(l, &mut value)?;
             }
@@ -1329,7 +1464,7 @@ impl XrefDocument {
         match length {
             Ok(stream::Length::Value(n)) => Ok(stream::Length::Value(n)),
             Ok(stream::Length::Unusable) | Err(SyntaxError::Malformed { .. }) => {
-                self.state.budget().take_back(mark);
+                self.state.take_back(mark);
                 Ok(stream::Length::Unusable)
             }
             Err(e) => Err(e),
@@ -1340,23 +1475,21 @@ impl XrefDocument {
     /// The object stream's table is a value of its own, read through [`Self::read_table`], so
     /// the production that reads `r` records it as a value-read event and a hit replays the
     /// table's record (or produces the table again when it isn't cached). With `record` set (a
-    /// resolve of `r`), the object stream's span is checked against the spans recorded so far
-    /// and recorded, as a resolve records its object's ([`Self::record_span`]), so an overlap of
-    /// the object stream and a type 1 object is found whichever is read first: the later of the
-    /// two reads is malformed. The span is checked with `record` unset too, so a `/Length` whose
-    /// table is cached is checked as one that reads it. The span is the production's, not the
-    /// table's: a read that then fails takes it back ([`Self::undo_made`]), so a failed resolve
-    /// leaves no span
-    /// (specs/core/syntax-memory.md item 5), while the table it read stays cached as the value
-    /// it is. With `record` unset (a `/Length`, whose stream's resolve may still fail; like an
-    /// in-use `/Length`, it records no span), nothing is recorded.
+    /// resolve of `r`), the object stream's span is appended as a span event, as a resolve
+    /// appends its object's, for the outer read to check ([`Self::check_spans`]), so an overlap
+    /// of the object stream and a type 1 object is found whichever is read first in a job: the
+    /// later of the two reads is malformed. The span event is the production's, not the
+    /// table's: a read that then fails takes it back ([`Self::read_key`]), so a failed resolve
+    /// leaves no span (specs/core/syntax-memory.md item 5), while the table it read stays cached
+    /// as the value it is. With `record` unset (a `/Length`; like an in-use `/Length`, it
+    /// appends no span), nothing is appended.
     fn compressed(
         &self,
         r: ObjRef,
         stream: u32,
         index: Option<u16>,
         record: bool,
-    ) -> Result<(Arc<Object>, Made), SyntaxError> {
+    ) -> Result<Arc<Object>, SyntaxError> {
         if self.encrypted {
             return Err(objstm::ENCRYPTED);
         }
@@ -1369,15 +1502,11 @@ impl XrefDocument {
             &self.limits,
             self.state.budget(),
         )?)?;
-        // Checked on every read, a `/Length`'s included: a cached table's read ran no
-        // `objstm_body` check in this job (R1.1 of PR #1450).
-        let (at, end) = table.span();
-        self.check_no_overlap(at, Some(end))?;
-        if !record {
-            return Ok((value, None));
+        if record {
+            let (at, end) = table.span();
+            self.state.budget().span(at, end)?;
         }
-        let span = self.record_span(at, end)?;
-        Ok((value, span))
+        Ok(value)
     }
 
     /// Reads the offset table of the object stream numbered `stream` (the production of
@@ -1412,9 +1541,9 @@ impl XrefDocument {
     /// The object stream `s` at `at` and where it ends, read for its table whether or not a
     /// resolve cached it, so the `/Length` rule holds whatever was resolved before: its header,
     /// its dictionary and its body, with its `/Length` read as any stream's except that one in an
-    /// object stream is malformed (§7.5.7). It is checked against the spans recorded so far, is
-    /// not cached and goes through no handler (a compressed object of an encrypted document is
-    /// refused first); [`Self::compressed`] records its span once the resolve succeeds.
+    /// object stream is malformed (§7.5.7). It checks no span (ADR 0046 point 4), is not cached
+    /// and goes through no handler (a compressed object of an encrypted document is refused
+    /// first); [`Self::compressed`] appends its span event for a resolve.
     fn objstm_body(&self, s: ObjRef, at: usize) -> Result<(Stream, usize), SyntaxError> {
         let not_stream = || malformed("object stream is not a stream", at);
         let mut p = self.open_object(s, at)?;
@@ -1431,7 +1560,6 @@ impl XrefDocument {
         self.state.replace_loading_objstm(was);
         let data = data?;
         let end = p.lexer.pos();
-        self.check_no_overlap(at, Some(end))?;
         Ok((Stream { dict, data }, end))
     }
 
@@ -1445,42 +1573,49 @@ impl XrefDocument {
     }
 
     /// Caches `value` with its `record` as `key` and admits it in the job when its cost
-    /// ([`entry_cost`]) fits the job's rule ([`Self::fits_job`]) and what is left of the
-    /// retained-bytes budget; otherwise leaves the cache and the tally as they are (no eviction
-    /// yet), so the value is produced again when read again. A refused charge for the entry or
-    /// the admission is the memory limit, and nothing is cached or admitted.
+    /// ([`entry_cost`]) fits the job's rule ([`Self::fits_job`]), evicting what the job hasn't
+    /// admitted to make room ([`Self::admit`]); otherwise caches nothing, so each later read of
+    /// it in the job produces it again. A refused charge for the entry or the admission is the
+    /// memory limit, and nothing is cached or admitted.
     fn remember(&self, key: Key, value: &Value, record: Record) -> Result<(), SyntaxError> {
         let cost = entry_cost(value, &record);
-        let total = self.state.retained().saturating_add(cost);
-        if !self.fits_job(cost) || total > self.limits.max_retained_bytes_per_document {
+        if !self.fits_job(cost) {
             return Ok(());
         }
         let entry = mem::arc(Cached::new(value.clone(), record, cost))?;
-        let admissions = self.state.budget().admissions();
-        self.state.admit(key, cost)?;
-        if let Err(e) = self.state.cache_value(key, &entry) {
-            self.state.budget().take_back_admissions(admissions);
-            return Err(e);
-        }
-        self.state.set_retained(total);
-        Ok(())
+        self.admit(key, &entry)
     }
 
-    /// Fails if an object starting at `start` (and ending at `end`, once known) overlaps an
-    /// object parsed earlier. Re-reading the same object (same start) is allowed.
-    fn check_no_overlap(&self, start: usize, end: Option<usize>) -> Result<(), SyntaxError> {
-        if overlaps(&self.state.spans(), start, end) {
-            return Err(malformed("indirect objects overlap", start));
+    /// Admits `key` in the job when its entry's cost fits the job's rule ([`Self::fits_job`]),
+    /// and caches the entry if it isn't (a miss, or a hit whose entry was evicted during its
+    /// replay), evicting values the job hasn't admitted, least recently used first, until it
+    /// fits (ADR 0046 point 5). A value that doesn't fit is neither admitted nor cached. A
+    /// refused charge admits and caches nothing.
+    fn admit(&self, key: Key, entry: &Arc<Cached>) -> Result<(), SyntaxError> {
+        let cost = entry.cost();
+        if !self.fits_job(cost) {
+            return Ok(());
         }
-        Ok(())
+        let admissions = self.state.budget().admissions();
+        self.state.admit(key, cost)?;
+        let max = self.limits.max_retained_bytes_per_document;
+        let cached = self.state.cache_admitted(key, entry, max);
+        // `Ok(false)` is unreachable by `fits_job` (`ValueCache::insert_pinned`); if reached,
+        // the value is neither admitted nor cached, as one that doesn't fit.
+        if !matches!(cached, Ok(true)) {
+            self.state.take_back_admissions(admissions);
+        }
+        cached.map(drop)
     }
 }
 
 /// The retained cost of a cache entry holding `value` and its `record` (ADR 0046 point 5;
 /// specs/core/resolve-cache.md item 2): the value's ([`value_cost`]), the entry's own `Arc`
-/// allocation (two counters and a [`Cached`]), and the record's buffer, none when it is empty.
+/// allocation (two counters and a [`Cached`]), the recency links of its map slot
+/// ([`crate::value_cache::slot_links_cost`]), and the record's buffer, none when it is empty.
 pub(crate) fn entry_cost(value: &Value, record: &Record) -> u64 {
-    let entry = alloc_bytes(size_u64(size_of::<Cached>()).saturating_add(16));
+    let entry = alloc_bytes(size_u64(size_of::<Cached>()).saturating_add(16))
+        .saturating_add(crate::value_cache::slot_links_cost());
     let events = match record.heap_len() {
         0 => 0,
         n => alloc_bytes(size_u64(n)),
@@ -1566,10 +1701,7 @@ fn overlaps(spans: &BTreeMap<usize, usize>, start: usize, end: Option<usize>) ->
     if spans.contains_key(&start) {
         return false;
     }
-    let inside_earlier = spans
-        .range(..start)
-        .next_back()
-        .is_some_and(|(_, e)| *e > start);
+    let inside_earlier = starts_inside(spans, start);
     let covers_later = end.is_some_and(|end| {
         spans
             .range(start.saturating_add(1)..)
@@ -1577,6 +1709,14 @@ fn overlaps(spans: &BTreeMap<usize, usize>, start: usize, end: Option<usize>) ->
             .is_some_and(|(s, _)| *s < end)
     });
     inside_earlier || covers_later
+}
+
+/// Whether `start` lies inside a recorded span that starts before it.
+fn starts_inside(spans: &BTreeMap<usize, usize>, start: usize) -> bool {
+    spans
+        .range(..start)
+        .next_back()
+        .is_some_and(|(_, e)| *e > start)
 }
 
 /// A trailer entry kept: its key, in an exact buffer, and its value.
@@ -2347,7 +2487,7 @@ mod tests {
     }
 
     /// Appends an xref table (objects 1.. at `offsets`) and a trailer to `out`.
-    fn with_xref(mut out: Vec<u8>, offsets: &[usize]) -> Vec<u8> {
+    pub(super) fn with_xref(mut out: Vec<u8>, offsets: &[usize]) -> Vec<u8> {
         let xref_at = out.len();
         let size = offsets.len().saturating_add(1);
         out.extend(format!("xref\n0 {size}\n0000000000 65535 f\r\n").as_bytes());
@@ -2456,13 +2596,13 @@ mod tests {
             retained_cost(&doc.resolve(obj(1)).expect("resolves")) + doc.entry_extra(obj(1))
         };
         let at = XrefDocument::parse(&data, &limits).expect("parses");
-        at.state.set_retained(cap - cost);
+        at.state.keep(cap - cost, cap);
         let a = at.resolve(obj(1)).expect("resolves");
         assert!(Arc::ptr_eq(&a, &at.resolve(obj(1)).expect("resolves")));
         assert_eq!(at.retained_bytes(), cap);
 
         let past = XrefDocument::parse(&data, &limits).expect("parses");
-        past.state.set_retained(cap - cost + 1);
+        past.state.keep(cap - cost + 1, cap);
         let a = past.resolve(obj(1)).expect("resolves");
         assert!(!Arc::ptr_eq(&a, &past.resolve(obj(1)).expect("resolves")));
         assert_eq!(past.retained_bytes(), cap - cost + 1);
@@ -2549,11 +2689,11 @@ mod tests {
         assert_eq!(doc.retained_bytes(), 0);
     }
 
-    /// An object rejected by the end-of-object overlap check (it covers an object parsed
-    /// earlier) is not cached: resolving it again fails the same way instead of returning a
-    /// cached value that skipped the check.
+    /// An object rejected by the outer read's overlap check (it covers an object read earlier
+    /// in the job) stays cached and is not admitted (ADR 0046 point 6): resolving it again
+    /// replays its record and fails the same way, never returning it unchecked.
     #[test]
-    fn object_rejected_for_overlap_is_not_cached() {
+    fn object_rejected_for_overlap_stays_cached_unadmitted() {
         let mut out = b"%PDF-1.7\n".to_vec();
         let one = out.len();
         out.extend(b"1 0 obj\n(");
@@ -2570,7 +2710,9 @@ mod tests {
             )])))
         );
         let cached = doc.retained_bytes();
+        let mut lexed = Vec::new();
         for _ in 0..2 {
+            let before = doc.read_state().0;
             assert_eq!(
                 doc.resolve(obj(1)).map(|_| ()),
                 Err(SyntaxError::Malformed {
@@ -2578,10 +2720,16 @@ mod tests {
                     offset: one,
                 })
             );
+            lexed.push(doc.read_state().0 - before);
         }
-        assert_eq!(doc.retained_bytes(), cached);
-        assert_eq!(doc.state.cache_len(), 1);
-        assert!(!doc.state.is_cached(obj(1)));
+        // Its production ended before the outer read's overlap check (ADR 0046 point 6), so
+        // it is cached, and the failed read took its admission back: the second read replays
+        // its record, charging what the first parse did, and fails the same way.
+        assert!(doc.retained_bytes() > cached);
+        assert_eq!(doc.state.cache_len(), 2);
+        assert!(doc.state.is_cached(obj(1)) && !doc.state.is_admitted(obj(1)));
+        assert!(lexed[0] > 0);
+        assert_eq!(lexed[0], lexed[1]);
     }
 
     /// glibc chunk sizes: 8-byte header, 16-byte rounding, 32-byte minimum; no allocation is
@@ -3564,3 +3712,11 @@ mod tests {
 #[cfg(test)]
 #[path = "read_key_tests.rs"]
 mod read_key_tests;
+
+#[cfg(test)]
+#[path = "value_cache_tests.rs"]
+mod value_cache_tests;
+
+#[cfg(test)]
+#[path = "overlap_tests.rs"]
+mod overlap_tests;
