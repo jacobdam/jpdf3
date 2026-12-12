@@ -26,7 +26,9 @@ keeping the reader across runs is #1470 (ADR 0045 task 11 part 2), which reuses 
 2. **Its writes.** `XrefDocument::commit_page_walk(write)` runs `write` on the continuation and
    then commits (specs/core/doc-state.md item 3): so the continuation only ever changes at a
    commit point, a restore leaves it as the last one did, and the undo log needs no entry for
-   it. A `write` that fails leaves it unchanged and commits nothing. `page_walk(read)` reads it.
+   it. A `write` that fails commits nothing, and nothing puts back what it changed: it must
+   leave the continuation unchanged, which the walk's does (its one fallible step, the
+   insert into `seen`, comes first). `page_walk(read)` reads it.
    `drop_page_walk()` takes it out with no commit point. `end()`, `cancel()` and a `begin` of
    another operation (which cancels) take it out too, and the rebuild drops it with the old
    view's state (specs/core/doc-state.md item 7).

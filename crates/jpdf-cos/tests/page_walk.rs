@@ -151,16 +151,30 @@ fn finished(doc: &XrefDocument) -> Option<usize> {
 
 /// The walk of `file` under one operation, from a store holding only the chain read's chunks,
 /// supplied only what each `NeedData` names, restored and rerun after each.
+///
+/// Two stops restored to one commit point (the same kids finished) must hold the same retained
+/// bytes: a commit inside a kid would keep the kid's reads in the second. After an answer, a
+/// restore must change nothing: the answer is the walk's last commit point.
 fn starved(file: &[u8]) -> Result<Starved, String> {
     let limits = Limits::default();
     let (mut doc, mut held) = open_starved(file)?;
     doc.begin(Operation::new(1)).map_err(|e| e.to_string())?;
     let mut stops = Vec::new();
+    let mut last: Option<(Option<usize>, u64)> = None;
     for _ in 0..64 {
         match flat_page_tree(&doc, &limits) {
             Err(CosError::Syntax(SyntaxError::NeedData(chunks))) => {
                 doc.restore().map_err(|e| e.to_string())?;
-                stops.push(finished(&doc));
+                let stop = (finished(&doc), doc.retained_bytes());
+                if let Some(before) = last.filter(|b| b.0.is_some() && b.0 == stop.0)
+                    && before != stop
+                {
+                    return Err(format!(
+                        "two stops at one commit point: {before:?}, {stop:?}"
+                    ));
+                }
+                last = Some(stop);
+                stops.push(stop.0);
                 if chunks.as_slice().is_empty() {
                     return Err("a NeedData named no chunk".to_owned());
                 }
@@ -172,6 +186,16 @@ fn starved(file: &[u8]) -> Result<Starved, String> {
                 }
             }
             walked => {
+                if walked.is_ok() {
+                    let at = (doc.recovery(), doc.retained_bytes(), finished(&doc));
+                    doc.restore().map_err(|e| e.to_string())?;
+                    let again = (doc.recovery(), doc.retained_bytes(), finished(&doc));
+                    if again != at {
+                        return Err(format!(
+                            "a restore after the answer: {at:?}, then {again:?}"
+                        ));
+                    }
+                }
                 doc.end();
                 return Ok(Starved {
                     outcome: Outcome {
@@ -199,8 +223,21 @@ type Case<'a> = (&'a str, Vec<u8>, &'a [usize], Option<Tolerance>);
 fn a_starved_walk_answers_as_the_whole_walk() -> Result<(), String> {
     let untyped: &[u8] = b"<< /Parent 2 0 R >>";
     // (name, file, the stops with a continuation, a tolerance the whole walk reports).
-    let cases: [Case; 5] = [
+    let late_type: &[u8] = b"<< /Type 10 0 R /Parent 2 0 R >>";
+    let cases: [Case; 6] = [
         ("three pages", three(), &[0, 1, 2], None),
+        // Kid 4's /Type is object 10, after the three pages: the walk stops twice in kid 4.
+        (
+            "a kid's indirect /Type in a later chunk",
+            spread(
+                &[late_type, PAGE, PAGE],
+                &[0, 1, 2],
+                "/Count 3",
+                &[b"/Page"],
+            ),
+            &[0, 0, 1, 2],
+            None,
+        ),
         (
             "an untyped first page",
             spread(&[untyped, PAGE, PAGE], &[0, 1, 2], "/Count 3", &[]),
@@ -309,6 +346,56 @@ fn a_rerun_skips_the_first_segment() -> Result<(), String> {
     })
     .map_err(|()| "commit")?;
     assert_eq!(flat_page_tree(&doc, &limits), Ok((1, Tolerances::NONE)));
+    Ok(())
+}
+
+#[test]
+fn a_rerun_checks_the_page_limit_of_its_call() -> Result<(), String> {
+    // Three kids: a walk stopped at kid 4 under the default limits, rerun with `max_pages` 3
+    // answers and with 2 is `LimitExceeded("pages")`, as a walk from the start is.
+    let file = three();
+    for (max, want) in [
+        (3, Ok((3, Tolerances::NONE))),
+        (2, Err(CosError::LimitExceeded("pages"))),
+    ] {
+        let (mut doc, mut held) = open_starved(&file)?;
+        doc.begin(Operation::new(1)).map_err(|e| e.to_string())?;
+        loop {
+            let stopped = flat_page_tree(&doc, &Limits::default());
+            let Err(CosError::Syntax(SyntaxError::NeedData(chunks))) = stopped else {
+                return Err(format!("{stopped:?}"));
+            };
+            doc.restore().map_err(|e| e.to_string())?;
+            for &i in chunks.as_slice() {
+                held.insert(i);
+                doc.supply(i, chunk(&file, i)?).map_err(|e| e.to_string())?;
+            }
+            if finished(&doc).is_some() {
+                break;
+            }
+        }
+        // Every chunk, so the rerun answers.
+        for i in 0..file.len().div_ceil(CHUNK) {
+            if held.insert(i) {
+                doc.supply(i, chunk(&file, i)?).map_err(|e| e.to_string())?;
+            }
+        }
+        let limits = Limits {
+            max_pages: max,
+            ..Limits::default()
+        };
+        assert_eq!(
+            flat_page_tree(&doc, &limits),
+            want,
+            "max_pages {max}: the rerun"
+        );
+        let whole = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+        assert_eq!(
+            flat_page_tree(&whole, &limits),
+            want,
+            "max_pages {max}: from the start"
+        );
+    }
     Ok(())
 }
 

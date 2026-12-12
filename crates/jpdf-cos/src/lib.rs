@@ -97,6 +97,11 @@ fn walk(doc: &XrefDocument, limits: &Limits) -> Result<(usize, Tolerances), CosE
             Ok::<_, CosError>(())
         })?;
     }
+    // A rerun skips `kid_refs`, the page limit's check: `limits` comes with each call, so the
+    // continuation's kids are checked against this call's limit again.
+    if doc.page_walk(|w| w.map_or(0, |w| w.kids.len())) > limits.max_pages {
+        return Err(CosError::LimitExceeded("pages"));
+    }
     // `kids` and `seen` stay alive in the continuation while every kid is resolved. Both are
     // charged to the process's meter, and the walk checkpoints once per kid (ADR 0017 §2, P8;
     // specs/core/runtime-memory.md item 2). `seen` was reserved for every kid when the walk

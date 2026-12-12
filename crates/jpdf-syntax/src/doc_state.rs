@@ -796,8 +796,9 @@ impl DocState {
 
     /// A commit point of the page tree walk (ADR 0045 point 6): `write` changes the
     /// continuation, then the state commits ([`Self::commit`]), so the continuation and every
-    /// counter agree. A `write` that fails leaves the continuation as it found it, and nothing
-    /// commits.
+    /// counter agree. A `write` that fails commits nothing; nothing here puts back what it
+    /// changed, so it must leave the continuation as it found it (the walk's does: its only
+    /// fallible step, the insert into `seen`, comes before its other changes).
     pub(crate) fn commit_page_walk<E>(
         &self,
         write: impl FnOnce(&mut Option<PageWalk>) -> Result<(), E>,
