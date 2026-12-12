@@ -181,7 +181,19 @@ fn jpdf_reads_a_prev_to_the_xrefstm_stream_as_qpdf_and_mutool_do() {
     assert_eq!(rows.len(), inputs.len(), "24 rows");
     for (row, (trailer, dict)) in rows.iter().zip(&inputs) {
         assert_eq!(row.len(), 11, "{row:?}");
-        let [t, d, fnv, qpdf, qpdf_pages, _, mutool, mutool_pages, _, pdfinfo_pages, _] = row[..]
+        let [
+            t,
+            d,
+            fnv,
+            qpdf,
+            qpdf_pages,
+            _,
+            mutool,
+            mutool_pages,
+            _,
+            pdfinfo_pages,
+            _,
+        ] = row[..]
         else {
             panic!("{row:?}: 11 cells");
         };
@@ -339,7 +351,11 @@ fn the_shared_stream_is_lexed_once() {
         let (both, prev) = (build("both", dict), build("prev", dict));
         let key = both.len().saturating_sub(prev.len());
         let (b, p) = (least(&both, lex), least(&prev, lex));
-        assert_eq!(b, (p.0.saturating_add(key), spent.clone()), "{dict}: key {key}");
+        assert_eq!(
+            b,
+            (p.0.saturating_add(key), spent.clone()),
+            "{dict}: key {key}"
+        );
         let (b, p) = (least(&both, objects), least(&prev, objects));
         assert_eq!(b, (p.0.saturating_add(1), made.clone()), "{dict}");
     }
