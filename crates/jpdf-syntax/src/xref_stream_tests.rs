@@ -484,28 +484,48 @@ fn a_filtered_stream_is_unsupported() {
     }
 }
 
-/// §7.5.8.2 makes the dictionary's values direct; how the engines read an indirect `/Length`
-/// is not measured (#1027), so it is `Unsupported`, whatever the object says (the data's
-/// real length, 18, or one less). A stream section at an offset before its object is too, and
-/// with neither the file opens (R1.3, R1.7 of PR #1026).
+/// #1027 (tests/xref_stream_offsets.rs has the engines' whole neighborhood): an indirect
+/// `/Length` at a `startxref` offset is not resolved but read as no `/Length`, whatever the
+/// object says (the data's real length, 18, or one less), as qpdf, mutool and pdfinfo read it
+/// (a direct `/Length` that isn't an integer, `/L`, reads the same); and an offset at the white space before the stream's object reads the stream there, noting
+/// `OffsetBeforeToken`, where a comment before it holds no section (mutool repairs, qpdf
+/// reads). Both were `Unsupported` before #1027 (R1.3, R1.7 of PR #1026).
 #[test]
-fn unmeasured_stream_readings_are_unsupported() {
-    let indirect = SyntaxError::Unsupported("indirect /Length of a cross-reference stream");
+fn measured_stream_readings() {
+    let without = usual(&[CATALOG, b"18"], "/Size 4 /W [1 4 1] /Length /L");
+    let recovered = NONE.with(Tolerance::StreamLengthRecovered);
+    assert_eq!(
+        parse(&without).expect("opens").recovery().tolerances(),
+        recovered
+    );
     for length in [&b"18"[..], b"17"] {
         let data = usual(&[CATALOG, length], "/Size 4 /W [1 4 1] /Length 2 0 R");
-        assert_eq!(parse_err(&data), indirect);
+        let doc = parse(&data).expect("opens");
+        assert_eq!(doc.recovery().tolerances(), recovered);
+        assert_eq!(
+            value(&doc, 2),
+            Ok(Object::Integer(18 - i64::from(length == b"17")))
+        );
     }
     let data = usual(&[CATALOG, b"18"], "/Size 4 /W [1 4 1]");
     assert!(parse(&data).is_ok());
     let at = stream_at(&data);
-    let early = String::from_utf8_lossy(&data)
-        .replace(
-            &format!("startxref\n{at}\n"),
-            &format!("startxref\n{}\n", at - 1),
-        )
-        .into_bytes();
-    let before = SyntaxError::Unsupported("cross-reference stream offset before its object");
-    assert_eq!(parse_err(&early), before);
+    // Edited as bytes: the records hold 0xFF, which a text round trip would change (the old
+    // test's fixture did, unseen while the offset was refused before the data was read).
+    let tail = format!("startxref\n{at}\n%%EOF\n");
+    assert!(data.ends_with(tail.as_bytes()));
+    let mut early = data[..data.len() - tail.len()].to_vec();
+    early.extend(format!("startxref\n{}\n%%EOF\n", at - 1).bytes());
+    assert_eq!(early[at - 1], b'\n');
+    let doc = parse(&early).expect("opens");
+    let before = NONE.with(Tolerance::OffsetBeforeToken);
+    assert_eq!(doc.recovery().tolerances(), before);
+    assert_eq!(doc.recovery().rebuild(), None);
+    // `%` and a line feed between that LF and the header: no section at the offset.
+    let mut comment = early.clone();
+    comment.splice(at..at, *b"%\n");
+    let at_comment = bad("comment before a cross-reference stream's object", at - 1);
+    assert_eq!(parse_err(&comment), at_comment);
 }
 
 /// `max_xref_entries` counts every `/Index` subsection and every section of a chain, tables
@@ -668,14 +688,15 @@ fn a_hybrid_files_stream_comes_after_its_table() {
         assert_eq!(with_limits(&data, 5, 1), Err(SECTIONS));
     }
     // Each `/XRefStm` that isn't a readable stream: the table alone, the kind set. A stream that
-    // fails after its first record is read (`late`) contributes nothing, that record included. An
-    // offset at the white space before the stream's header is refused until #1027
-    // measures it (qpdf, mutool and pdfinfo read the stream from one LF early).
+    // fails after its first record is read (`late`) contributes nothing, that record included.
+    // An offset at the white space before the stream's header reads the stream, as qpdf, mutool
+    // and pdfinfo read it (#1027; tests/xref_stream_offsets.rs has the whole neighborhood).
     let at = stream_at(&hybrid("", "", "ok"));
     let before = format!("/XRefStm {}", at.saturating_sub(1));
+    let early = NONE.with(Tolerance::OffsetBeforeToken);
+    assert_eq!(read("", &before, "ok"), (string("stream"), early));
     let inside = format!("/XRefStm {}", at.saturating_add(1));
     for (xrefstm, data) in [
-        (before.as_str(), "ok"),
         (inside.as_str(), "ok"),
         ("/XRefStm 9", "ok"),
         ("/XRefStm 999999", "ok"),

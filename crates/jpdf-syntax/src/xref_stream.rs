@@ -50,12 +50,17 @@ pub(crate) fn stream_dict(p: &mut Parser<'_, '_>) -> Result<Option<Dict>, Syntax
 }
 
 /// Reads the rest of the cross-reference stream at `offset`, whose dictionary `dict` the parser
-/// stands after: the `stream` keyword, the body (§7.3.8; a `/Length` that is a reference is
-/// `Unsupported`, since §7.5.8.2 makes every value of this dictionary direct), then its entries,
-/// appended to `entries` in file order. Returns the offset just past `endstream`.
+/// stands after: the `stream` keyword, the body (§7.3.8), then its entries, appended to
+/// `entries` in file order. Returns the offset just past `endstream`. §7.5.8.2 makes every value
+/// of this dictionary direct: a `/Length` that is a reference is not resolved but read as an
+/// unusable one, the data running to the first `endstream`, as qpdf, mutool and pdfinfo read it
+/// at a `startxref` or `/Prev` offset. At a hybrid file's `/XRefStm` offset (`hybrid`), where
+/// qpdf repairs the file and mutool reads the stream, it is `Unsupported`
+/// (tests/engines/xref_stream_offsets.tsv, #1027).
 pub(crate) fn read_body_and_entries(
     p: &mut Parser<'_, '_>,
     offset: usize,
+    hybrid: bool,
     dict: &Dict,
     limits: &Limits,
     entries: &mut Vec<Entry>,
@@ -66,8 +71,7 @@ pub(crate) fn read_body_and_entries(
         return Err(malformed("cross-reference stream without data", offset));
     }
     let budget = p.lexer.budget();
-    // §7.5.8.2 makes every value here direct; how the engines read an indirect `/Length` is not
-    // measured yet (#1027), so it is refused, as every stream section was before #575.
+    // An indirect `/Length` is never resolved: the engines read it as no `/Length` (#1027).
     let mut indirect = false;
     let length = || {
         stream::length_of(dict, budget, |_| {
@@ -75,12 +79,11 @@ pub(crate) fn read_body_and_entries(
             Ok(stream::Length::Unusable)
         })
     };
-    let body = stream::read_body(&mut p.lexer, length)?;
-    // Every byte lexed up to here was checked (the lexer checks before it answers); the data
+    let body = stream::read_body(&mut p.lexer, length)?; // Every byte lexed up to here was checked (the lexer checks before it answers); the data
     // itself is not lexed: it is read below at constant work per entry, and every record read
     // in the document, a failed `/XRefStm`'s included, counts against `max_xref_entries`.
     p.lexer.check_budget()?;
-    if indirect {
+    if indirect && hybrid {
         return Err(SyntaxError::Unsupported(
             "indirect /Length of a cross-reference stream",
         ));

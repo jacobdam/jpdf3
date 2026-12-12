@@ -608,6 +608,7 @@ impl XrefDocument {
                                 &mut spans,
                                 &mut entries,
                                 &mut total_entries,
+                                &mut seen,
                             )?;
                             mem::hash_insert(&mut stm_tried, at, read)?;
                             // Counted once read, so an ignored `/XRefStm` counts nothing (R1.1
@@ -1919,19 +1920,21 @@ struct Source<'d, 'b> {
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
 /// A limit, `NeedData` and `Cancelled` are returned as they are. A stream whose chunks aren't
 /// held yet (`NeedData`, ADR 0045 point 2) is not a stream that can't be read, so it is never
-/// `XRefStmIgnored`.
+/// `XRefStmIgnored`. A stream read at an offset before its object adds `OffsetBeforeToken` to
+/// `seen` (#1027); one that can't be read adds nothing.
 fn read_xref_stm(
     src: Source<'_, '_>,
     at: usize,
     spans: &mut BTreeMap<usize, usize>,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
+    seen: &mut Tolerances,
 ) -> Result<bool, SyntaxError> {
     if at >= src.data.len() || overlaps(spans, at, None) {
         return Ok(false);
     }
     let (kept, noted) = (entries.len(), src.budget.noted());
-    // A stream section notes no layout tolerance (`seen` is for tables).
+    // The one layout tolerance a stream section notes, kept only if it is read.
     let mut here = Tolerances::NONE;
     // An `/XRefStm` that can't be read starts no rebuild (`false` below), so its cause is unused.
     let mut cause = RebuildCause::NoSectionAtOffset;
@@ -1966,6 +1969,7 @@ fn read_xref_stm(
         }
     };
     mem::btree_insert(spans, at, end)?;
+    *seen = seen.union(here);
     Ok(true)
 }
 
@@ -2015,6 +2019,13 @@ fn parse_section(
     *cause = RebuildCause::NoSectionAtOffset;
     let mut start = offset;
     let mut p = Parser::new(data, offset, limits, budget);
+    // Table 1 white space at the offset is stepped over first, each byte charged as
+    // `next_token` would charge it, so that a stream section can tell it from a comment
+    // (#1027): where its token starts, and whether a comment comes first. The byte looked at
+    // there is the one `next_token` lexes next.
+    p.lexer.skip_whitespace()?;
+    let token_at = p.lexer.pos();
+    let comment = data.byte(token_at)? == Some(b'%');
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
     let first = match p.lexer.next_token() {
@@ -2049,16 +2060,25 @@ fn parse_section(
                 });
             };
             *cause = RebuildCause::BadSection;
-            // `OffsetBeforeToken` has no engine table for stream sections yet (P14, #1027):
-            // refused, as every stream section was before #575 (R1.3 of PR #1026).
-            if starts_before_token(data, offset)? {
-                return Err(SyntaxError::Unsupported(
-                    "cross-reference stream offset before its object",
+            // An offset before the `N G obj` header (P14, #1027;
+            // tests/engines/xref_stream_offsets.tsv): qpdf, mutool and pdfinfo step over Table 1
+            // white space there at all three offset kinds (`OffsetBeforeToken`), but mutool
+            // repairs the file where a comment comes first, which qpdf steps over: an offset at
+            // a comment holds no stream section (`BadSection`; at `/XRefStm`, `XRefStmIgnored`).
+            if comment {
+                return Err(malformed(
+                    "comment before a cross-reference stream's object",
+                    offset,
                 ));
+            }
+            if token_at > offset {
+                *seen = seen.with(Tolerance::OffsetBeforeToken);
+                start = token_at;
             }
             let end = xref_stream::read_body_and_entries(
                 &mut p,
                 offset,
+                want == Want::Stream,
                 &dict,
                 limits,
                 entries,
