@@ -13,8 +13,7 @@
 //!
 //! **Recency.** An evictable value moves to the list's tail when a read looks it up, and a
 //! released value joins the tail when it is released (a job's admitted values at the next
-//! `begin`). A pinned value's reads don't move it: it is not in
-//! the list.
+//! `begin`). A pinned value's reads don't move it: it is not in the list.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

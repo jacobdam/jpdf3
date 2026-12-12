@@ -56,8 +56,8 @@ journal links are relative to `ops/`, as they were there.
   change no line no finding names and regrade rather than "fix anyway" (PR #528, PR #551,
   [journal](journal/2026-11-28/2052-510-jpdf-mem.md); PR #732, [journal](journal/2026-11-30/0650-552-no-clone.md)); fix
   a false claim by narrowing it, not by a new rule (PR #540, [journal](journal/2026-11-28/1448-78-lenient-read.md)), by
-  cutting the claim, never by a negative one ("no test does X": grep the tests for the operation first; PR #1458 S4.1,
-  R5.1, [journal](journal/2026-12-11/2218-1456-string-lex.md));
+  cutting the claim, never by a negative one ("no test does X": grep the tests for the operation and the refusal it
+  names first; PR #1458 S4.1, R5.1, [journal](journal/2026-12-11/2218-1456-string-lex.md));
   rewrap and `awk 'length>100'` each touched paragraph (PR #895, [journal](journal/2026-12-06/0125-892-count-no-libtest.md));
   run one mutant per near-miss assertion of a post-cap test (PR #866, [journal](journal/2026-12-05/1922-866-ratchet.md));
   a regrade the two reviewers split on counts as rejected (PR #882, [journal](journal/2026-12-05/2007-579-std-handler.md)).
