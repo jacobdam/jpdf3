@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use jpdf_syntax::{Limits, ObjRef, Object, SyntaxError, Tolerance, Tolerances, XrefDocument};
+use jpdf_syntax::{
+    Deferred, Limits, ObjRef, Object, PageWalk, SyntaxError, Tolerance, Tolerances, XrefDocument,
+};
 
 mod mem;
 #[cfg(test)]
@@ -70,46 +72,48 @@ pub fn flat_page_tree(
     doc: &XrefDocument,
     limits: &Limits,
 ) -> Result<(usize, Tolerances), CosError> {
-    let mut tolerances = Tolerances::NONE;
-    let root = doc
-        .trailer()
-        .get(b"Root")
-        .and_then(Object::as_ref)
-        .ok_or(CosError::Malformed("trailer /Root is not a reference"))?;
-    // Beyond the resolve cache (bounded by `max_retained_bytes_per_document`), only one parsed
-    // object is held at a time: each handle is dropped once the entries we need are extracted
-    // (as references or classifications), before the next object is resolved, so an uncached
-    // object is freed right away.
-    let (pages_ref, catalog_type) = {
-        let catalog = doc.resolve(root)?;
-        let catalog = catalog
-            .as_dict()
-            .ok_or(CosError::Malformed("catalog is not a dictionary"))?;
-        let pages_ref = catalog
-            .get_noting(b"Pages", &mut tolerances)
-            .and_then(Object::as_ref)
-            .ok_or(CosError::Malformed("catalog /Pages is not a reference"))?;
-        let catalog_type = catalog.get_noting(b"Type", &mut tolerances);
-        (pages_ref, Entry::of(catalog_type, is_catalog))
-    };
-    // §7.7.2: the catalog is not a page tree node. No reference engine counts a catalog that
-    // is its own page tree root (qpdf and pdfinfo: 0 pages, mutool: an error; #555).
-    if pages_ref == root {
-        return Err(CosError::Malformed("catalog is its own page tree root"));
+    let walked = walk(doc, limits);
+    // The continuation stays only for a rerun after a supply (ADR 0045 point 6); an answer
+    // takes it out at the walk's last commit point, inside `walk`, and any other error here.
+    if !matches!(
+        walked,
+        Ok(_) | Err(CosError::Syntax(SyntaxError::NeedData(_)))
+    ) {
+        doc.drop_page_walk();
     }
-    let (kids, root_type, count) = root_kids(doc, pages_ref, limits, &mut tolerances)?;
-    // `kids` and `seen` stay alive while every kid is resolved. Both are charged to the
-    // process's meter, and the walk checkpoints once per kid (ADR 0017 §2, P8;
-    // specs/core/runtime-memory.md item 2). `seen` is a map to `()` because `jpdf-mem` charges
-    // map growth; reserved once, it never grows in the loop.
-    let mut seen: HashMap<ObjRef, ()> = HashMap::new();
-    mem::hash_reserve(&mut seen, kids.len())?;
-    for &r in &kids {
+    walked
+}
+
+/// [`flat_page_tree`] from the continuation `doc` holds (ADR 0045 point 6;
+/// specs/core/page-walk.md), or from the trailer when it holds none. It makes a commit point
+/// once the root's kids are read, after each kid it finishes and once the report is read, and
+/// writes the continuation only there ([`XrefDocument::commit_page_walk`]): a run that ends in
+/// `NeedData` leaves it at the last one, and the rerun goes on from there.
+fn walk(doc: &XrefDocument, limits: &Limits) -> Result<(usize, Tolerances), CosError> {
+    if doc.page_walk(|w| w.is_none()) {
+        let started = start(doc, limits)?;
+        doc.commit_page_walk(|w| {
+            *w = Some(started);
+            Ok::<_, CosError>(())
+        })?;
+    }
+    // `kids` and `seen` stay alive in the continuation while every kid is resolved. Both are
+    // charged to the process's meter, and the walk checkpoints once per kid (ADR 0017 §2, P8;
+    // specs/core/runtime-memory.md item 2). `seen` was reserved for every kid when the walk
+    // started, so it never grows in the loop.
+    while let Some(Next {
+        kid: r,
+        root,
+        pages,
+        mut tolerances,
+        seen,
+    }) = doc.page_walk(next)
+    {
         mem::checkpoint()?;
         if r == root {
             return Err(CosError::Malformed("page tree kid is the catalog"));
         }
-        if r == pages_ref || mem::hash_insert(&mut seen, r, ())?.is_some() {
+        if r == pages || seen {
             return Err(CosError::Malformed("page tree node appears twice"));
         }
         // A repeated `/Kids` is noted only when `/Kids` is read: when `/Type` names no type.
@@ -120,8 +124,8 @@ pub fn flat_page_tree(
                 .as_dict()
                 .ok_or(CosError::Malformed("page tree kid is not a dictionary"))?;
             (
-                Entry::of(dict.get_noting(b"Type", &mut tolerances), NodeType::of),
-                Entry::of(dict.get_noting(b"Kids", &mut kids_seen), is_present),
+                entry(dict.get_noting(b"Type", &mut tolerances), NodeType::of),
+                entry(dict.get_noting(b"Kids", &mut kids_seen), is_present),
             )
         };
         // §7.7.3.2–§7.7.3.3 require /Type; real writers omit it. Read leniently
@@ -145,7 +149,31 @@ pub fn flat_page_tree(
             NodeType::Pages => return Err(CosError::Unsupported("nested page trees")),
             NodeType::Other => return Err(CosError::Malformed("page tree kid has no valid /Type")),
         }
+        // The kid is finished: a commit point (ADR 0045 point 6). The insert comes first, so a
+        // refused one leaves the continuation as it was.
+        doc.commit_page_walk(|w| match w {
+            Some(w) => {
+                mem::hash_insert(&mut w.seen, r, ())?;
+                w.next = w.next.saturating_add(1);
+                w.tolerances = tolerances;
+                Ok(())
+            }
+            None => Err(WALK_GONE),
+        })?;
     }
+    let (catalog_type, root_type, count, pages, mut tolerances) = doc
+        .page_walk(|w| {
+            w.map(|w| {
+                (
+                    w.catalog_type,
+                    w.root_type,
+                    w.count,
+                    w.kids.len(),
+                    w.tolerances,
+                )
+            })
+        })
+        .ok_or(WALK_GONE)?;
     // Tolerances (specs/core/recovery.md), read once the walk has succeeded. A malformed object
     // they read is the answer "not the expected value", so a malformed file opens as it did
     // before they were reported; any other error is passed on as it is (`read_for_report`,
@@ -163,16 +191,96 @@ pub fn flat_page_tree(
     if count
         .read_for_report(doc, count_of, None)?
         .and_then(|c| usize::try_from(c).ok())
-        != Some(kids.len())
+        != Some(pages)
     {
         tolerances = tolerances.with(Tolerance::PageCountMismatch);
     }
-    Ok((kids.len(), tolerances))
+    // The walk's last commit point: it has answered, so its continuation goes.
+    doc.commit_page_walk(|w| {
+        *w = None;
+        Ok::<_, CosError>(())
+    })?;
+    Ok((pages, tolerances))
+}
+
+/// The answer when a walk in progress finds no continuation: only a commit point or the walk's
+/// answer takes it out, so no run of `walk` returns this.
+const WALK_GONE: CosError = CosError::Malformed("page tree walk lost its place");
+
+/// What the loop reads of the continuation for its next kid.
+struct Next {
+    kid: ObjRef,
+    root: ObjRef,
+    pages: ObjRef,
+    tolerances: Tolerances,
+    /// Whether the kid is among the kids finished.
+    seen: bool,
+}
+
+/// The next kid of the walk `w`, if one is left.
+fn next(w: Option<&PageWalk>) -> Option<Next> {
+    let w = w?;
+    let &kid = w.kids.get(w.next)?;
+    Some(Next {
+        kid,
+        root: w.root,
+        pages: w.pages,
+        tolerances: w.tolerances,
+        seen: w.seen.contains_key(&kid),
+    })
+}
+
+/// The walk's first segment: the catalog, the root's kids and the entries the report reads,
+/// with `seen` reserved for every kid.
+fn start(doc: &XrefDocument, limits: &Limits) -> Result<PageWalk, CosError> {
+    let mut tolerances = Tolerances::NONE;
+    let root = doc
+        .trailer()
+        .get(b"Root")
+        .and_then(Object::as_ref)
+        .ok_or(CosError::Malformed("trailer /Root is not a reference"))?;
+    // Beyond the resolve cache (bounded by `max_retained_bytes_per_document`), only one parsed
+    // object is held at a time: each handle is dropped once the entries we need are extracted
+    // (as references or classifications), before the next object is resolved, so an uncached
+    // object is freed right away.
+    let (pages_ref, catalog_type) = {
+        let catalog = doc.resolve(root)?;
+        let catalog = catalog
+            .as_dict()
+            .ok_or(CosError::Malformed("catalog is not a dictionary"))?;
+        let pages_ref = catalog
+            .get_noting(b"Pages", &mut tolerances)
+            .and_then(Object::as_ref)
+            .ok_or(CosError::Malformed("catalog /Pages is not a reference"))?;
+        let catalog_type = catalog.get_noting(b"Type", &mut tolerances);
+        (pages_ref, entry(catalog_type, is_catalog))
+    };
+    // §7.7.2: the catalog is not a page tree node. No reference engine counts a catalog that
+    // is its own page tree root (qpdf and pdfinfo: 0 pages, mutool: an error; #555).
+    if pages_ref == root {
+        return Err(CosError::Malformed("catalog is its own page tree root"));
+    }
+    let (kids, root_type, count) = root_kids(doc, pages_ref, limits, &mut tolerances)?;
+    // `seen` is a map to `()` because `jpdf-mem` charges map growth; reserved once, it never
+    // grows in the loop.
+    let mut seen: HashMap<ObjRef, ()> = HashMap::new();
+    mem::hash_reserve(&mut seen, kids.len())?;
+    Ok(PageWalk {
+        root,
+        pages: pages_ref,
+        catalog_type,
+        root_type,
+        count,
+        kids,
+        next: 0,
+        seen,
+        tolerances,
+    })
 }
 
 /// The page tree root's `/Kids` as compact references, with its `/Type` (whether it is
 /// `/Pages`) and its `/Count` to read once the kids are walked.
-type RootKids = (Vec<ObjRef>, Entry<bool>, Entry<Option<i64>>);
+type RootKids = (Vec<ObjRef>, Deferred<bool>, Deferred<Option<i64>>);
 
 /// The page tree root's `/Kids` as compact references. ISO 32000-2 §7.7.3.2, Table 30. A
 /// repeated `/Type`, `/Count` or `/Kids` key is noted in `tolerances`.
@@ -190,8 +298,8 @@ fn root_kids(
         let dict = node
             .as_dict()
             .ok_or(CosError::Malformed("page tree root is not a dictionary"))?;
-        let root_type = Entry::of(dict.get_noting(b"Type", tolerances), is_pages);
-        let count = Entry::of(dict.get_noting(b"Count", tolerances), count_of);
+        let root_type = entry(dict.get_noting(b"Type", tolerances), is_pages);
+        let count = entry(dict.get_noting(b"Count", tolerances), count_of);
         let kids = dict.get_noting(b"Kids", tolerances);
         match kids.and_then(Object::as_ref) {
             Some(r) => (r, root_type, count),
@@ -263,27 +371,33 @@ fn is_present(value: Option<&Object>) -> bool {
     !matches!(value, None | Some(Object::Null))
 }
 
-/// A dictionary value read for one question: answered from the direct value while its
-/// dictionary is alive, or a reference to resolve once that dictionary is dropped.
-enum Entry<T> {
-    Value(T),
-    Indirect(ObjRef),
+/// `value` read for one question: answered now when it is direct, or the reference to resolve
+/// once its dictionary is dropped.
+fn entry<T>(value: Option<&Object>, read: fn(Option<&Object>) -> T) -> Deferred<T> {
+    match value.and_then(Object::as_ref) {
+        Some(r) => Deferred::Indirect(r),
+        None => Deferred::Value(read(value)),
+    }
 }
 
-impl<T> Entry<T> {
-    fn of(value: Option<&Object>, read: fn(Option<&Object>) -> T) -> Self {
-        match value.and_then(Object::as_ref) {
-            Some(r) => Self::Indirect(r),
-            None => Self::Value(read(value)),
-        }
-    }
+/// Reading a [`Deferred`] entry.
+trait Answer<T> {
+    fn read(self, doc: &XrefDocument, read: fn(Option<&Object>) -> T) -> Result<T, CosError>;
+    fn read_for_report(
+        self,
+        doc: &XrefDocument,
+        read: fn(Option<&Object>) -> T,
+        unread: T,
+    ) -> Result<T, CosError>;
+}
 
+impl<T> Answer<T> for Deferred<T> {
     /// The answer, resolving the reference one hop (§7.3.10): a resolved value that is itself
     /// a reference is answered as it is, not followed again.
     fn read(self, doc: &XrefDocument, read: fn(Option<&Object>) -> T) -> Result<T, CosError> {
         match self {
-            Self::Value(t) => Ok(t),
-            Self::Indirect(r) => Ok(read(Some(&*doc.resolve(r)?))),
+            Deferred::Value(t) => Ok(t),
+            Deferred::Indirect(r) => Ok(read(Some(&*doc.resolve(r)?))),
         }
     }
 
@@ -299,10 +413,10 @@ impl<T> Entry<T> {
         unread: T,
     ) -> Result<T, CosError> {
         match self {
-            Self::Value(t) => Ok(t),
+            Deferred::Value(t) => Ok(t),
             // A miss here is no used entry: it never starts the rebuild (specs/core/rebuild.md
             // item 1).
-            Self::Indirect(r) => match doc.resolve_for_report(r) {
+            Deferred::Indirect(r) => match doc.resolve_for_report(r) {
                 Ok(v) => Ok(read(Some(&*v))),
                 Err(SyntaxError::Malformed { .. }) => Ok(unread),
                 Err(e) => Err(e.into()),
