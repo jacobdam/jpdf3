@@ -399,11 +399,15 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   same order from the same commit point, so a host that supplies bytes in pieces gets the same
   view, charges and errors (ADR 0045 point 7; `a_starved_scan_answers_as_the_whole_scan`, and
   `a_starved_scan_fails_as_the_whole_scan` for the lexing budget spent past a batch end and in a
-  value, the entry cap and an `/Encrypt` refusal); a
-  header or trailer inside a comment line stopped at a batch end is still not read, since the
-  flag is part of the commit point (the `long-comment` fixture). Two hand-run mutants fail that
-  test: a commit point before a value is read (the rerun skips the header) and a scan that
-  starts over on each run (its bytes charged twice).
+  value, the entry cap and an `/Encrypt` refusal). One exception: `LimitExceeded("memory")`
+  from the allocator, since a starved run also allocates its asks (the list of a `NeedData`,
+  and the batch's 16 more indices), which the run with every chunk held never does; such a
+  refusal is final and drops the continuation (`a_refused_batch_is_final`). A header or
+  trailer inside a comment line stopped at a batch end is still not read, since the flag is
+  part of the commit point (the `long-comment` fixture). Hand-run mutants fail these tests: a
+  commit point before a value is read (the rerun skips the header), a scan that starts over on
+  each run (it asks for a chunk below its floor again), a refused batch returned without
+  dropping the continuation, and a rebuild that starts no continuation.
 - **Arithmetic.** Positions use `saturating_*` and `checked_*`; the next batch end is
   `(search / BATCH_BYTES + 1) × BATCH_BYTES`, saturating; an offset is converted to `u32`
   with `try_from` (files are at most `max_file_size`, 512 MiB by default). No product of input
@@ -499,14 +503,19 @@ task 2 (`cargo xtask limits`, #588) and the `wide` run (#583).
   comment whose line ends exactly at a batch end; each starved with every named chunk supplied
   and with only the first, against the scan with every chunk held: the same view, bytes charged
   and objects built; after each restore the continuation's position and the bytes charged
-  never go back), and a file whose newest trailer's `/Encrypt` is null after an older value
+  never go back, and with the chunks before the floor dropped from the store no later ask names
+  one), and a file whose newest trailer's `/Encrypt` is null after an older value
   (`EncryptNullOverOlder`); `scan_tests::a_starved_scan_fails_as_the_whole_scan` (the lexing
   budget spent in junk past a batch end and inside a value, the entry cap, an `/Encrypt` value
   past a batch end and one in chunk 0 before a missing chunk: the same error, bytes charged and
   objects built, and no continuation left); `scan_tests::skipped_bytes_commit_at_each_batch_end`
   (the continuation at the first and the second batch end, inside a comment and in junk, the
   bytes charged and the ask from there; a run that stops at its first read leaves the
-  continuation the decision started; none after the end);
+  continuation the decision started; none after the end; a state with no continuation reads
+  nothing, so every rebuild test runs through `rebuilt_by_scan`'s start);
+  `scan_tests::a_refused_batch_is_final` (each charge of a run that stops at its first chunk,
+  the batch's reservation included, refused in turn: `LimitExceeded("memory")`, no
+  continuation);
   `input_tests::a_search_split_at_stops_charges_as_one` (every stop step, with a needle, a
   needle across a stop, none, and a budget that runs out); `input_tests::
   the_batch_names_the_chunks_forward` (16, a held one left out, the file's end, a read over 20

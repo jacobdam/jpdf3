@@ -4,6 +4,9 @@
 //! with item 2, 4 and 5's fixtures.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
 use crate::doc_state::DocState;
 use crate::lexer::LexBudget;
@@ -23,6 +26,7 @@ type View = (Vec<(u32, u32, u16)>, (u32, u16), Tolerances);
 
 fn scan_with(data: &[u8], limits: &Limits) -> (Result<Outcome, SyntaxError>, usize) {
     let state = DocState::new(LexBudget::new(data.len(), limits), BTreeMap::new(), None);
+    ScanState::start(&state, limits);
     let out = scan(data.into(), limits, &state).map(|r| r.map(outcome_of));
     (out, state.budget().used())
 }
@@ -660,8 +664,10 @@ fn scan_held(data: &[u8], held: &[usize], limits: &Limits) -> (Counted, FileByte
 /// scan runs again from its continuation. Also returns every set of chunks asked for. Each ask
 /// names at least one chunk and none held (point 9), and the scan ends within as many asks as
 /// the file has chunks; once it answers anything else, its continuation is gone. After each
-/// restore the continuation's position and the bytes charged never go back: a rerun goes on
-/// from its last commit point and never reads a finished value again.
+/// restore the continuation's position and the bytes charged never go back, and the store is
+/// rebuilt without the chunks wholly before the byte ahead of the continuation's floor: no later
+/// ask names one, so a rerun goes on from its last commit point and never reads a finished value
+/// again (a scan that starts over asks for chunk 0 again).
 fn scan_starved(data: &[u8], feed: Feed, limits: &Limits) -> (Counted, Vec<Vec<usize>>) {
     let mut bytes = FileBytes::new(data.len() as u64, limits).expect("store");
     let budget = LexBudget::new(data.len(), limits);
@@ -669,6 +675,7 @@ fn scan_starved(data: &[u8], feed: Feed, limits: &Limits) -> (Counted, Vec<Vec<u
     ScanState::start(&state, limits);
     let mut asks = Vec::new();
     let mut last = (0, 0);
+    let mut low = 0;
     loop {
         let out = scan((&bytes).into(), limits, &state).map(|r| r.map(outcome_of));
         let Err(SyntaxError::NeedData(set)) = out else {
@@ -681,14 +688,29 @@ fn scan_starved(data: &[u8], feed: Feed, limits: &Limits) -> (Counted, Vec<Vec<u
         };
         let named = set.as_slice().to_vec();
         assert!(!named.is_empty() && named.iter().all(|&i| !bytes.is_held(i)));
+        assert!(
+            named.iter().all(|&i| i >= low),
+            "asked below the floor: {named:?} {low}"
+        );
         state.restore().expect("restored");
-        let at = state.scan_state().as_ref().map(|s| s.position().0);
-        let now = (at.expect("a continuation"), state.budget().used());
+        let (at, floor) = {
+            let slot = state.scan_state();
+            let st = slot.as_ref().expect("a continuation");
+            (st.position().0, st.floor())
+        };
+        let now = (at, state.budget().used());
         assert!(
             now.0 >= last.0 && now.1 >= last.1,
             "went back: {last:?} to {now:?}"
         );
         last = now;
+        low = low.max(floor.saturating_sub(1) / CHUNK);
+        let mut kept = FileBytes::new(data.len() as u64, limits).expect("store");
+        for i in (low..bytes.chunk_count()).filter(|&i| bytes.is_held(i)) {
+            let span = kept.chunk_span(i).expect("chunk");
+            kept.supply(i, &data[span]).expect("supplied");
+        }
+        bytes = kept;
         let fed = match feed {
             Feed::Named => &named[..],
             Feed::First => &named[..1],
@@ -835,11 +857,82 @@ fn skipped_bytes_commit_at_each_batch_end() {
     state.restore().expect("restored");
     let at = state.scan_state().as_ref().map(|s| s.position());
     assert_eq!((at, state.budget().used()), (Some((0, false)), 0));
+    // A state with no continuation started has no scan in progress: it reads nothing and finds
+    // nothing, so the rebuild's own start (`rebuilt_by_scan`) is what every rebuild test runs.
+    let limits = Limits::default();
+    let state = DocState::new(LexBudget::new(16, &limits), BTreeMap::new(), None);
+    let bytes = FileBytes::new(16, &limits).expect("store");
+    let out = scan((&bytes).into(), &limits, &state).map(|r| r.is_some());
+    assert_eq!((out, state.budget().used()), (Ok(false), 0));
     // With every chunk held the scan ends and drops its continuation.
     let data = long_comment();
     let every: Vec<usize> = (0..data.len().div_ceil(CHUNK)).collect();
     let (_, _, state) = scan_held(&data, &every, &Limits::default());
     assert!(state.scan_state().is_none());
+}
+
+/// A gauge that refuses its `refuse`-th read (counted from 0) and no other.
+struct RefuseOne {
+    reads: AtomicUsize,
+    refuse: AtomicUsize,
+}
+
+impl Gauge for RefuseOne {
+    fn counted(&self) -> usize {
+        if self.reads.fetch_add(1, SeqCst) == self.refuse.load(SeqCst) {
+            usize::MAX
+        } else {
+            0
+        }
+    }
+
+    fn hard_cap(&self) -> usize {
+        SOFT_CAP_MARGIN.saturating_add(usize::MAX / 2)
+    }
+}
+
+/// A charge the scan's `NeedData` path makes, refused, is final: every gauge read of a run that
+/// stops at its first chunk is refused in turn, the last ones being the batch's own reservation
+/// (`FileBytes::forward`), and each answers `LimitExceeded("memory")` with no continuation left
+/// (specs/core/rebuild.md item 7, The end).
+#[test]
+fn a_refused_batch_is_final() {
+    let gauge: &'static RefuseOne = Box::leak(Box::new(RefuseOne {
+        reads: AtomicUsize::new(0),
+        refuse: AtomicUsize::new(usize::MAX),
+    }));
+    crate::mem::meter()
+        .install(gauge)
+        .expect("one gauge per test thread");
+    let data = junk();
+    let limits = Limits::default();
+    let run = |refuse: usize| {
+        let bytes = FileBytes::new(data.len() as u64, &limits).expect("store");
+        let budget = LexBudget::new(data.len(), &limits);
+        let state = DocState::new(budget, BTreeMap::new(), Some(Operation::new(1)));
+        ScanState::start(&state, &limits);
+        gauge.reads.store(0, SeqCst);
+        gauge.refuse.store(refuse, SeqCst);
+        let out = scan((&bytes).into(), &limits, &state).map(|r| r.is_some());
+        gauge.refuse.store(usize::MAX, SeqCst);
+        (out, gauge.reads.load(SeqCst), state.scan_state().is_some())
+    };
+    let (out, reads, kept) = run(usize::MAX);
+    let Err(SyntaxError::NeedData(set)) = out else {
+        panic!("a NeedData: {out:?}");
+    };
+    assert_eq!(set.as_slice().len(), 16);
+    assert!(kept && reads > 1, "{reads}");
+    for k in 0..reads {
+        let (out, ..) = run(k);
+        let left = run(k).2;
+        assert_eq!(
+            out,
+            Err(SyntaxError::LimitExceeded("memory")),
+            "read {k} of {reads}"
+        );
+        assert!(!left, "read {k} of {reads}: the continuation was left");
+    }
 }
 
 /// A trailer with an `/Encrypt` value in chunk 0, then a catalog three chunks on; with

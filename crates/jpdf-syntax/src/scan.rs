@@ -253,6 +253,14 @@ impl ScanState {
         (self.cur.search, self.in_comment)
     }
 
+    /// The floor: no byte before the one ahead of it is read again (tests; specs/core/rebuild.md
+    /// items 2 and 3: the look-back stops at it, the byte before a header or `trailer` is at
+    /// most one before it).
+    #[cfg(test)]
+    pub(crate) fn floor(&self) -> usize {
+        self.cur.floor
+    }
+
     /// A commit point (ADR 0045 point 6): the cursor and the comment flag become `cur` and
     /// `in_comment`, then `state` commits, so the continuation and every counter agree.
     fn commit(&mut self, state: &DocState, cur: Cursor, in_comment: bool) {
@@ -273,7 +281,8 @@ fn batch_end(at: usize) -> usize {
 
 /// Scans `data` from its first byte (ADR 0021 point 4; specs/core/rebuild.md), or from the
 /// continuation `state` holds (ADR 0045 point 6; [`ScanState::start`] puts the first one there,
-/// and a state without one gets it here). Every byte it searches or lexes is charged to
+/// at the decision to rebuild). A state with no continuation has no scan in progress: the
+/// answer is `None`, as for a file with no root, and nothing is read. Every byte it searches or lexes is charged to
 /// `state`'s budget, which the chain read has already drawn from; every definition it records
 /// counts against `max_xref_entries`, every object it builds against `max_objects_per_job`.
 /// `None`: no `/Root` was found, so the file can't be repaired. A limit or unsupported error
@@ -292,7 +301,9 @@ pub(crate) fn scan(
 ) -> Result<Option<Rebuilt>, SyntaxError> {
     let searched = {
         let mut slot = state.scan_state();
-        let st = slot.get_or_insert_with(|| ScanState::new(limits));
+        let Some(st) = slot.as_mut() else {
+            return Ok(None);
+        };
         search(data, limits, state, st)
     };
     if let Err(e) = searched {
@@ -740,6 +751,7 @@ mod tests {
                 ..Limits::default()
             };
             let state = DocState::new(LexBudget::new(data.len(), &limits), BTreeMap::new(), None);
+            super::ScanState::start(&state, &limits);
             (
                 scan((&data).into(), &limits, &state).map(|r| r.is_some()),
                 state.budget().used(),
@@ -820,6 +832,7 @@ mod tests {
             );
             let limits = Limits::default();
             let state = DocState::new(LexBudget::new(data.len(), &limits), BTreeMap::new(), None);
+            super::ScanState::start(&state, &limits);
             scan(data.as_bytes().into(), &limits, &state)
                 .map(|r| r.and_then(|r| r.trailer.get(b"Root").and_then(Object::as_ref)))
         };
