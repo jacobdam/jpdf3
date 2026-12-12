@@ -108,7 +108,7 @@ pub(crate) fn read_body_and_entries(
         Some(_) => return Err(FILTERED),
     }
     let data = p.lexer.input();
-    read_entries(
+    let read = read_entries(
         (data, body),
         dict,
         offset,
@@ -116,8 +116,17 @@ pub(crate) fn read_body_and_entries(
         budget,
         entries,
         total_entries,
-    )?;
-    Ok(end)
+    );
+    match read {
+        // The table measured an indirect `/Length` only over data its records fill exactly;
+        // data they don't fit (a byte past the records, which the engines read past, S1.3 of PR
+        // #1498, #1501) stays refused as before #1027, never a rebuild that may read another
+        // definition of an object.
+        Err(SyntaxError::Malformed { .. }) if indirect => Err(SyntaxError::Unsupported(
+            "indirect /Length of a cross-reference stream",
+        )),
+        other => other.map(|()| end),
+    }
 }
 
 /// The entries of a cross-reference stream whose decoded data is `raw`, the bytes `body` of

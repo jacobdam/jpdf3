@@ -508,6 +508,15 @@ fn measured_stream_readings() {
             Ok(Object::Integer(18 - i64::from(length == b"17")))
         );
     }
+    // A byte past the records in data an indirect `/Length` makes the reader find: unmeasured,
+    // so refused as before #1027, not rebuilt from (S1.3 of PR #1498, #1501).
+    let past = stream_file(
+        &[CATALOG, b"25"],
+        "/Size 4 /W [1 4 1] /Length 2 0 R",
+        |o, at| [records(o, at), b"Z".to_vec()].concat(),
+    );
+    let indirect = SyntaxError::Unsupported("indirect /Length of a cross-reference stream");
+    assert_eq!(parse(&past).err(), Some(indirect));
     let data = usual(&[CATALOG, b"18"], "/Size 4 /W [1 4 1]");
     assert!(parse(&data).is_ok());
     let at = stream_at(&data);

@@ -2376,8 +2376,10 @@ mod tests {
             )
             .map(|_| seen)
         };
-        // As a `startxref` or `/Prev` section and as a hybrid file's `/XRefStm` stream, whose
-        // read returns the limit error as it is (`read_xref_stm`) (S1.6 of PR #1498).
+        // As a `startxref` or `/Prev` section and as a hybrid file's `/XRefStm` stream
+        // (`Want::Stream`; S1.6 of PR #1498). This checks `parse_section` only: that
+        // `read_xref_stm` passes the limit error on rather than ignoring the stream is its own
+        // code, not pinned here (R2.2).
         for (i, want) in [Want::Section, Want::Stream].into_iter().enumerate() {
             let least = (0..1000)
                 .find(|u| read(want, 0, *u).is_ok())

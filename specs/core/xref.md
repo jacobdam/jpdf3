@@ -39,7 +39,10 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    (`        1115 0 obj`); and they split on a signed number past white space (` +5 0 obj`,
    which the records list as 5). So past white space a stream section whose header's number is
    signed, or which its records don't list in use, is `Malformed("cross-reference stream past
-   white space without its own unsigned number")` (`BadSection`, or `XRefStmIgnored`). At the offset itself the number is
+   white space without its own unsigned number")` (`BadSection`, or `XRefStmIgnored`). That
+   check is narrower than the engines' reading, not a copy of it: they also read a stream past
+   white space whose own record is free or points elsewhere (R2.1 of PR #1498), which the reader
+   refuses; measuring those shapes is part of #1499. At the offset itself the number is
    compared with nothing, as before #1027: of those rows (`+5`, `-5`, `15`, `1115`) the
    engines agree on a read only for leading zeros; mutool repairs every other one and qpdf
    reads some (`15`, `+5`) and repairs others (`-5`, `1115`), where both repair and the
@@ -52,7 +55,11 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    right length, one short, one over, past the end, 0, -1, a real, a name, null, another
    reference, a free object, a missing object, a wrong generation, the stream itself). At a
    `startxref` or `/Prev` offset it reads exactly as no `/Length` (`StreamLengthRecovered`),
-   as all three engines read every one of those shapes (each warns). At an `/XRefStm` offset
+   as all three engines read every one of those shapes (each warns), where the records fill the
+   data found; data they don't fit (a byte past the last record, which the engines read past
+   and item 6 makes malformed) is unmeasured, so it stays
+   `Unsupported("indirect /Length of a cross-reference stream")` as before #1027, not a
+   rebuild (S1.3 of PR #1498; #1501 measures it). At an `/XRefStm` offset
    qpdf fails to recover the data and reconstructs the file while mutool and pdfinfo read the
    stream, so it is `Unsupported("indirect /Length of a cross-reference stream")` there
    (`XRefStmIgnored`). qpdf splits the same way at `/XRefStm` on every direct `/Length` whose
