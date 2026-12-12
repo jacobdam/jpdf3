@@ -187,6 +187,9 @@ fn starved(file: &[u8]) -> Result<Starved, String> {
             }
             walked => {
                 if walked.is_ok() {
+                    if finished(&doc).is_some() {
+                        return Err("an answer left its continuation".to_owned());
+                    }
                     let at = (doc.recovery(), doc.retained_bytes(), finished(&doc));
                     doc.restore().map_err(|e| e.to_string())?;
                     let again = (doc.recovery(), doc.retained_bytes(), finished(&doc));
@@ -316,19 +319,23 @@ fn a_rerun_goes_on_from_the_continuation() -> Result<(), String> {
 #[test]
 fn a_rerun_skips_the_first_segment() -> Result<(), String> {
     // The catalog is not a dictionary: a walk from the start is malformed in its first segment.
-    // A continuation at kid 0 reads nothing of the first segment again, and answers.
+    // A continuation at kid 0 reads nothing of the first segment again (not even a read whose
+    // result it drops: it holds what a reader that read only the kid holds), and answers.
     let file = pdf(&[
         b"(not a catalog)".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R >>".to_vec(),
     ]);
     let limits = Limits::default();
-    let mut doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let near = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
     assert_eq!(
-        flat_page_tree(&doc, &limits),
+        flat_page_tree(&near, &limits),
         Err(CosError::Malformed("catalog is not a dictionary")),
         "near miss: no continuation"
     );
+    let kid_only = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    kid_only.resolve(r(3)).map_err(|e| e.to_string())?;
+    let mut doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
     doc.begin(Operation::new(1)).map_err(|e| e.to_string())?;
     doc.commit_page_walk(|w| {
         *w = Some(PageWalk {
@@ -346,6 +353,11 @@ fn a_rerun_skips_the_first_segment() -> Result<(), String> {
     })
     .map_err(|()| "commit")?;
     assert_eq!(flat_page_tree(&doc, &limits), Ok((1, Tolerances::NONE)));
+    assert_eq!(
+        doc.retained_bytes(),
+        kid_only.retained_bytes(),
+        "the rerun read only the kid"
+    );
     Ok(())
 }
 
