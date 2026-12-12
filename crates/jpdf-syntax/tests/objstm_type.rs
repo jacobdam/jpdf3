@@ -16,9 +16,9 @@
 //!   objects, mutool's and pdfinfo's media boxes), jpdf resolves object 6 to that value and its
 //!   own page tree (`/Root`, `/Pages`, `/Kids`) reaches exactly those page objects with those
 //!   boxes, with no rebuild; on any other row it refuses the file or an object on that path;
-//! - jpdf notes `ObjStmType` (alone, in the raw set and in its iteration) exactly where `/Type`, as `Dict::get` reads it (P22; a
-//!   reference is not followed), is not the name `ObjStm`: on every row but `/Type /ObjStm` and
-//!   `/Type /Obj#53tm`;
+//! - jpdf notes `ObjStmType` (alone, in the raw set and in its iteration) exactly where `/Type`,
+//!   as `Dict::get` reads it (P22; a reference is not followed), is not the name `ObjStm`: on
+//!   every row but `/Type /ObjStm` and `/Type /Obj#53tm`;
 //! - the measurement the spec states: all 22 rows are agreed, and qpdf's only warning is that
 //!   the object stream "has wrong type" where `/Type`, resolved, is not `/ObjStm` (with a loop
 //!   warning before it for `6 0 R`); mutool and pdfinfo print none.
