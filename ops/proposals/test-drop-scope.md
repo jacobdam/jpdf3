@@ -10,7 +10,7 @@ CONSTITUTION 12), so the owner applies it with signed commits. Files in
 - `verdict.diff`, `ci.diff`, `owner-commands.diff`: `git apply` from the repository root.
   actionlint 1.x reports nothing on the new `ci.yml`, and on `owner-commands.yml` only the
   SC2295 note it reports on main's copy (line 40, outside the hunk).
-- `test-test-drop.py`: its test (97 cases), moved to `ops/protected-tests/` on apply.
+- `test-test-drop.py`: its test (114 cases), moved to `ops/protected-tests/` on apply.
 
 ## Problem
 
@@ -39,8 +39,13 @@ their sum):
 
 `verdict.py` checks the drop against `own + merged` as before and writes the split to
 `report.json`: `test_drop.own_used = min(own, max(0, approved - merged))`, the part of the
-approved drop the merged credit doesn't cover (0 when nothing was approved). In the scenario A's
-run records 10, so B's PR run and B's main run credit A with 10 and fail B's drop of 50.
+approved drop the merged credit doesn't cover (0 when nothing was approved). It is 0 too when
+`test_drop.py` listed any error, or its output has no error list: a merged PR's credit the run
+failed to read would otherwise be charged to this PR's own approval and credited twice once this
+PR merged (X approved 30 and used 30, its lookup fails in A's run, A approved 50 and drops 10:
+A's run passes on its own 50 and must not record 40). A record of 0 can only under-credit, which
+fails a later run closed. In the scenario A's run records 10, so B's PR run and B's main run
+credit A with 10 and fail B's drop of 50.
 
 **Why not "a PR run counts only its own approval"** (the issue's first suggestion): B's merge
 ref also holds A's approved drop of 10 while main's run on A is red, so every PR graded then
@@ -52,7 +57,10 @@ merged PR credited what it used, both run kinds follow one rule, and no slack mo
 `verdict` gets a step `This PR's used test-count drop (pull_request)` right after the smoke
 verdict: it reads `test_drop.own_used` from the verdict's own `report.json`, requires an int from
 0 to 9 999 999 (else the step fails, and with it the verdict), and sets the job output
-`own_test_drop`. The required check `judge-verdict` (job `verdict-gate`) gets a last step that,
+`own_test_drop`. A `report.json` with no `test_drop` key records 0: that is main's judge copy,
+which grades the PR that applies this proposal (the run takes `ci.yml` from the merge ref and
+the judge from the base, as the Verdict step's `[ -f judge/ops/judge/test_drop.py ]` guard
+already allows for), so that PR's required check passes as it would today. The required check `judge-verdict` (job `verdict-gate`) gets a last step that,
 on a pull_request run whose verdict succeeded, checks the output is 1 to 7 ASCII digits and
 prints exactly one line, `::notice title=jpdf-test-drop::own-used=<N>`, and nothing else.
 
@@ -92,6 +100,8 @@ and a PR touching protected paths passes the policy check only with owner-signed
 | `--pr` P is also in the merged list | counted once, as own | — |
 | main run (no `--pr`) | own 0; every merged PR by its record | B's main run fails in the scenario |
 | the drop is within the merged credit alone | `own_used` 0 | this PR's record says it used none of its approval |
+| this PR's own run listed any lookup error (or `test_drop.json` is the fallback with no lists) | its `own_used` 0 | after the merge it gets no credit: a later run that needs it fails closed, and the owner approves there |
+| the PR that applies this proposal (main's judge copy writes no `test_drop`) | its `own_used` 0 | its required check passes as today; it drops no tests |
 
 Real day, 2026-12-10: the owner's `/allow-test-drop 10` on PR #1291 (11:53 UTC). Its PR run
 48546544510, at the head it merged with, noted `passing test count dropped 1650 -> 1640,
@@ -111,7 +121,9 @@ one such line.
 - **Who writes the record:** only `judge-verdict`'s last step, from the verdict job's output,
   which trusted judge code computes; validated twice (int range in Python, digits in bash).
 - **Fail closed:** every missing or malformed piece is no credit (more of the ratchet, never
-  less); a bad `own_used` fails the verdict.
+  less): a merged PR's unreadable record credits it 0, and a run whose lookup listed any error
+  records `own_used` 0, so no unread credit is charged to the PR being graded; a malformed
+  `own_used` fails the verdict.
 - **Injection:** comment bodies and annotation messages are only matched; the step prints a
   validated number; `test_drop.py` prints one JSON line (starting `{`).
 - **Limits:** the record is at most 7 digits; a PR's credit never exceeds its own approval.
@@ -147,17 +159,23 @@ plan):
    there like `require-arithmetic-lint`'s naming `test-drop-scope` (on `ops/judge/test_drop.py`,
    `ops/judge/verdict.py` and `.github/workflows/ci.yml`), written with its proposal, applied
    for #1362. Those two files are not protected; this commit may carry them, or a PR after it.
-4. Delete the rest of `ops/proposals/test-drop-scope/` and mark this file applied.
+4. Delete `ops/proposals/test-drop-scope/test_drop.py` (the directory keeps its `.diff`
+   records, P5) and mark this file applied.
 
 ## Test plan
 
-1. `cargo xtask protected-tests` (or the script with the three targets): 97 of 97 cases pass.
-   Run here against the proposed files: 97/97. Against main's files it fails (main's
-   `test_drop.py` has no record reader; main's `ci.yml` has no record steps). Hand mutants, each
-   failing it: crediting the approval (the bug) or the record alone, the first of two records,
-   any annotation level, the first run instead of the newest, any run event, any job
-   conclusion, a merged PR counted as own, `own_used` ignoring the merged credit, the notice
-   step without its digit check or on every run.
+1. `cargo xtask protected-tests` (or the script with the three targets): 114 of 114 cases pass.
+   Run here against the proposed files: 114/114. Against main's files it fails (main's
+   `test_drop.py` has no record reader; main's `verdict.py` no `drop_record`; main's `ci.yml`
+   no record steps). Hand mutants, each failing it: crediting the approval (the bug) or the
+   record alone, the first of two records, any annotation level, the first run instead of the
+   newest, any run event, any job conclusion, a non-int run id kept, a merged PR counted as
+   own, `own_used` ignoring the merged credit, ignoring lookup errors, recording the whole own
+   approval, reading `allowed` in place of `own + merged`, swapped `own_used` arguments, the
+   record step without its default for an old judge or with its limit off by one, the notice
+   step without its digit check or on every run. `verdict.py`'s `main()` itself is not run (it
+   needs a graded corpus): the test pins `drop_allowance` and `drop_record`, the two calls
+   `main()` makes, and review covers the two lines that call them.
 2. `python3 ops/judge/selftest.py`: its `test drop:` cases pass unchanged (run here on a copy
    of `ops/judge/` with the two scripts replaced: 20 of 20; the image cases need numpy, which
    CI's selftest job has).

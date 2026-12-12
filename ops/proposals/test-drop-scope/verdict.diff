@@ -10,17 +10,15 @@
 +PR's own approval plus the credit of PRs merged since the baseline. A drop within it is no
 +regression, and the baseline then takes the new count (not the best-ever one). report.json's
 +test_drop.own_used is the part of the approved drop charged to this PR's own approval (after the
-+merged PRs' credit); on a pull_request run ci.yml records it on the judge-verdict check run,
++merged PRs' credit; 0 when the lookup listed an error); on a pull_request run ci.yml records it on the judge-verdict check run,
 +where test_drop.py reads it once this PR has merged (#1362).
  """
  from __future__ import annotations
  
-@@ -370,6 +374,16 @@
-         return 0
-     drop = base.get("tests_passed", 0) - cur["tests_passed"]
+@@ -372,6 +376,31 @@
      return drop if 0 < drop <= allowed_drop else 0
-+
-+
+ 
+ 
 +def count(v) -> int:
 +    """A positive int from test_drop.py's output, else 0 (fails closed)."""
 +    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
@@ -29,20 +27,37 @@
 +def own_used(approved: int, merged: int, own: int) -> int:
 +    """The part of an approved drop charged to this PR's own approval: what the merged credit doesn't cover."""
 +    return min(own, max(0, approved - merged)) if approved > 0 else 0
- 
- 
++
++
++def drop_allowance(td: dict) -> tuple[int, int]:
++    """(own, merged) from test_drop.py's output; anything else counts as 0."""
++    return count(td.get("own")), count(td.get("merged"))
++
++
++def drop_record(td: dict, approved: int) -> dict:
++    """report.json's test_drop. own_used is 0 when the allowance lookup listed any error (or its
++    output has no error list): a merged credit it failed to read would otherwise be charged to
++    this PR's own approval, and credited twice once this PR has merged (#1362)."""
++    own, merged = drop_allowance(td)
++    errors = td.get("errors")
++    clean = isinstance(errors, list) and not errors
++    return {"approved": approved, "own_used": own_used(approved, merged, own) if clean else 0}
++
++
  def snapshot(corpus: dict, probes: dict, journeys: dict, tests: dict) -> dict:
-@@ -461,12 +475,14 @@
+     return {
+         "files": {b: v["opened"] for b, v in corpus["files"].items()},
+@@ -461,12 +490,14 @@
          if base is None:
              failures.append("ratchet baseline unreadable (judge alarm)")
      td = (C.load(a.test_drop, {}) or {}) if a.test_drop else {}
 -    allowed = td.get("allowed", 0)
 -    allowed = allowed if isinstance(allowed, int) and not isinstance(allowed, bool) and allowed > 0 else 0
-+    own, merged = count(td.get("own")), count(td.get("merged"))
++    own, merged = drop_allowance(td)
 +    allowed = own + merged
      regressions = ratchet(cur, base, allowed) if base else []
      approved = approved_drop(cur, base, allowed)
-+    test_drop = {"approved": approved, "own_used": own_used(approved, merged, own)}
++    test_drop = drop_record(td, approved)
      notes = [f"passing test count dropped {base['tests_passed']} -> {cur['tests_passed']}, approved by the owner: "
 -             + ", ".join(f"PR #{s.get('pr')} /allow-test-drop {s.get('allowed')} ({s.get('comment')})" for s in td.get("sources", []))] if approved else []
 +             + ", ".join(f"PR #{s.get('pr')} /allow-test-drop {s.get('allowed')}, credited {s.get('credited')} ({s.get('comment')})"
@@ -50,7 +65,7 @@
      notes += [f"test-drop approval lookup error (counted as no approval): {e}" for e in td.get("errors", [])]
      if regressions:
          failures.append(f"{len(regressions)} ratchet regression(s)")
-@@ -476,7 +492,7 @@
+@@ -476,7 +507,7 @@
                 "journeys": len(journeys), "journeys_passing": sum(j["pass"] is True for j in journeys.values()),
                 "binary": res.get("binary", "missing")}
      report = {"tier": "smoke", "pass": not failures, "failures": failures, "metrics": metrics,

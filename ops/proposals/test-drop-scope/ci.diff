@@ -27,20 +27,22 @@
        - name: Owner-approved test-count drops
          env:
            GH_TOKEN: ${{ github.token }}
-@@ -673,6 +677,21 @@
+@@ -673,6 +677,23 @@
              --journeys pr/specs/journeys --base-journeys judge/specs/journeys \
              --e2e e2e/e2e-linux/e2e.json e2e/e2e-macos/e2e.json \
              --junit results/smoke/junit.xml "${drop[@]}" --out report
 +      # #1362: the part of the approved drop charged to this PR's own /allow-test-drop (after the
 +      # merged PRs' credit), from the verdict's own report.json, handed to judge-verdict, which
-+      # records it on its check run for test_drop.py to read once this PR has merged.
++      # records it on its check run for test_drop.py to read once this PR has merged. A judge
++      # copy that writes no test_drop (main's, on the PR that applies #1362) records 0.
 +      - name: This PR's used test-count drop (pull_request)
 +        id: drop-record
 +        if: github.event_name == 'pull_request'
 +        run: |
 +          python3 -I - <<'REC'
 +          import json, os, sys
-+          v = (json.load(open("report/report.json")).get("test_drop") or {}).get("own_used")
++          report = json.load(open("report/report.json"))
++          v = report["test_drop"].get("own_used") if "test_drop" in report else 0
 +          if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 9999999):
 +              sys.exit(f"report.json test_drop.own_used is {v!r}, want an int from 0 to 9999999")
 +          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
@@ -49,7 +51,7 @@
        - if: always()
          run: cat report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
        - name: Download exam results (nightly)
-@@ -782,6 +801,16 @@
+@@ -782,6 +803,16 @@
                sys.exit(0)
            sys.exit("judge-verdict: no full verdict success and not records only")
            GATE

@@ -132,6 +132,20 @@ def test_drop_cases(T):
     install(T, two, calls)
     check(T.used_drop(REPO, 7) == 4 and f"repos/{REPO}/actions/runs/5003/jobs?per_page=100" in calls,
           "used_drop: newest successful pull_request ci.yml run at the head (5003), others filtered")
+    for bogus in (99999.0, "99999"):
+        api = pr_api(7, SHA_A, [], runs=[
+            {"id": 5003, "event": "pull_request", "conclusion": "success", "head_sha": SHA_A, "path": ".github/workflows/ci.yml"},
+            {"id": bogus, "event": "pull_request", "conclusion": "success", "head_sha": SHA_A, "path": ".github/workflows/ci.yml"}],
+            anns=[note("own-used=4")])
+        api[f"repos/{REPO}/actions/runs/{bogus}/jobs?per_page=100"] = {"jobs": [
+            {"id": 9100, "name": "judge-verdict", "conclusion": "success", "check_run_url": f"{CRU}9100"}]}
+        api[f"repos/{REPO}/check-runs/9100/annotations?per_page=100"] = [[note("own-used=99")]]
+        try:
+            install(T, api)
+            ok = T.used_drop(REPO, 7) == 4
+        except Exception:  # noqa: BLE001 - a mutant that keeps the bogus id may raise
+            ok = False
+        check(ok, f"used_drop: a run id {bogus!r} (not an int) is never picked, even as the largest")
     refusals = {
         "head sha not 40 hex": {**base, f"repos/{REPO}/pulls/7": {"head": {"sha": SHA_A.upper()}}},
         "no head": {**base, f"repos/{REPO}/pulls/7": {}},
@@ -254,6 +268,23 @@ def verdict_cases(V):
     check(V.approved_drop(cur, base, 10) == 0, "#1362 scenario: nothing approved, the baseline keeps 1000")
     a_only = {**base, "tests_passed": 990}
     check(V.approved_drop(a_only, base, 10) == 10 and V.own_used(10, 10, 0) == 0, "A's own drop: credited by its record")
+    # drop_allowance and drop_record: the path main() takes from test_drop.json to report.json.
+    td = {"allowed": 60, "own": 50, "merged": 10, "sources": [], "errors": []}
+    check(V.drop_allowance(td) == (50, 10), "drop_allowance: (own, merged)")
+    check(V.drop_allowance({"allowed": 60}) == (0, 0), "drop_allowance: an old output with only allowed counts 0")
+    check(V.drop_allowance({"own": "5", "merged": True}) == (0, 0), "drop_allowance: non-int parts count 0")
+    for approved, want in ((15, 5), (10, 0), (60, 50), (0, 0)):
+        got = V.drop_record(td, approved)
+        check(got == {"approved": approved, "own_used": want}, f"drop_record: approved {approved} -> own_used {want} (got {got})")
+    # R1.1: X (approved 30, used 30) merged, its credit unreadable in A's run; A (approved 50) drops 10:
+    # the run approves 40 within A's own 50, but must not record 40 as A's own use.
+    td_err = {"allowed": 50, "own": 50, "merged": 0, "sources": [], "errors": ["PR #9 ...: used-drop lookup failed"]}
+    x_red = {**base, "tests_passed": 960}
+    approved = V.approved_drop(x_red, base, sum(V.drop_allowance(td_err)))
+    check(approved == 40 and V.drop_record(td_err, approved) == {"approved": 40, "own_used": 0},
+          "drop_record: any lookup error records own_used 0 (no merged drop moves into this PR's record)")
+    for bad in ({**td, "errors": None}, {k: v for k, v in td.items() if k != "errors"}, {**td, "errors": "x"}, {}):
+        check(V.drop_record(bad, 15)["own_used"] == 0, f"drop_record: no error list -> own_used 0 ({sorted(bad)})")
 
 
 # ------------------------------------------------------------------ 3. ci.yml
@@ -310,9 +341,10 @@ def ci_cases(text, tmp):
           "verdict: drop-record right after the smoke verdict")
     for report, want in (({"test_drop": {"approved": 3, "own_used": 3}}, "own_used=3\n"),
                          ({"test_drop": {"approved": 0, "own_used": 0}}, "own_used=0\n"),
+                         ({"test_drop": {"own_used": 9999999}}, "own_used=9999999\n"),
+                         ({"pass": True}, "own_used=0\n"), ({"test_drop": None}, None), ({"test_drop": {}}, None),
                          ({"test_drop": {"own_used": True}}, None), ({"test_drop": {"own_used": "3"}}, None),
-                         ({"test_drop": {"own_used": -1}}, None), ({"test_drop": {"own_used": 10000000}}, None),
-                         ({}, None)):
+                         ({"test_drop": {"own_used": -1}}, None), ({"test_drop": {"own_used": 10000000}}, None)):
         d = tmp / f"rec{COUNT[0]}"
         (d / "report").mkdir(parents=True)
         (d / "report" / "report.json").write_text(json.dumps(report))
