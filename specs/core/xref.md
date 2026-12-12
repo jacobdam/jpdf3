@@ -159,9 +159,19 @@ open.
    `Malformed("object stream not found")`, both at offset 0 (the entry has no place in the
    file). A value that is not a dictionary followed by `stream` is `Malformed("object stream is
    not a stream")` at `S`'s offset.
-2. **Its dictionary:** `/Type` (read by `Dict::get`, P22) the name `ObjStm`, else
-   `Malformed("object stream without /Type /ObjStm")` (mutool and pdfinfo read a file without
-   it and qpdf warns: #1038 measures it as a candidate tolerance). `/Filter` absent, null or
+2. **Its dictionary:** `/Type` (read by `Dict::get`, P22) is not checked: §7.5.7 Table 16
+   requires the name `ObjStm`, and any other value is read alike and noted as `ObjStmType`
+   (specs/core/recovery.md; #1038). The engine table
+   `crates/jpdf-syntax/tests/engines/objstm_type.tsv` (P14; 19 inputs: `/Type /ObjStm`, absent,
+   null, `/XRef`, `/objstm`, `/ObjSt`, `/ObjStmX`, the empty name, `/Obj#53tm`, a string, an
+   integer, a real, a boolean, an array, a dictionary, and references to `/ObjStm`, to `null`,
+   past `/Size` and to the object stream itself) shows qpdf, mutool and pdfinfo all read the
+   compressed objects and show the page on every row, qpdf warning that the stream "has wrong
+   type" wherever `/Type`, resolved, is not `/ObjStm`; so every input is agreed, and
+   `jpdf_reads_every_object_stream_type_as_the_engines_do` checks jpdf reads each the same,
+   noting the kind on every row but `/ObjStm` and `/Obj#53tm` (a reference is not followed,
+   so `7 0 R` to `/ObjStm` notes it too). A repeated `/Type` is read by P22's rule (its last
+   entry), measured by the repeated-key table. `/Filter` absent, null or
    `[]`, else `Unsupported("filtered object streams")` until #1037. `/N` and `/First`
    non-negative integers, `/First` at most the data's length, else `Malformed("invalid /N in
    object stream")` / `Malformed("invalid /First in object stream")`; all at `S`'s offset.

@@ -71,3 +71,4 @@ journal links are relative to `ops/`, as they were there.
   security brief) → read ops/lessons/review.md first: a Codex "cybersecurity risk" refusal is `unavailable`, never
   rerun in another form; audit 0015 reworded and reran one (PR #1484 S1.1)
   ([journal](journal/2026-12-12/0540-1483-audit.md)).
+- Comparing a branch with main, or building a brief from git output, in an EnterWorktree session → Claude Code's worktree isolation refuses any Bash call that names git inside a compound command (`git show … > f && cp`, a `{ …; }` block whose echo text holds `git diff`): run each git command alone, writing its output to `target/scratch/`, then join the files with a script; restore a swapped file with a plain `git checkout -- <file>` ([journal](journal/2026-12-12/1022-1028-prev-xrefstm.md)).
