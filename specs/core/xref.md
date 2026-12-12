@@ -226,13 +226,16 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   one at a time as each is read (#1141, specs/core/rebuild.md item 1), so in both a count
   stands only for entries the file holds. Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
   stream on a table; a count of 2^21 − 2 with no data behind it is short data, charged nothing),
-  `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails) and
+  `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails),
   `the_shared_stream_counts_once` (crates/jpdf-syntax/tests/prev_xrefstm.rs: a stream that
-  `/XRefStm S /Prev S` names, its records counted once: 8 or 10 open, 7 or 9 fail).
+  `/XRefStm S /Prev S` names, its records counted once: 8 or 10 open, 7 or 9 fail) and
+  `a_prev_from_another_trailer_reads_the_stream_again` (a stream a `/Prev` from another trailer
+  reaches, its records counted again, #1504: 8 opens, 7 fails).
 - `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read (a `/Prev 0`
   read as no `/Prev` is no section, #1141), a stream that one trailer's `/XRefStm` and `/Prev`
-  both name counted once (#1028). Tests: `the_shared_stream_counts_once` (2 or 3 open, 1 or 2
-  fail),
+  both name counted once (#1028), and twice when a `/Prev` from another trailer reaches it
+  (#1504). Tests: `the_shared_stream_counts_once` (2 or 3 open, 1 or 2 fail),
+  `a_prev_from_another_trailer_reads_the_stream_again` (4 opens, 3 fails),
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails),
   `a_stream_named_twice_is_read_once` (3 opens, 2 fails), `an_ignored_xrefstm_counts_nothing`
   (an ignored `/XRefStm` opens at 1; a failed stream's records stay counted: 6 opens, 5 fails;
