@@ -688,8 +688,9 @@ impl XrefDocument {
                         // the engines split there (qpdf and mutool find no `/Root`, pdfinfo reads
                         // the older `/Encrypt`), and a refusal is no tolerance (P14, ADR 0025);
                         // where all three open it, the refusal is the gate's: for a direct
-                        // catalog dictionary (the table's `dict` rows that read `u u u`),
-                        // because that `/Root` is not a reference.
+                        // catalog dictionary (those of the table's rows whose `root` is `dict`
+                        // that read `u u u` with an older value and none in the newest
+                        // trailer), because that `/Root` is not a reference.
                         return Err(SyntaxError::Unsupported(
                             "/Encrypt only in an older trailer",
                         ));

@@ -7,8 +7,10 @@
 //! but `middle-ref-null` has an older `/Encrypt` value; its one `/Encrypt` key is read as its
 //! last entry, a null, so it has none: P22, #976) and show page 3 at the width every engine
 //! shows. Every other
-//! row is refused: `parse` as an encrypted document, `open` with the exact error the trailer
-//! reading gives.
+//! row is refused: `parse` as an encrypted document, `open` with an exact error, the trailer
+//! reading's for the two `-noroot` rows (`/Encrypt only in an older trailer`) and
+//! `EncryptedDocument::new`'s for `newest-value` (`encrypted document without a first /ID
+//! string`).
 
 use jpdf_syntax::{Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, XrefDocument};
 
