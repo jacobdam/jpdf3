@@ -166,19 +166,19 @@ open.
    null, `/XRef`, `/objstm`, `/ObjSt`, `/ObjStmX`, the empty name, `/Obj#53tm`, a literal and a hex
    string, an integer, a real, a boolean, an array, a dictionary, and references to `/ObjStm`, to
    `null`, past `/Size`, to the object stream itself, to object 6 in it and to the catalog) shows
-   qpdf and mutool read object 6 alike and all three engines show the one page, object 3 with its
-   media box, on every row, qpdf warning that the stream "has wrong type" wherever `/Type`,
-   resolved, is not `/ObjStm`, and of a loop for `6 0 R`; so every input is agreed, and
-   `jpdf_reads_every_object_stream_type_as_the_engines_do` checks jpdf reads each the same, noting
-   the kind on every row but `/ObjStm` and `/Obj#53tm` (a reference is not followed, so `7 0 R` to
-   `/ObjStm` notes it too). A repeated `/Type` is read by P22's rule (its last entry); the
-   repeated-key table doesn't measure it, but the `cases()` fixtures of specs/core/recovery.md's
-   `ObjStmType` row (`repeat-objstm-type`, `-type-first`, `-type-last`, `-type-null-last`), run by
-   hand on 2026-12-12, show the three engines read both pages on each and qpdf warns of the wrong
-   type exactly where the last entry is not `/ObjStm`. `/Filter` absent, null or `[]`, else
-   `Unsupported("filtered object streams")` until #1037. `/N` and `/First` non-negative integers,
-   `/First` at most the data's length, else `Malformed("invalid /N in object stream")` /
-   `Malformed("invalid /First in object stream")`; all at `S`'s offset.
+   qpdf and mutool read object 6 alike and all three engines show one page (qpdf lists it as object
+   3, mutool and pdfinfo give its media box) on every row, qpdf warning that the stream "has wrong
+   type" wherever `/Type`, resolved, is not `/ObjStm`, and of a loop for `6 0 R`; so every input is
+   agreed, and `jpdf_reads_every_object_stream_type_as_the_engines_do` checks jpdf reads each the
+   same, noting the kind on every row but `/ObjStm` and `/Obj#53tm` (a reference is not followed,
+   so `7 0 R` to `/ObjStm` notes it too). A repeated `/Type` is read by P22's rule (its last
+   entry); the repeated-key table doesn't measure it, but the `cases()` fixtures of
+   specs/core/recovery.md's `ObjStmType` row (`repeat-objstm-type`, `-type-first`, `-type-last`,
+   `-type-null-last`), run by hand on 2026-12-12, show the three engines read both pages on each
+   and qpdf warns of the wrong type exactly where the last entry is not `/ObjStm`. `/Filter`
+   absent, null or `[]`, else `Unsupported("filtered object streams")` until #1037. `/N` and
+   `/First` non-negative integers, `/First` at most the data's length, else `Malformed("invalid /N
+   in object stream")` / `Malformed("invalid /First in object stream")`; all at `S`'s offset.
 3. **The offset table:** `/N` pairs of integers, lexed from the data's start with nothing past
    `/First` in view: each a non-negative integer, the number in `u32` (else
    `Malformed("invalid object stream offset table")`, also when the pairs run out before
