@@ -70,8 +70,10 @@ The record is as trusted as the required check: it is on `judge-verdict`'s own c
 annotates only its own check run, and no job of `ci.yml` has `checks: write` (the test checks
 both the step wiring and that no `checks: write` or `write-all` appears outside comments). The
 step prints only a validated number, so nothing a PR controls is echoed where a workflow command
-could be read. Like `judge-verdict` itself, it runs from the PR's `ci.yml`; a PR that changes
-`ci.yml` needs the owner's review (CODEOWNERS, `ops/rulesets/main.json`).
+could be read. Like `judge-verdict` itself, it runs from the `ci.yml` of the PR's merge ref: the
+agent's token has no Workflows permission, so an agent branch can't carry a changed `ci.yml`,
+and a PR touching protected paths passes the policy check only with owner-signed commits
+(AUTOMATION.md §6.1).
 
 ### Cases
 
