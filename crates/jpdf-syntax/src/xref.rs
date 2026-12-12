@@ -2034,7 +2034,9 @@ fn parse_section(
     // there is the one `next_token` lexes next.
     p.lexer.skip_whitespace()?;
     let token_at = p.lexer.pos();
-    let comment = data.byte(token_at)? == Some(b'%');
+    let first = data.byte(token_at)?;
+    let comment = first == Some(b'%');
+    let signed = matches!(first, Some(b'+' | b'-'));
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
     let first = match p.lexer.next_token() {
@@ -2100,17 +2102,18 @@ fn parse_section(
             // Every row the engines read past white space is a stream whose own records list
             // its header's number in use; where the number is another (`  15 0 obj` over a
             // stream of objects 0 to 5) they split or both repair (R1.1 of PR #1498), so past
-            // white space that number must be listed. At the offset itself the number is read
-            // as before, unchecked (#1499).
+            // white space that number must be listed; and its header has no sign, which they
+            // split on too (` +5 0 obj`, S1.5). At the offset itself the number is read as
+            // before, unchecked (#1499).
             let listed = || {
                 entries.get(kept..).is_some_and(|new| {
                     new.iter()
                         .any(|e| i64::from(e.num) == header && e.kind == Kind::InUse)
                 })
             };
-            if token_at > offset && !listed() {
+            if token_at > offset && (signed || !listed()) {
                 return Err(malformed(
-                    "cross-reference stream past white space without its own number",
+                    "cross-reference stream past white space without its own unsigned number",
                     offset,
                 ));
             }

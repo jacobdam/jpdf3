@@ -11,10 +11,10 @@
 //!   `/XRefStm`), but for the rows of [`header_number`] (#1499), right at a header;
 //! - `length` rows: an indirect `/Length` reads exactly as no `/Length` (the `absent` row of
 //!   its kind) where qpdf and mutool agree, and is `Unsupported` (so `XRefStmIgnored`) at
-//!   `/XRefStm`, where they don't. The direct rows are controls; those the engines split on
-//!   are [`DIRECT_LENGTH_SPLITS`] (#1500).
+//!   `/XRefStm`, where they don't. The direct rows are controls, read where both engines read
+//!   them and refused (a rebuild, or `XRefStmIgnored`) where they split (#1500).
 //!
-//! The row counts and the agreed counts are pinned, so a truncated table fails.
+//! Every row is the script's input in its order, and the agreed counts are pinned.
 
 use jpdf_syntax::{Limits, ObjRef, Object, Recovery, SyntaxError, Tolerance, XrefDocument};
 
@@ -53,11 +53,50 @@ fn length(name: &str) -> Option<(Option<String>, String)> {
     }
 }
 
-/// Direct-length controls the engines split on (qpdf repairs, mutool reads the stream) that the
-/// reader still reads through the section, recovering the length: `<kind>:<length>`. Filed as
-/// #1500; not #1027's readings. (`direct-short`, which they split on at every kind, the
-/// reader doesn't read through: a rebuild, or `XRefStmIgnored`.)
-const DIRECT_LENGTH_SPLITS: &str = "xrefstm:absent xrefstm:direct-name";
+/// The script's `CLASSES`: one byte of each class of its sweep, in its order.
+const CLASSES: [u8; 13] = [
+    0x00, 0x09, 0x0A, 0x0C, 0x0D, 0x20, 0x0B, 0x31, 0x2B, 0x2D, 0x30, 0x25, 0x61,
+];
+
+/// The script's `LENGTHS` names, in its order.
+const LENGTHS: &str = "direct absent direct-short direct-name ref ref-short ref-over \
+    ref-past-end ref-zero ref-negative ref-real ref-name ref-null ref-ref ref-free \
+    ref-missing ref-gen ref-self";
+
+/// The script's `rows()`: `(part, kind, prefix, length)` of every row, in table order, so a
+/// table that drops, repeats or reorders an input fails (S1.8 of PR #1498).
+fn inputs() -> Vec<(&'static str, &'static str, Vec<u8>, &'static str)> {
+    let kinds = ["startxref", "prev", "xrefstm"];
+    let mut out = Vec::new();
+    for kind in kinds {
+        for b in 0..=255u8 {
+            out.push(("prefix", kind, vec![b], "direct"));
+        }
+    }
+    let mut seqs: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut last: Vec<Vec<u8>> = vec![Vec::new()];
+    for _ in 0..3 {
+        let next: Vec<Vec<u8>> = last
+            .iter()
+            .flat_map(|s| CLASSES.iter().map(move |c| [&s[..], &[*c]].concat()))
+            .collect();
+        seqs.extend(next.iter().cloned());
+        last = next;
+    }
+    for kind in kinds {
+        for lead in [&b""[..], b"        "] {
+            for s in &seqs {
+                out.push(("prefix", kind, [lead, &s[..]].concat(), "direct"));
+            }
+        }
+    }
+    for kind in kinds {
+        for name in LENGTHS.split_whitespace() {
+            out.push(("length", kind, Vec::new(), name));
+        }
+    }
+    out
+}
 
 /// Whether the offset is right at a header whose object number is another integer than 5
 /// (`+5`, `15`, `-5`, `1115`: a sign or a nonzero digit before the `5`, no white space before
@@ -158,6 +197,17 @@ fn fnv1a64(data: &[u8]) -> String {
     format!("{h:016x}")
 }
 
+/// Whether object 5, the cross-reference stream, resolves as a stream (S1.2 of PR #1498).
+fn stream_resolves(data: &[u8]) -> bool {
+    XrefDocument::parse(data, &Limits::default()).is_ok_and(|doc| {
+        doc.resolve(ObjRef {
+            num: 5,
+            generation: 0,
+        })
+        .is_ok_and(|o| o.as_stream().is_some())
+    })
+}
+
 /// The reader's reading: the page's width (none when object 3 is not a page with a
 /// `/MediaBox`) and the recovery report, or the open's error.
 fn read(data: &[u8]) -> Result<(Option<i64>, Recovery), SyntaxError> {
@@ -175,6 +225,11 @@ fn read(data: &[u8]) -> Result<(Option<i64>, Recovery), SyntaxError> {
     Ok((width, doc.recovery()))
 }
 
+/// Lowercase hex, as the script's `bytes.hex()`.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// An engine's cell without its warning mark: `11`, `99` or `x`.
 fn width(cell: &str) -> &str {
     cell.strip_suffix('w').unwrap_or(cell)
@@ -186,15 +241,22 @@ fn stream_sections_read_where_both_engines_read_them() {
     let header = lines.next().unwrap_or_default();
     assert!(
         header.starts_with(
-            "# qpdf version 12.4.2; mutool version 1.28.6; pdfinfo version 26.11.0; 9606 rows"
+            "# qpdf version 12.4.2; mutool version 1.28.6; pdfinfo version 26.11.0; 15102 rows"
         ),
         "{header}"
     );
     let columns = "part\tkind\tprefix\tlength\tfnv\tqpdf\tmutool\tpdfinfo";
     assert_eq!(lines.next(), Some(columns));
-    let (mut rows, mut agreed, mut before, mut numbers, mut splits) = (0, 0, 0, 0, 0);
+    let (mut rows, mut agreed, mut before, mut numbers) = (0, 0, 0, 0);
     let mut absent = std::collections::HashMap::new();
     let table: Vec<&str> = lines.collect();
+    // Every input of the script, each once, in its order.
+    let wanted = inputs();
+    assert_eq!(table.len(), wanted.len());
+    for (line, (part, kind, prefix, name)) in table.iter().zip(&wanted) {
+        let row = format!("{part}\t{kind}\t{}\t{name}\t", hex(prefix));
+        assert!(line.starts_with(&row), "{line} is not {row}");
+    }
     // The `absent` rows first: an indirect `/Length` is compared with them.
     for pass in [true, false] {
         for line in &table {
@@ -209,6 +271,7 @@ fn stream_sections_read_where_both_engines_read_them() {
                 .step_by(2)
                 .map(|i| u8::from_str_radix(&prefix[i..i + 2], 16).expect("hex"))
                 .collect();
+            assert_eq!(hex(&prefix), cols[2], "{line}");
             let (l, four) = length(name).expect("length name");
             let data = build(kind, &prefix, l.as_deref(), &four);
             assert_eq!(fnv1a64(&data), fnv, "the script's file: {line}");
@@ -240,21 +303,22 @@ fn stream_sections_read_where_both_engines_read_them() {
                     // Leading zeros are the header's own first bytes (`05`).
                     let skipped = prefix.iter().any(|b| *b != b'0');
                     before += usize::from(skipped);
-                    let wanted = got.as_ref().map(|(_, r)| r.rebuild());
-                    assert_eq!(wanted, Ok(None), "{line}");
+                    let rebuilt = got.as_ref().map(|(_, r)| r.rebuild());
+                    assert_eq!(rebuilt, Ok(None), "{line}");
                     assert_eq!(has(Tolerance::OffsetBeforeToken), skipped, "{line}");
+                    // The stream's own entry, at its header, resolves past the white space;
+                    // where a zero starts the header (`05`) the entry points inside its first
+                    // token, as at that offset on main (#1499).
+                    if !prefix.contains(&b'0') {
+                        assert!(stream_resolves(&data), "object 5: {line}");
+                    }
                 } else {
                     not_through(line);
                 }
                 continue;
             }
-            let split = DIRECT_LENGTH_SPLITS
-                .split(' ')
-                .any(|s| s == format!("{kind}:{name}"));
             if name == "direct" || name.starts_with("direct-") || name == "absent" {
-                splits += usize::from(split);
-                if both || split {
-                    assert!(!(both && split), "{line}");
+                if both {
                     assert!(through, "{got:?}: {line}");
                 } else {
                     not_through(line);
@@ -272,9 +336,9 @@ fn stream_sections_read_where_both_engines_read_them() {
             }
         }
     }
-    // 3 × 256 swept values, 3 × 2 × 1,464 sequences of 0 to 3 bytes over 11 classes (with and
+    // 3 × 256 swept values, 3 × 2 × 2,380 sequences of 0 to 3 bytes over 13 classes (with and
     // without eight leading spaces), 3 × 18 lengths.
-    assert_eq!(rows, 768 + 8_784 + 54);
+    assert_eq!(rows, 768 + 14_280 + 54);
     // Agreed: per kind, every prefix of Table 1 white space then zeros, `[NUL HT LF FF CR SP]*
     // 0*`: in the sweep the six white-space bytes and `0` (7); in the sequences, those of `a`
     // white-space bytes then `b` zeros, `a + b <= 3`, 1 + 7 + 43 + 259 = 310, again after the
@@ -283,7 +347,7 @@ fn stream_sections_read_where_both_engines_read_them() {
     // and 1 at `/XRefStm` (`direct`).
     assert_eq!((agreed, before), (3 * 627 + 2 * 17 + 1, 3 * 622));
     // Header numbers at the offset: per kind, `+`, `-` and `1` to `9` in the sweep (11); in the
-    // sequences without leading spaces, the zeros and ones of 1 to 3 bytes with a one: 1 + 3 +
-    // 7 = 11 (22).
-    assert_eq!((numbers, splits), (3 * 22, 2));
+    // sequences without leading spaces, a first byte of `1`, `+`, `-`, `0` and then zeros and
+    // ones, not all zeros: 3 + (8 - 1) + (16 - 1) = 25 (36).
+    assert_eq!(numbers, 3 * 36);
 }

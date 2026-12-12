@@ -33,15 +33,17 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 KINDS = ["startxref", "prev", "xrefstm"]
 
 # One byte of each class the 256-value sweep finds (point 2: the values qpdf and mutool read
 # alike at all three kinds): the six Table 1 white-space bytes (each its own, as a comment
-# ends at CR or LF); VT, `+` and `1` to `9` (qpdf reads the section, mutool repairs; VT and `1`
-# stand for them); `0` (all read it: `05` is the integer 5); `%` (a comment, split from the
-# rest); every other byte (`a`), where both repair.
-CLASSES = [0x00, 0x09, 0x0A, 0x0C, 0x0D, 0x20, 0x0B, 0x31, 0x30, 0x25, 0x61]
+# ends at CR or LF); VT, `+` and `1` to `9` (qpdf reads the section, mutool repairs; VT, `1`
+# and `+` stand for them, `+` apart since it reads otherwise after a digit, S1.5 of PR #1498:
+# `0+5` is no integer); `0` (all read it: `05` is the integer 5); `%` (a comment, split from
+# the rest); every other byte (`a`), where both repair, with `-` apart as the other sign.
+CLASSES = [0x00, 0x09, 0x0A, 0x0C, 0x0D, 0x20, 0x0B, 0x31, 0x2B, 0x2D, 0x30, 0x25, 0x61]
 LEAD = 8  # the sequences again after eight spaces: the rule's skip is unbounded
 
 DATA_LEN = 36  # six records of /W [1 4 1]
@@ -133,7 +135,7 @@ def rows():
         for b in range(256):
             yield ("prefix", kind, bytes([b]), "direct")
     seqs = [bytes(s) for n in range(4) for s in itertools.product(CLASSES, repeat=n)]
-    assert len(seqs) == 1464
+    assert len(seqs) == 2380
     for kind in KINDS:
         for lead in (b"", b" " * LEAD):
             for s in seqs:
@@ -180,6 +182,8 @@ def version(cmd):
 def main():
     scratch = sys.argv[1]
     os.makedirs(scratch, exist_ok=True)
+    # A directory of its own inside `scratch`, removed at the end (S1.9 of PR #1498).
+    scratch = tempfile.mkdtemp(prefix="xso-", dir=scratch)
     path = os.path.join(scratch, "probe.pdf")
     lengths = {name: (value, four) for name, value, four in LENGTHS}
     table = list(rows())

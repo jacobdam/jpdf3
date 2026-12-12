@@ -36,9 +36,10 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    the header's number (`05`, `+5`, `15`) are not before the header: they are its number. Every
    row the engines read past white space is a stream whose own records list that number in
    use, and where the number is another they split (`  15 0 obj`) or both repair
-   (`        1115 0 obj`), so past white space a stream section whose records don't list its
-   header's number in use is `Malformed("cross-reference stream past white space without its
-   own number")` (`BadSection`, or `XRefStmIgnored`). At the offset itself the number is
+   (`        1115 0 obj`); and they split on a signed number past white space (` +5 0 obj`,
+   which the records list as 5). So past white space a stream section whose header's number is
+   signed, or which its records don't list in use, is `Malformed("cross-reference stream past
+   white space without its own unsigned number")` (`BadSection`, or `XRefStmIgnored`). At the offset itself the number is
    compared with nothing, as before #1027: of those rows (`+5`, `-5`, `15`, `1115`) the
    engines agree on a read only for leading zeros; mutool repairs every other one and qpdf
    reads some (`15`, `+5`) and repairs others (`-5`, `1115`), where both repair and the
@@ -153,7 +154,7 @@ and its span joins the sections'. A stream an older table's `/XRefStm` names aga
 that copies the trailer) is not read again: its entries are already in, ahead of that table's,
 and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
 integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
-at a comment before one, past white space without its own number (item 1), a malformed
+at a comment before one, past white space without its own unsigned number (item 1), a malformed
 stream, a `/Length` that isn't a direct integer spanning the data (item 2), a filtered one until
 #1024) leaves the entries, spans and noted tolerances as they were and sets `XRefStmIgnored`:
 the table is read alone, as every hybrid file was before #575 (the existing tolerance,
