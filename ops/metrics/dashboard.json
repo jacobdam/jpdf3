@@ -1,9 +1,8 @@
 {
   "version": 1,
-  "generated": "2026-12-05",
-  "until": "2026-12-05",
+  "generated": "2026-12-12",
+  "until": "2026-12-12",
   "weeks": [
-    {"start": "2026-09-14", "end": "2026-09-20", "merged_prs": 0, "median_rounds": null, "sessions": 0},
     {"start": "2026-09-21", "end": "2026-09-27", "merged_prs": 0, "median_rounds": null, "sessions": 0},
     {"start": "2026-09-28", "end": "2026-10-04", "merged_prs": 0, "median_rounds": null, "sessions": 0},
     {"start": "2026-10-05", "end": "2026-10-11", "merged_prs": 0, "median_rounds": null, "sessions": 0},
@@ -14,28 +13,28 @@
     {"start": "2026-11-09", "end": "2026-11-15", "merged_prs": 0, "median_rounds": null, "sessions": 0},
     {"start": "2026-11-16", "end": "2026-11-22", "merged_prs": 101, "median_rounds": 2, "sessions": 70},
     {"start": "2026-11-23", "end": "2026-11-29", "merged_prs": 209, "median_rounds": 2, "sessions": 572},
-    {"start": "2026-11-30", "end": "2026-12-05", "merged_prs": 33, "median_rounds": 2, "sessions": 47}
+    {"start": "2026-11-30", "end": "2026-12-06", "merged_prs": 110, "median_rounds": 3, "sessions": 157},
+    {"start": "2026-12-07", "end": "2026-12-12", "merged_prs": 194, "median_rounds": 2, "sessions": 285}
   ],
   "sessions": "index",
-  "journal_entries": {"prs": 213, "median": 1, "max": 7, "histogram": [{"entries": 1, "prs": 185}, {"entries": 2, "prs": 18}, {"entries": 3, "prs": 7}, {"entries": 4, "prs": 3}]},
+  "journal_entries": {"prs": 322, "median": 1, "max": 7, "histogram": [{"entries": 1, "prs": 256}, {"entries": 2, "prs": 41}, {"entries": 3, "prs": 16}, {"entries": 4, "prs": 9}]},
   "blocked": [
-    {"number": 559, "title": "Test strength: parser and CLI behaviors no test pins, plus stale comment and spec text", "age_days": 7},
-    {"number": 757, "title": "Design: a tolerance accepts a closed set of byte shapes, found by enumerating its neighbors against the engines", "age_days": 1}
+    {"number": 987, "title": "Guard Bash reads 1: the guard proposal rewritten under P25 (ADR 0038 task 1)", "age_days": 5},
+    {"number": 1024, "title": "Decode seam 1/4: the StreamDecoder seam, DecodeBudget in jpdf-syntax, filtered cross-reference streams through it (ADR 0049 task 1)", "age_days": 5}
   ],
   "milestones": [
     {"title": "M0", "open": 0, "closed": 145, "closed_28d": 145, "forecast": null},
-    {"title": "M1", "open": 63, "closed": 48, "closed_28d": 48, "forecast": "2027-01-11"},
-    {"title": "M2", "open": 13, "closed": 3, "closed_28d": 3, "forecast": "2027-04-06"},
+    {"title": "M1", "open": 126, "closed": 185, "closed_28d": 185, "forecast": "2027-01-01"},
+    {"title": "M2", "open": 15, "closed": 3, "closed_28d": 3, "forecast": "2027-05-01"},
     {"title": "M3", "open": 2, "closed": 0, "closed_28d": 0, "forecast": null},
-    {"title": "M4", "open": 9, "closed": 1, "closed_28d": 1, "forecast": "2027-08-14"},
-    {"title": "M5", "open": 2, "closed": 0, "closed_28d": 0, "forecast": null},
+    {"title": "M4", "open": 9, "closed": 4, "closed_28d": 4, "forecast": "2027-02-13"},
+    {"title": "M5", "open": 6, "closed": 0, "closed_28d": 0, "forecast": null},
     {"title": "M6", "open": 1, "closed": 0, "closed_28d": 0, "forecast": null},
     {"title": "M9", "open": 5, "closed": 0, "closed_28d": 0, "forecast": null},
-    {"title": "M10", "open": 39, "closed": 6, "closed_28d": 6, "forecast": "2027-06-05"},
-    {"title": "Ops", "open": 35, "closed": 25, "closed_28d": 25, "forecast": "2027-01-14"}
+    {"title": "M10", "open": 30, "closed": 11, "closed_28d": 11, "forecast": "2027-02-27"},
+    {"title": "Ops", "open": 99, "closed": 111, "closed_28d": 111, "forecast": "2027-01-06"}
   ],
   "judge": {"source": "nightly", "weeks": [
-    {"start": "2026-09-14", "run": null, "day": null, "open_rate": null, "render_match": null, "text_f1": null, "crashes": null, "journeys_passing": null, "journeys": null},
     {"start": "2026-09-21", "run": null, "day": null, "open_rate": null, "render_match": null, "text_f1": null, "crashes": null, "journeys_passing": null, "journeys": null},
     {"start": "2026-09-28", "run": null, "day": null, "open_rate": null, "render_match": null, "text_f1": null, "crashes": null, "journeys_passing": null, "journeys": null},
     {"start": "2026-10-05", "run": null, "day": null, "open_rate": null, "render_match": null, "text_f1": null, "crashes": null, "journeys_passing": null, "journeys": null},
@@ -46,7 +45,8 @@
     {"start": "2026-11-09", "run": null, "day": null, "open_rate": null, "render_match": null, "text_f1": null, "crashes": null, "journeys_passing": null, "journeys": null},
     {"start": "2026-11-16", "run": 45017918523, "day": "2026-11-22", "open_rate": 0.5935, "render_match": 0, "text_f1": 0, "crashes": 0, "journeys_passing": 0, "journeys": 129},
     {"start": "2026-11-23", "run": 46260314478, "day": "2026-11-29", "open_rate": 0.603, "render_match": 0, "text_f1": 0, "crashes": 0, "journeys_passing": 0, "journeys": 132},
-    {"start": "2026-11-30", "run": 47266585820, "day": "2026-12-04", "open_rate": 0.603, "render_match": 0, "text_f1": 0, "crashes": 0, "journeys_passing": 0, "journeys": 132}
+    {"start": "2026-11-30", "run": 47647060955, "day": "2026-12-06", "open_rate": 0.603, "render_match": 0, "text_f1": 0, "crashes": 0, "journeys_passing": 0, "journeys": 132},
+    {"start": "2026-12-07", "run": 48861204758, "day": "2026-12-11", "open_rate": 0.7502, "render_match": 0, "text_f1": 0, "crashes": 0, "journeys_passing": 0, "journeys": 133}
   ]},
   "truncated": [],
   "malformed_index_rows": 0

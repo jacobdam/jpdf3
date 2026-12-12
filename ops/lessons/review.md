@@ -3,63 +3,56 @@
 Read by every session that reaches ops/tick/review.md (its `Lessons:` line). The index, format and cap are in ops/LESSONS.md;
 journal links are relative to `ops/`, as they were there.
 
-- Mutation testing → `cargo mutants -p X` runs only X's own tests, so cross-crate coverage looks missing; add
-  `--test-package` for the crates that exercise X (the whole workspace is too slow because of the bench tests).
-  Use `--in-diff <range diff>`, set `TMPDIR` (it is unset) to the session scratchpad **outside the repo**: under
-  `target/scratch/` the jpdf-corpus tests refuse a cache inside the git tree and the baseline fails, so no mutant runs
-  (audit 0003). For jpdf-traits (about 26 s per mutant) narrow it with `-f` to the non-suite files. Checking by hand
-  that a test kills a mutant → `cargo nextest run --no-fail-fast` (fail-fast may never run the targeted test, PR #140).
-  Stating in a PR description which tests a hand mutant fails → run the mutant against every test binary of the
-  package (`cargo nextest run -p <crate>`), not the one `--test` you were working in: PR #1285's "fails only
-  `coverage_seen_nested_tests_copy`" missed a model.rs test that also fails, and round 1 graded it a major false
-  statement (R1.1) ([journal](journal/2026-12-10/0821-770-coverage-clauses.md)).
-  Hand mutants with sed: if the mutated literal also appears in the expected value, sed rewrites both, so replace only
-  the first occurrence and check which line changed (PR #131); undoing with `git checkout <file>` drops your
-  uncommitted edits (commit first, PR #201); a file restored with `mv` keeps its old mtime, so `touch` it before any
-  live run ([journal](journal/2026-11-21.md), audits 0001–0003, [journal](journal/2026-11-24/0150-295-hold-skip.md)).
-  Looping `cargo mutants -p $set` over strings like `"jpdf-syntax --test-package jpdf-engine"` → zsh passes the
-  string as one package name and the run reports "No mutants to filter" with exit 0; use arrays or separate commands
-  and check that each package printed "mutants tested" ([journal](journal/2026-11-29/0649-626-audit.md)).
-  `cargo mutants -p xtask` → its baseline fails in the copied tree (`admit::tests::has_git_sees_dirs_and_worktree_files`
-  expects no git there), so no mutant runs; pass `--test-tool nextest` and a filter after `--`
-  (`-- -E 'test(outcome) | test(repeat)'`) so only the tests of the changed code run, and check the filter reaches
-  every mutated function (a narrow one reports its mutants missed) ([journal](journal/2026-11-30/0120-711-noop-outcome.md)).
-- Squashing unpushed fix commits with `git reset --soft <sha>` → edits made after the last `git add` stay unstaged and miss the new commit, so a triage line that says "spec updated" is false at the pushed sha (PR #755 R3.1): run `git add -A` right before the reset and read `git status --short` after the commit; it must print nothing ([journal](journal/2026-12-04/1820-569-hasher.md)).
-- A PR past its last check goes red with no conflict when a main merge changes a behavior its new tests pin (CI tests the merge ref) → read the failing test against `git log HEAD..origin/main` before suspecting the PR; the fix is a CI fix, so it goes to the owner (ops/tick/review.md step 6) ([journal](journal/2026-12-05/0156-749-main-null-prev.md))
-- A reviewer subagent that builds a scratch copy of the repo can leave stale binaries in the worktree's `target/`
-  (`cannot run xtask`, fixture paths under the copy) → `cargo clean -p <crate>`, and tell reviewers to use their own
-  `CARGO_TARGET_DIR` ([journal](journal/2026-11-24/0430-275-step6.md)).
-- Scoping an audit's security brief → include proposal scripts that decide what counts as an owner instruction or
-  what leaves the machine, even though they aren't live code (audit 0004's AC.1 was found only by the code reviewer).
-  If Codex returns "flagged for possible cybersecurity risk", record it as unavailable; don't reword the brief to get
-  past the filter ([journal](journal/2026-11-22.md), audit 0004).
-- A reviewer's suggested wording for a nit or minor that lists cases ("a parked route issue, or …") → check it against the term it restates before applying it, or write the rule as the test itself ("a route step 1.2 wouldn't pick even without it"); PR #530's R3.2 wording drew the R4.1 major ([journal](journal/2026-11-28/1142-529-owner-feed-design.md)). Rewrapping by hand in a fix drew nits in rounds 2 to 4 of PR #533: check every added line's width after each fix ([journal](journal/2026-11-28/1231-509-adr0019-text.md)).
-- After review round 4 (the post-cap diff) → any final-check finding, even a nit, escalates the PR to design, so fix
-  wording before the final check runs (PR #528 R5.1) and change no line that no finding names. A round-4 finding you
-  regrade (a test that could hang on a refused spawn, a doc that could be tighter): regrade it and change nothing for
-  it, since every post-cap line goes to the final check; PR #551's "fix anyway" of S4.2 and its new `Gauge` doc line
-  drew S5.1 and S5.2 ([journal](journal/2026-11-28/2052-510-jpdf-mem.md)). Fixing a false-statement finding after
-  round 4: remove or narrow the claim; a new sentence that adds a rule (S4.3's limit-precedence wording in PR #540)
-  is a new untested claim, and drew S5.1 ([journal](journal/2026-11-28/1448-78-lenient-read.md)). In PR #732 an extra
-  accuracy fix in the post-cap diff drew the final check's only finding (R5.1, a nit), and that escalated the PR
-  ([journal](journal/2026-11-30/0650-552-no-clone.md)).
-- Posting `ai-review` (any round, the final check included) → first read `gh pr checks` on the reviewed head and run `cargo xtask check-specs` locally: PR #551's new spec was missing from `specs/TRACE.md`, CI was red from round 4 through the owner-directed round 6, and the one-line fix after the last check sent the PR back to the owner ([journal](journal/2026-11-29/0317-510-trace-ci.md)).
-- Rewriting a PR description in a design session (or after any review fix) → re-read every sentence of the old description against the code at the head before posting, not only the lines you meant to change: PR #740's design final check failed on a pre-round-4 rule sentence carried over unchanged, which sent a two-nit escalation to the owner ([journal](journal/2026-12-04/1529-740-design-ruling.md)). The same holds for a fix that adds rows or a family to a committed engine table in a late round: re-read every count and row list the PR's text already states (spec, comments, docstring) against the new table before committing it, or write the claim without a count ("each row ending `257 257`"); PR #1338's round 2 fix added `lzw-initial` and made round 2's "the four rows ending `257 257`" false (R3.1, S3.1), costing a round ([journal](journal/2026-12-10/2236-997-lzw-table.md)).
-- A test-strength PR (tests that kill named mutants) → the second reviewer finds another nearby mutant of the same behavior in every round (PR #749: 9, 10 and 9 minors in rounds 1 to 3), so before round 1 run each named mutant's neighbours yourself (every character of a class, every position in a chain, each component of a tuple, both signs and padding of an edge value), and defer round 3's near-miss minors to one issue rather than fixing them into round 4. Every sentence you add to answer a finding (an error-precedence rule, a fixture description) is a new claim to test before the next round: S2.2's overlap-before-`/Encrypt` sentence drew S3.1 ([journal](journal/2026-12-04/1646-559-test-strength.md)).
-- Round 4 (the cap) returns only minors and nits → defer them to an issue (or drop them in the light lane) and post `ai-review` on an empty post-cap diff; fixing them starts a final check, and a final check that reports anything, even a line-wrap nit, escalates, which goes straight to the owner when the issue has `Designed in:` ([journal](journal/2026-12-04/1959-757-tolerance-design.md), PR #758 R5.1).
-- Writing a triage comment right after pushing a fix → copy the sha from the push step's `git rev-parse --short HEAD` output, never type it: PR #836's round 2 and round 4 triage named commits that don't exist and needed corrected triage comments, the second time after the same mistake had already been corrected once ([journal](journal/2026-12-05/1325-516-alloc.md)).
-- The two reviewers rule differently on one regrade or dispute (one accepts, the other rejects) → treat it as rejected and fix the finding in the next round; PR #882's S1.2 and S1.5 came back as blocker and major in round 2 after the first reviewer had accepted them ([journal](journal/2026-12-05/2007-579-std-handler.md)).
-- Adding tests after round 4 (a judge ratchet fix, any post-cap test) → before the final check, run one mutant per near-miss assertion, not per test, and check each case's input against what the fixture helper fixes (a notice time, a record): PR #866's undated-record case closed an issue before the notice its helper created, so it passed whatever the record said, and the final check's R5.1 sent the PR to design ([journal](journal/2026-12-05/1922-866-ratchet.md)).
-- Reading the Codex result of a later round in a worktree an earlier round used → `target/scratch/codex-<PR>.json` from the earlier run is still there and Codex overwrites it only when it finishes, so delete it before starting the run and read it only after the background task's completion notice: PR #870's session posted round 1's S1.1 to S1.4 as round 6's report and had to correct it ([journal](journal/2026-12-06/0010-861-round6.md)).
-- Fixing round 4's findings (the fixes the final check reviews) → any finding of the final check, a line-wrap nit included, escalates the PR (ops/tick/review.md step 6), so before pushing them rewrap every paragraph each fix touches and run `awk 'length>100'` on every changed Markdown and doc-comment file; PR #895 reached the owner on two wrap nits (R4.1 not closed, R5.1) with every behavior finding closed ([journal](journal/2026-12-06/0125-892-count-no-libtest.md)).
-- A product or tooling PR that moves pending lessons is reviewed on the moved lessons too, and a lesson that states a process rule its readers don't load drew a finding (PR #942 S1.14) whose fix, a new ops/TICK.md rule, drew new rule findings every round up to the final check, which escalated the PR while its code had none (S3.1, S4.1, S5.1 to S5.3) → before round 1, read each moved lesson against the rule files it restates; for one that states a rule its readers don't load, file an Ops issue and name it in the PR description, so the finding is already-filed work rather than a rule change in a product PR ([journal](journal/2026-12-06/1017-652-zip-reader.md)).
-- Starting the Codex second reviewer (`ops/driver/codex-review.sh`) in a session whose permission check refuses the command → record `unavailable: <the refusal>` in the second-reviewer comment of each round and the journal's `Codex:` line, and carry on with the subagent alone; never rerun it under another form to get past the refusal (PR #998 rounds 1 and 2) ([journal](journal/2026-12-07/0221-573-lzw.md)).
-- An audit's lane check (ops/tick/audit.md, Lanes) → list every merged PR whose description declares `Lane: light` in any form and on any line, as ops/tick/audit.md says (#921 says `Lane: light requested`), owner `owner/` branches included, and read each one's files against `ops/areas.toml` at its merge: audit 0009's reader matched only the exact form and listed 12 of 14, missing #956, a light owner PR that changed product ADRs (PR #970 R1.1) ([journal](journal/2026-12-06/2019-969-audit.md)).
-- A finding that a type's "only constructor" claim is unproven (a private-field type whose ADR says the type does the work) → state the limit in the spec or rely on module privacy, never answer with a source over-read of the crate: PR #1127's scan drew one new spelling per round (a second impl, R2.1 an alias, R3.1 an exported `const` closure, S3.4 an associated `const`, R4.2 a second derive, and the final check a derive split by a blank line) and went to the owner at the cap ([journal](journal/2026-12-08/0756-1070-repo-input.md)).
-- Posting an audit report that names the sealed corpus manifest's file name → the guard blocks any Bash call whose text holds it (a python script that replaces it included), and assembling the name from pieces in a script to get past the guard is refused by Claude Code's auto-mode classifier as undermining oversight: hyphenate the name in the saved report file with Edit (`replace_all`) before building the post, and say so at the end of the post. A body that quotes `git apply -R --check` is read as `-R <other repo>`: write `--reverse` ([journal](journal/2026-12-09/0510-1205-audit.md)).
-- Posting a review report verbatim whose text names GraphQL ref mutations (the endpoint name with the word for mutations), or quotes a git push command line while "main" appears elsewhere in the body → the guard blocks the whole `gh pr comment` ("GraphQL mutations are not allowed", "pushing to main is not allowed"); hyphenate only those tokens (`muta-tions`, `graph-ql`, `pu-sh`) and list the change at the end of the comment, as ops/tick/review.md's mechanics say ([journal](journal/2026-12-09/1217-1034-branch-ruleset.md)).
-- An audit that runs cargo mutants (`-j 4`) while its reviewer subagents build and test → the load average reached about 40 and wall-clock checks (the guard self-test's 2 s limits) failed only under that load (audit 0012 AC.101): start the mutants after the reviewers return, or tell each reviewer to rerun any timing failure once the machine is idle and report both runs ([journal](journal/2026-12-09/1739-1247-audit.md)).
-- Waiting on background reviewer subagents that run longer than 10 minutes (an audit's xtask reviewer took 25) → `claude -p` stops a background agent 10 minutes after the last turn, so keep a turn coming with a background Bash `sleep 420; echo tick` (timeout 600000) and start another each time it completes until every report is in; never a foreground sleep, never ScheduleWakeup ([journal](journal/2026-12-10/1112-1292-audit.md)).
-- Disabling a reject check by hand to show its tests kill the mutant (`if (a !== b) return null`) → rewrite the condition to one that never holds (`=== -1`), not one that always holds (`!== -1`): the always-true form rejects every input, so the reject tests still pass and only the near-miss accept test fails, which reads as a surviving mutant; run the reject tests and the near-miss test together for each mutant and expect only the reject tests to fail (PR #1303) ([journal](journal/2026-12-10/1323-640-metrics.md)).
-- Writing an audit record from a reads subagent's counts (open `security` issues, `exit-path` issues, `Ops` totals) → re-run each count with `gh issue list --label <l> --state open --limit 1000 --json number --jq length` (`--milestone Ops` for the `Ops` total: it is a milestone, not a label; the default limit is 30) before round 1, and never carry a figure over from the previous audit's record: audit 0014's round 1 found two of them false (30 for 27, and audit 0013's 21 for 20) ([journal](journal/2026-12-11/0407-1360-audit.md)).
-- Committing a review fix in the same Bash call as an edit script whose text holds a word containing `push` (`unpushed` in a proposal sentence) → the guard blocks the whole call, so nothing is committed, the separate push then prints `Everything up-to-date`, and a triage written from memory names a commit that was never made (PR #1445's first round 2 triage named one and needed a corrected comment): write such scripts with Write, and before the triage read `git rev-parse --short HEAD` and check the push output named the old and new shas ([journal](journal/2026-12-11/1746-1310-enter-worktree.md)).
+- Mutants → `cargo mutants -p X` runs only X's tests: add `--test-package` for the crates that exercise X, `--in-diff`,
+  and a `TMPDIR` outside the repo (inside it the corpus tests refuse their cache and no mutant runs, audit 0003); for
+  xtask, `--test-tool nextest` and a `-- -E` filter that reaches every mutated function
+  ([journal](journal/2026-11-30/0120-711-noop-outcome.md)); loop over packages with arrays (zsh passes a string as one
+  name: "No mutants to filter", [journal](journal/2026-11-29/0649-626-audit.md)). Run a hand mutant with `cargo nextest
+  run -p <crate> --no-fail-fast` over every test binary before naming the tests it fails (PR #140, PR #1285 R1.1,
+  [journal](journal/2026-12-10/0821-770-coverage-clauses.md)); sed only the first occurrence, commit before `git
+  checkout <file>`, `touch` a file restored with `mv` (PR #131, PR #201, [journal](journal/2026-11-21.md),
+  [journal](journal/2026-11-24/0150-295-hold-skip.md)); disable a reject check with a condition that never holds
+  (PR #1303, [journal](journal/2026-12-10/1323-640-metrics.md)). A test-strength PR → run each named mutant's
+  neighbours first (each character of a class, position in a chain, tuple component, sign and padding) and evaluate
+  every mutant you call caught or equivalent (`0o4000 ^ 0o400` equals `|` on disjoint bits) (PR #749,
+  [journal](journal/2026-12-04/1646-559-test-strength.md); PR #729, [journal](journal/2026-11-30/0609-543-boundaries.md)).
+- Writing a triage line's sha → copy it from `git rev-parse --short HEAD` after the push and check the push output
+  named the old and new shas, never from memory: a `git reset --soft` squash misses edits after the last `git add`
+  (run `git add -A` first and read `git status --short` after, PR #755 R3.1), and a commit chained with a script
+  holding a `push` word is blocked whole, so nothing was committed (PR #1445); PR #836 named nonexistent commits twice
+  ([journal](journal/2026-12-04/1820-569-hasher.md), [journal](journal/2026-12-05/1325-516-alloc.md),
+  [journal](journal/2026-12-11/1746-1310-enter-worktree.md)).
+- Before any `ai-review` post → read `gh pr checks` on the reviewed head: PR #551's missing specs/TRACE.md row kept CI
+  red from round 4 to round 6 ([journal](journal/2026-11-29/0317-510-trace-ci.md)). A PR past its last check that goes
+  red with no conflict may meet a main merge that changes what its new tests pin (CI tests the merge ref): read the
+  failing test against `git log HEAD..origin/main` first; that fix goes to the owner (step 6)
+  ([journal](journal/2026-12-05/0156-749-main-null-prev.md)).
+- Running reviewers → give each subagent its own `CARGO_TARGET_DIR` (a scratch copy left stale binaries; `cargo clean
+  -p <crate>`, [journal](journal/2026-11-24/0430-275-step6.md)); delete `target/scratch/codex-<PR>.json` before each
+  Codex run and read it only after the completion notice (PR #870, [journal](journal/2026-12-06/0010-861-round6.md));
+  a refused `codex-review.sh` is `unavailable: <the refusal>`, never rerun in another form (PR #998,
+  [journal](journal/2026-12-07/0221-573-lzw.md)); keep a turn coming past 10 minutes with a background `sleep 420;
+  echo tick` ([journal](journal/2026-12-10/1112-1292-audit.md)); start an audit's `cargo mutants -j 4` after its
+  reviewers return (load 40 failed 2 s timing bounds, audit 0012 AC.101, [journal](journal/2026-12-09/1739-1247-audit.md)).
+- Writing an audit → its security brief includes proposal scripts that decide what counts as an owner instruction or
+  what leaves the machine (audit 0004's AC.1), and a Codex "cybersecurity risk" refusal is recorded as unavailable,
+  never worked around ([journal](journal/2026-11-22.md)); the lane check lists every merged PR declaring `Lane: light`
+  in any form, owner branches included (audit 0009 missed #956, PR #970 R1.1,
+  [journal](journal/2026-12-06/2019-969-audit.md)); recount every figure with `gh issue list ... --limit 1000 --json
+  number --jq length` (`--milestone Ops` for Ops) before round 1, never carried from a subagent or the last audit
+  ([journal](journal/2026-12-11/0407-1360-audit.md)).
+- Text changed in a fix → check a reviewer's suggested wording against the term it restates (PR #530 R4.1,
+  [journal](journal/2026-11-28/1142-529-owner-feed-design.md)) and each added line's width (PR #533,
+  [journal](journal/2026-11-28/1231-509-adr0019-text.md)); when rewriting a description or adding table rows, re-read
+  every old sentence and count against the head (PR #740, [journal](journal/2026-12-04/1529-740-design-ruling.md);
+  PR #1338 R3.1, [journal](journal/2026-12-10/2236-997-lzw-table.md)); answer an unproven claim (a type's "only
+  constructor") by stating its limit or relying on module privacy, never by a source over-read (PR #1127,
+  [journal](journal/2026-12-08/0756-1070-repo-input.md)).
+- After round 4 → any final-check finding, a wrap nit included, escalates: defer round 4's minors and nits (drop them
+  in the light lane) and post on an empty post-cap diff (PR #758 R5.1, [journal](journal/2026-12-04/1959-757-tolerance-design.md));
+  change no line no finding names and regrade rather than "fix anyway" (PR #528, PR #551,
+  [journal](journal/2026-11-28/2052-510-jpdf-mem.md); PR #732, [journal](journal/2026-11-30/0650-552-no-clone.md)); fix
+  a false claim by narrowing it, not by a new rule (PR #540, [journal](journal/2026-11-28/1448-78-lenient-read.md));
+  rewrap and `awk 'length>100'` each touched paragraph (PR #895, [journal](journal/2026-12-06/0125-892-count-no-libtest.md));
+  run one mutant per near-miss assertion of a post-cap test (PR #866, [journal](journal/2026-12-05/1922-866-ratchet.md));
+  a regrade the two reviewers split on counts as rejected (PR #882, [journal](journal/2026-12-05/2007-579-std-handler.md)).
