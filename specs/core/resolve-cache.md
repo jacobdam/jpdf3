@@ -130,22 +130,31 @@ charges the work of its miss, and a job checks overlap against its own reads onl
    fails, there or earlier, puts the tally's spans, kinds and admitted set and total back to
    what they were when it began and keeps its charges: the check takes back the spans it added,
    and the read takes back its kinds, its admissions and its span events (item 1). The value it
-   produced stays cached, unadmitted (item 8), so a later outer read of it in the job replays
-   its record and is checked again. A read inside a production checks nothing: its span events
+   produced stays cached, unadmitted (item 8), when its admission cached it (it fit, item 3), so
+   a later outer read of it in the job replays its record and is checked again; one that didn't
+   fit is parsed again and checked again. A read inside a production checks nothing: its span events
    wait for the outer read's check.
-   Before its production or replay, an outer read of an in-use object whose offset lies inside
-   a span of the sections or the tally fails at once, the same way (`XrefDocument::check_start`):
-   an in-use object's production appends exactly one span event, starting at that offset, so
-   the check after it would fail there too; checking first keeps a job from parsing those
-   bytes, so the objects a job parses stay about one pass over the file (a file hiding each
-   page inside the previous one's string rebuilds after reading each byte about three times,
-   `objects_nested_in_strings_are_rejected_as_overlapping`). Both checks read only the tally
+   Before its production or replay, an outer read of an object whose one span event would start
+   inside a span of the sections or the tally fails at once, the same way
+   (`XrefDocument::check_start`): an in-use object at its offset, a compressed one (not in an
+   encrypted document, with an index that fits) at its object stream's offset. An object's
+   production appends exactly that one span event, so when the production succeeds the check
+   after it fails there too; when it would fail first (a header that doesn't match, a limit),
+   the overlap is the answer instead, as the header check gave it before #1240. This early
+   answer reads only the tally and what `open` fixed, and ADR 0046 point 6 doesn't name it:
+   it is this spec's (R1.3 of PR #1477). Checking first keeps a job from parsing those bytes,
+   so the objects a job parses stay about one pass over the file (a file hiding each page
+   inside the previous one's string rebuilds after reading each byte about three times,
+   `objects_nested_in_strings_are_rejected_as_overlapping`; each compressed object of an object
+   stream hidden in a string lexes nothing,
+   `an_object_stream_inside_a_checked_span_is_refused_before_its_read`). Both checks read only the tally
    and what `open` fixed, outside every production, so a job's result is the same on every
    replica and after any earlier job: objects only different jobs read are not checked against
    each other, and a production's `Malformed`, which a production may catch (an indirect
    `/Length` read as unusable), comes from the bytes alone (ADR 0046 point 4). Changes from
    before #1240: an indirect `/Length` inside a span the job read is usable (it appends no
-   span); a compressed `/Length`'s object stream is not checked (the interim exception of
+   span; ADR 0046's Consequences say such a stream is `Malformed`, but its Verification's R1.1
+   row, which this follows, reads the stream with its length: R1.4 of PR #1477); a compressed `/Length`'s object stream is not checked (the interim exception of
    #1239, `a_length_read_checks_no_span`); an object a later job reads inside one an earlier
    job read is no overlap; and an object rejected by the check after its production stays
    cached, unadmitted (`object_rejected_for_overlap_stays_cached_unadmitted`).
@@ -249,7 +258,10 @@ with the limit error its production would give.
     keeps what it added at an overlap, re-adds a span at a start already there, ignores the
     sections or sets the missed entry for a span that only covers a later start
     (`the_check_takes_back_what_it_added_at_the_first_overlap`); the pre-check without the
-    sections (`an_offset_inside_a_section_is_refused_before_its_parse`); either check without
+    sections (`an_offset_inside_a_section_is_refused_before_its_parse`); the pre-check without compressed
+    objects (`an_object_stream_inside_a_checked_span_is_refused_before_its_read`); a check that
+    adds a span at a section's start (`the_check_takes_back_what_it_added_at_the_first_overlap`,
+    S1.4 of PR #1477); either check without
     the missed entry; a rebuild that keeps the spans
     (`the_rebuild_decision_empties_the_tallys_spans`); a span event left off the list, a
     replay that drops span events, a compressed resolve with no span event.
@@ -267,7 +279,7 @@ with the limit error its production would give.
     for #1239: eviction from the list's tail fails three `value_cache_tests` (the boundary
     rows among them); a release that does nothing fails eight; a lookup that doesn't move the
     value fails `the_recency_list_evicts_from_its_head_and_never_a_pinned_value` and
-    `a_replayed_span_is_checked_as_its_production_was`; a replayed span left unchecked failed the
+    `a_rerun_after_a_restore_reads_as_a_fresh_run`; a replayed span left unchecked failed the
     latter before #1240 (since then a replay checks nothing, and the replay's span events are
     pinned by the mutants listed above); `retain` without eviction fails `a_kept_charge_evicts_least_recently_used_first`; a
     `begin` that releases nothing fails five. Charging events outside `jpdf-mem` fails `every_allocation_site_is_a_charge`,
@@ -308,7 +320,7 @@ unadmitted hit walks its record; an admitted hit is a lookup.
   `the_retained_cap_admits_at_its_boundary_and_evicts_least_recently_used_first` (Limits),
   `a_value_too_large_to_admit_read_twice_charges_twice` (on a fresh and a warm replica),
   `a_hit_whose_table_produced_again_evicts_its_entry` (R4.5: the held entry's `Arc` is the
-  value read, and the tally is a fresh replica's), `a_replayed_span_is_checked_as_its_production_was`
+  value read, and the tally is a fresh replica's), `a_rerun_after_a_restore_reads_as_a_fresh_run`
   (item 5, and the lookup's move after a failed read), `a_kept_charge_evicts_least_recently_used_first`,
   `the_recency_list_evicts_from_its_head_and_never_a_pinned_value`,
   `every_admission_taken_back_is_evictable_again` (a take-back to a mark, a restore, the next
@@ -325,7 +337,8 @@ unadmitted hit walks its record; an admitted hit is a lookup.
   `an_offset_inside_a_section_is_refused_before_its_parse`,
   `the_rebuild_decision_empties_the_tallys_spans`,
   `the_check_takes_back_what_it_added_at_the_first_overlap`,
-  `a_read_inside_a_production_checks_no_span`; `mem_tests::a_refused_resolve_leaves_no_span_to_check`.
+  `a_read_inside_a_production_checks_no_span`; `mem_tests::a_refused_resolve_leaves_no_span_to_check`;
+  `objstm_tests::an_object_stream_inside_a_checked_span_is_refused_before_its_read`.
 - `crates/jpdf-syntax/src/objstm_tests.rs`: `the_table_is_cached_within_the_retained_limit`,
   `a_failed_compressed_resolve_keeps_no_state` (the table stays cached, unadmitted, and the next
   resolve charges what a fresh one does), `a_length_read_caches_its_table_only`,

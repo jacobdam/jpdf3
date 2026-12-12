@@ -1018,6 +1018,9 @@ fn the_compressed_resolve_propagates_a_refusal() {
             !doc.state().is_admitted(four) && doc.state().admitted_total() == 0,
             "{k}"
         );
+        // The object is cached exactly when the refusal is one of the overlap check's two
+        // reads (its list of spans added, the span in the tally), the resolve's last two.
+        assert_eq!(object.is_some(), k >= total.saturating_sub(2), "{k}");
         assert!(object.is_none() || table.is_some(), "{k}");
         kept[usize::from(table.is_some()) + usize::from(object.is_some())] = true;
     }

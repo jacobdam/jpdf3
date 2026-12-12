@@ -642,12 +642,13 @@ fn a_length_read_caches_its_table_only() {
 /// item 5), so stream 9, whose length is in an object stream that object 7 lies inside, reads
 /// the same after 7, with or without stream 2's length read caching the table first, as on a
 /// fresh document: no production checks a span (before #1240 the length read failed as an
-/// overlap once 7 was read, R1.1 of PR #1450).
+/// overlap once 7 was read, R1.1 of PR #1450). Each stream's data holds an early `endstream`,
+/// so only the length read gives its 12 bytes (a recovered one would end at that keyword).
 #[test]
 fn a_length_read_checks_no_span() {
-    let (dict, body) = objstm(&[(4, "3")]);
-    let two = "<< /Length 4 0 R >>\nstream\nabc\nendstream\nendobj\n\
-               9 0 obj\n<< /Length 4 0 R >>\nstream\nabd\nendstream";
+    let (dict, body) = objstm(&[(4, "12")]);
+    let two = "<< /Length 4 0 R >>\nstream\nab endstream\nendstream\nendobj\n\
+               9 0 obj\n<< /Length 4 0 R >>\nstream\nab endstream\nendstream";
     let rows = [(4, 1, 0), (7, IN_USE, 0), (9, IN_USE, 0)];
     let data = file(
         &format!("{dict} /Foo (7 0 obj 9 endobj)"),
@@ -660,12 +661,49 @@ fn a_length_read_checks_no_span() {
         for n in first {
             doc.resolve(obj(*n)).unwrap();
         }
-        doc.resolve(obj(9)).map(|v| (*v).clone())
+        let got = doc.resolve(obj(9)).map(|v| (*v).clone());
+        let kinds = doc.recovery().tolerances();
+        assert!(
+            !kinds.contains(Tolerance::StreamLengthRecovered),
+            "{first:?}"
+        );
+        got
     };
     let fresh = read(&[]);
-    assert!(fresh.is_ok());
+    assert!(matches!(&fresh, Ok(Object::Stream(s)) if s.data.len() == 12));
     assert_eq!(read(&[7]), fresh);
     assert_eq!(read(&[2, 7]), fresh);
+}
+
+/// R1.1 and S1.1 of PR #1477: an object stream whose offset lies inside a span the job checked
+/// (stream 8, hidden in object 1's data) is refused before it is read, for each compressed
+/// object in it, so each such read lexes nothing (the objects a job parses stay about one pass
+/// over the file) and keeps the missed entry.
+#[test]
+fn an_object_stream_inside_a_checked_span_is_refused_before_its_read() {
+    let (dict, body) = objstm(&[(9, "1"), (10, "2")]);
+    let hidden = format!(
+        "8 0 obj\n<< {dict} /Length {} >>\nstream\n{}\nendstream\nendobj\n",
+        body.len(),
+        String::from_utf8(body).unwrap()
+    );
+    let rows = [(8, IN_USE, 0), (9, 8, 0), (10, 8, 1)];
+    let data = file("/Foo 1", hidden.as_bytes(), "null", &rows);
+    let eight = find(&data, "8 0 obj");
+    let control = parse(&data);
+    assert_eq!(*control.resolve(obj(10)).unwrap(), Object::Integer(2));
+    let doc = parse(&data);
+    doc.resolve(obj(1)).unwrap();
+    assert!(!doc.missed_entry());
+    for n in [9, 10, 9] {
+        let before = (doc.lexed(), doc.objects_built());
+        assert_eq!(
+            doc.resolve(obj(n)),
+            Err(bad("indirect objects overlap", eight))
+        );
+        assert_eq!((doc.lexed(), doc.objects_built()), before, "{n}");
+    }
+    assert!(doc.missed_entry());
 }
 
 /// R2.1 of PR #1036: once a compressed resolve reads its object stream, the stream's span is

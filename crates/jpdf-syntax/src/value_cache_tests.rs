@@ -187,7 +187,7 @@ fn a_hit_whose_table_produced_again_evicts_its_entry() {
 /// fresh read of 1 then 2 is. The failed read leaves 2 cached and evictable, and its lookup made
 /// it the most recently used: after 3, which the stopped run read after it.
 #[test]
-fn a_replayed_span_is_checked_as_its_production_was() {
+fn a_rerun_after_a_restore_reads_as_a_fresh_run() {
     let mut out = b"%PDF-1.7\n".to_vec();
     let one = out.len();
     out.extend(b"1 0 obj\n(");

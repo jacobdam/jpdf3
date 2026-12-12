@@ -15,7 +15,8 @@ const WARM: Operation = Operation::new(2);
 const JOB: Operation = Operation::new(3);
 
 /// The R1.1 and R2.2 cases of PR #1069. Object 1 is the catalog; 2 is a stream `S` whose
-/// `/Length` is `7 0 R`; 9 is an array holding a name with an invalid escape (a kind noted) and
+/// `/Length` is `7 0 R` (12) and whose data holds an early `endstream`, so only the length
+/// read gives its 12 bytes (a recovered length gives 3); 9 is an array holding a name with an invalid escape (a kind noted) and
 /// a string, and 7's entry points inside that string, at `7 0 obj 3 endobj`. Objects 3 to 6 and
 /// 8 are free. The offsets of 7 and 9.
 fn fixture() -> (Vec<u8>, usize, usize) {
@@ -23,11 +24,11 @@ fn fixture() -> (Vec<u8>, usize, usize) {
     let one = out.len();
     out.extend(b"1 0 obj\n<< /Type /Catalog >>\nendobj\n");
     let two = out.len();
-    out.extend(b"2 0 obj\n<< /Length 7 0 R >>\nstream\nabc\nendstream\nendobj\n");
+    out.extend(b"2 0 obj\n<< /Length 7 0 R >>\nstream\nab endstream\nendstream\nendobj\n");
     let nine = out.len();
     out.extend(b"9 0 obj\n[/A#zz (x ");
     let seven = out.len();
-    out.extend(b"7 0 obj 3 endobj y)]\nendobj\n");
+    out.extend(b"7 0 obj 12 endobj y)]\nendobj\n");
     let xref_at = out.len();
     out.extend(b"xref\n0 10\n0000000000 65535 f\r\n");
     for n in 1..10 {
@@ -71,7 +72,7 @@ fn run(data: &[u8], warm: &[u32], reads: &[u32]) -> (Vec<Got>, Seen) {
     (got, seen(&doc))
 }
 
-/// S alone, and 9 then S, read S with its length 3: the length's read appends no span event and
+/// S alone, and 9 then S, read S with its length 12 and keep no missed entry: the length's read appends no span event and
 /// no production checks one, so 7 lying inside 9 changes nothing for S. 9, then S, then 7 is
 /// the overlap at 7's offset. Each gives the same results and tally on a fresh replica and on
 /// warm ones (an earlier job read S and 9, or 7 and S, so S, 9 and 7's values are cached).
@@ -85,12 +86,18 @@ fn a_length_inside_a_string_reads_the_same_in_every_order_and_on_every_replica()
     for reads in [&[2][..], &[9, 2], &[9, 2, 7]] {
         let (fresh, tally) = run(&data, &[], reads);
         let i = reads.iter().position(|n| *n == 2).expect("S is read");
-        assert_eq!(stream_len(&fresh[i]), Some(3), "{reads:?}");
+        assert_eq!(stream_len(&fresh[i]), Some(12), "{reads:?}");
+        let kinds = tally.recovery.tolerances();
+        assert!(
+            !kinds.contains(Tolerance::StreamLengthRecovered),
+            "{reads:?}"
+        );
         if reads.len() == 3 {
             assert_eq!(fresh[2], Err(overlap(seven)));
             assert!(tally.missed, "7 starts inside 9: a missed entry");
         } else {
             assert!(fresh.iter().all(Result::is_ok), "{reads:?}");
+            assert!(!tally.missed, "{reads:?}: a /Length read checks no span");
         }
         for warm in [&[2, 9][..], &[7, 2]] {
             let (got, warm_tally) = run(&data, warm, reads);
@@ -123,7 +130,7 @@ fn objects_only_different_jobs_read_are_not_checked_against_each_other() {
     doc.resolve(obj(9)).unwrap();
     doc.end();
     doc.begin(JOB).unwrap();
-    assert_eq!(doc.resolve(obj(7)).as_deref(), Ok(&Object::Integer(3)));
+    assert_eq!(doc.resolve(obj(7)).as_deref(), Ok(&Object::Integer(12)));
     assert!(!doc.missed_entry());
     let (got, tally) = run(&data, &[], &[9, 7]);
     assert_eq!(got[1], Err(overlap(seven)));
@@ -233,17 +240,43 @@ fn the_check_takes_back_what_it_added_at_the_first_overlap() {
     }
     assert_eq!(doc.check_spans(), Ok(()));
     let spans = |d: &XrefDocument| d.state.spans().clone();
-    let before = spans(&doc);
     assert_eq!(
-        before,
+        spans(&doc),
         [(10, 20), (30, 40)].into(),
         "the same start adds nothing"
     );
-    for (a, b) in [(50, 60), (10, 15), (35, 45)] {
+    // Touching spans pass: one ending where another starts, one starting where another ends;
+    // a section's own start adds nothing. One byte more either way overlaps.
+    for (a, b) in [(20, 30), (5, 10), (40, 41), (at, end)] {
+        budget.span(a, b).unwrap();
+    }
+    assert_eq!(doc.check_spans(), Ok(()));
+    assert_eq!(
+        spans(&doc),
+        [(5, 10), (10, 20), (20, 30), (30, 40), (40, 41)].into()
+    );
+    // Around 60..70: ending one byte past its start, or starting one byte before its end,
+    // overlaps; ending at its start, or starting at its end, doesn't.
+    budget.span(60, 70).unwrap();
+    assert_eq!(doc.check_spans(), Ok(()));
+    for (a, b, ok) in [
+        (50, 61, false),
+        (69, 75, false),
+        (50, 60, true),
+        (70, 75, true),
+    ] {
+        budget.span(a, b).unwrap();
+        let want = if ok { Ok(()) } else { Err(overlap(a)) };
+        assert_eq!(doc.check_spans(), want, "{a}..{b}");
+    }
+    doc.state.set_missed(false);
+    let before = spans(&doc);
+    assert_eq!(before.len(), 8);
+    for (a, b) in [(80, 90), (10, 15), (35, 45)] {
         budget.span(a, b).unwrap();
     }
     assert_eq!(doc.check_spans(), Err(overlap(35)));
-    assert_eq!(spans(&doc), before, "50 taken back");
+    assert_eq!(spans(&doc), before, "80 taken back");
     assert_eq!(budget.unchecked(), 0);
     assert!(doc.state.missed(), "35 starts inside 30..40");
     doc.state.set_missed(false);

@@ -1063,22 +1063,38 @@ impl XrefDocument {
         got
     }
 
-    /// The overlap check of an outer read of an in-use object, before its production or replay:
-    /// an offset inside a span the sections or the tally hold is `Malformed("indirect objects
-    /// overlap")` at once, and a missed entry ([`Self::check_spans`]). The read's own span event
-    /// starts at that offset (an in-use object's production appends exactly that one: its
-    /// dependencies, object-stream tables and an inline `/Length`, append none), so the check
-    /// after it would fail there too; checking first keeps the job from parsing those bytes
-    /// again, so the objects a job parses stay about one pass over the file (a file hiding each
-    /// page inside the previous one's string, `jpdf-engine`'s
-    /// `objects_nested_in_strings_are_rejected_as_overlapping`). It reads only the tally and
-    /// what `open` fixed, outside every production (ADR 0046 point 6).
+    /// The overlap check of an outer read of an object, before its production or replay: where
+    /// its one span event would start (an in-use object's offset; a compressed object's object
+    /// stream offset, when its production would get that far) inside a span the sections or the
+    /// tally hold is `Malformed("indirect objects overlap")` at once, and a missed entry
+    /// ([`Self::check_spans`]). An object's production appends exactly that one span event (its
+    /// dependencies, object-stream tables and an inline `/Length`, append none), so when the
+    /// production succeeds the check after it fails there too; when it would fail first (a
+    /// header that doesn't match, a limit), the overlap is the answer instead, as the header
+    /// check gave it before #1240. Checking first keeps the job from parsing those bytes again,
+    /// so the objects a job parses stay about one pass over the file (a file hiding each page
+    /// inside the previous one's string, `jpdf-engine`'s
+    /// `objects_nested_in_strings_are_rejected_as_overlapping`; an object stream hidden in a
+    /// string, `objstm_tests::an_object_stream_inside_a_checked_span_is_refused_before_its_read`).
+    /// It reads only the tally and what `open` fixed, outside every production (ADR 0046 point 6).
     fn check_start(&self, key: Key) -> Result<(), SyntaxError> {
         let Key::Object(r) = key else {
             return Ok(());
         };
-        let Location::At(offset) = self.locate(r) else {
-            return Ok(());
+        let offset = match self.locate(r) {
+            Location::At(offset) => offset,
+            // `Self::compressed` refuses these before it reads the object stream.
+            Location::Compressed { stream, index } if !self.encrypted && index.is_some() => {
+                let s = ObjRef {
+                    num: stream,
+                    generation: 0,
+                };
+                match self.locate(s) {
+                    Location::At(at) => at,
+                    _ => return Ok(()),
+                }
+            }
+            _ => return Ok(()),
         };
         if starts_inside(self.state.sections(), offset)
             || starts_inside(&self.state.spans(), offset)
@@ -1112,7 +1128,7 @@ impl XrefDocument {
                 checked = Err(malformed("indirect objects overlap", start));
                 break;
             }
-            if tally.contains_key(&start) {
+            if tally.contains_key(&start) || sections.contains_key(&start) {
                 continue;
             }
             drop(tally);
