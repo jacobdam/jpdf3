@@ -42,6 +42,9 @@ mod scan_tests;
 mod stream;
 #[cfg(test)]
 mod stream_tests;
+mod value_cache;
+#[cfg(test)]
+mod value_cache_tests;
 mod xref;
 mod xref_stream;
 #[cfg(test)]

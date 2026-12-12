@@ -116,7 +116,7 @@ impl EncryptedDocument {
         // Kept until `attach` (ADR 0017 requirement 5): the dictionary unless the cache already
         // holds and charges it, the `/ID` string and the exempt set.
         let dict_cost = match dict_ref {
-            Some(r) if doc.is_cached(r) => 0,
+            Some(r) if doc.is_admitted(r) => 0,
             _ => retained_cost(&dict),
         };
         let exempt_cost = EXEMPT_ENTRY_BYTES.saturating_mul(size_u64(exempt.len()));

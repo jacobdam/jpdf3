@@ -43,12 +43,12 @@ fn begin_sets_the_tally_to_zero_and_keeps_the_rest() {
     assert_eq!(after.spans, before.spans);
     assert_eq!(
         (
-            after.cached,
-            after.retained,
+            after.kept,
+            after.admitted,
             after.missed,
             after.loading_objstm
         ),
-        (before.cached, before.retained, true, false)
+        (before.kept, (0, 0), true, false)
     );
     assert!(doc.missed_entry(), "the rebuild trigger stays set");
 }

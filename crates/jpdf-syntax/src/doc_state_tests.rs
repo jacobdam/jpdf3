@@ -74,8 +74,11 @@ pub(crate) struct Seen {
     pub(crate) used: usize,
     pub(crate) objects: usize,
     pub(crate) recovery: Recovery,
-    pub(crate) retained: u64,
-    pub(crate) cached: usize,
+    /// The non-evictable retained charges, restored (the cache's own costs are not: ADR 0046
+    /// point 9 (c)).
+    pub(crate) kept: u64,
+    /// The job's admitted total and its number of admissions.
+    pub(crate) admitted: (u64, usize),
     pub(crate) spans: BTreeMap<usize, usize>,
     pub(crate) missed: bool,
     pub(crate) loading_objstm: bool,
@@ -87,8 +90,8 @@ pub(crate) fn seen(doc: &XrefDocument) -> Seen {
         used: s.budget().used(),
         objects: s.budget().objects(),
         recovery: doc.recovery(),
-        retained: doc.retained_bytes(),
-        cached: s.cache_len(),
+        kept: s.kept(),
+        admitted: (s.admitted_total(), s.budget().admissions()),
         spans: s.spans().clone(),
         missed: s.missed(),
         loading_objstm: s.loading_objstm(),
@@ -105,9 +108,11 @@ fn parse(data: &[u8]) -> XrefDocument {
     XrefDocument::parse(data, &Limits::default()).expect("opens")
 }
 
-/// Each kind of write a resolve makes (bytes lexed, objects built, a span, a cache entry,
-/// `retained`, a noted tolerance, the missed-entry flag) is undone by a restore, which leaves the
-/// operation in progress; the rerun then makes the same writes and charges as the first run.
+/// Each kind of write a resolve makes to `DocState` (bytes lexed, objects built, a span, an
+/// admission, a noted tolerance, the missed-entry flag) is undone by a restore, which leaves the
+/// operation in progress; the rerun then makes the same writes as the first run. The values the
+/// run cached stay cached, unadmitted (ADR 0046 point 9 (c)), so the rerun replays them: it
+/// charges the job what the first run charged, and allocates no more than it.
 #[test]
 fn a_restore_undoes_each_kind_of_write_and_the_rerun_charges_the_same() {
     let data = file(
@@ -132,15 +137,20 @@ fn a_restore_undoes_each_kind_of_write_and_the_rerun_charges_the_same() {
         first.recovery.tolerances()
     );
     assert_ne!(first.recovery, start.recovery);
-    assert!(first.retained > start.retained);
-    assert_eq!((start.cached, first.cached), (0, 3));
+    assert_eq!((start.admitted.1, first.admitted.1), (0, 3));
+    assert_eq!(first.admitted.0, doc.retained_bytes());
     assert_eq!(first.spans.len(), start.spans.len() + 3);
     assert!(!start.missed && first.missed);
     doc.restore().unwrap();
     assert_eq!(seen(&doc), start);
     assert_eq!(doc.state().log_len(), 0);
+    let cached = [obj(1), obj(2), obj(3)].map(Key::from);
+    assert_eq!(doc.state().evictable(), cached, "kept, in admission order");
+    assert_eq!(doc.retained_bytes(), first.admitted.0);
     // Still in progress: the rerun's writes are logged and restored again.
-    assert_eq!(run(&doc), (first, first_charges));
+    let (again, charges) = run(&doc);
+    assert_eq!(again, first);
+    assert!(charges <= first_charges, "{charges} > {first_charges}");
     doc.restore().unwrap();
     assert_eq!(seen(&doc), start);
 }
@@ -158,9 +168,10 @@ fn a_restore_undoes_a_retained_charge() {
 }
 
 /// The object-stream table a compressed resolve caches and admits, with the object and the
-/// object stream's span, is taken out by a restore.
+/// object stream's span: a restore takes back both admissions and the span, and leaves both
+/// values cached, evictable (ADR 0046 point 9 (c)).
 #[test]
-fn a_restore_undoes_an_object_stream_table() {
+fn a_restore_takes_back_an_object_stream_tables_admission() {
     let (dict, body) = objstm(&USUAL);
     let data = crate::objstm_tests::file(&dict, &body, "null", &[(4, 1, 0), (5, 1, 1), (6, 1, 2)]);
     let mut doc = parse(&data);
@@ -171,11 +182,12 @@ fn a_restore_undoes_an_object_stream_table() {
     assert!(doc.objstm_cost(1).is_some());
     assert_eq!(
         doc.state().log_len(),
-        5,
-        "the object and its admission, the table and its admission, the stream's span"
+        3,
+        "the object's admission, the table's admission, the stream's span"
     );
     doc.restore().unwrap();
-    assert_eq!(doc.objstm_cost(1), None);
+    assert!(doc.objstm_cost(1).is_some());
+    assert_eq!(doc.state().evictable(), [Key::Table(1), Key::from(obj(5))]);
     assert_eq!(seen(&doc), start);
 }
 
@@ -207,9 +219,9 @@ fn a_key_written_many_times_is_one_entry() {
     doc.begin(OPEN).unwrap();
     doc.resolve(obj(2)).unwrap();
     assert!(doc.state().is_admitted(Key::Table(1)));
-    // Object 2's span, cache entry and admission, and the table's cache entry and admission.
+    // Object 2's span and admission, and the table's admission (the cache is not logged).
     let entries = doc.state().log_len();
-    assert_eq!(entries, 5);
+    assert_eq!(entries, 3);
     assert!(!doc.state().spans().contains_key(&7));
     for _ in 0..3 {
         assert_eq!(doc.state().insert_span(7, 8).unwrap(), None);
@@ -218,7 +230,8 @@ fn a_key_written_many_times_is_one_entry() {
     assert_eq!(doc.state().log_len(), entries + 1);
     doc.state().insert_span(7, 8).unwrap();
     doc.restore().unwrap();
-    assert!(!doc.state().spans().contains_key(&7) && !doc.state().is_cached(Key::Table(1)));
+    assert!(!doc.state().spans().contains_key(&7) && !doc.state().is_admitted(Key::Table(1)));
+    assert!(doc.state().is_cached(Key::Table(1)));
 }
 
 /// The object-stream load flag is a counter: restored to its commit-point value.
@@ -245,7 +258,7 @@ fn a_commit_point_keeps_the_writes_before_it() {
     doc.resolve(obj(4)).unwrap();
     doc.restore().unwrap();
     assert_eq!(seen(&doc), committed);
-    assert_eq!(committed.cached, 1);
+    assert_eq!(committed.admitted.1, 1);
 }
 
 /// `end` keeps every write and empties the log; a restore after it changes nothing.
@@ -299,8 +312,8 @@ fn begin_reruns_the_same_operation_and_cancels_another() {
     assert_eq!(seen(&doc), written);
     assert_eq!(
         doc.state().log_len(),
-        3,
-        "the span, the cache entry and the admission stay logged"
+        2,
+        "the span and the admission stay logged (the cache is not logged)"
     );
     doc.restore().unwrap();
     assert_eq!(seen(&doc), start);
@@ -332,8 +345,8 @@ fn only_an_operation_logs_and_charges_its_log() {
     let (plain, plain_log) = charges(false);
     assert_eq!(plain_log, 0);
     let (logged, _) = charges(true);
-    // Objects 2 and 3: a span, a cache entry and an admission each.
-    assert_eq!(logged, plain + 6);
+    // Objects 2 and 3: a span and an admission each (the cache is not logged).
+    assert_eq!(logged, plain + 4);
 }
 
 /// A gauge that refuses exactly its `refuse`-th read (0-based), as `mem_tests`'s `Fake` does.
@@ -382,7 +395,9 @@ fn state() -> DocState {
 
 /// The log entry is charged before the write: refused, the write is refused and nothing
 /// changes (read 0); the map's own charge refused after the entry (read 1) writes nothing
-/// either, and a restore leaves the map as it was.
+/// either, and a restore leaves the map as it was. The value cache is not logged (ADR 0046
+/// point 9 (c)): its one charge, the map's, refused caches nothing for an object or a table
+/// and logs nothing.
 #[test]
 fn a_refused_log_charge_refuses_the_write() {
     let gauge = refusing();
@@ -399,16 +414,20 @@ fn a_refused_log_charge_refuses_the_write() {
         s.begin(OPEN).unwrap();
         refuse(gauge, k);
         assert_eq!(s.insert_span(1, 2), Err(MEMORY), "{k}");
-        refuse(gauge, k);
-        assert_eq!(s.cache_value(obj(1), &value), Err(MEMORY), "{k}");
-        refuse(gauge, k);
-        assert_eq!(s.cache_value(Key::Table(1), &t), Err(MEMORY), "{k}");
+        refuse(gauge, 0);
+        assert_eq!(
+            s.cache_admitted(Key::from(obj(1)), &value, u64::MAX),
+            Err(MEMORY)
+        );
+        refuse(gauge, 0);
+        let refused = s.cache_admitted(Key::Table(1), &t, u64::MAX);
+        assert_eq!(refused, Err(MEMORY));
         refuse(gauge, usize::MAX);
         let none = |s: &DocState| {
             s.spans().is_empty() && !s.is_cached(obj(1)) && !s.is_cached(Key::Table(1))
         };
         assert!(none(&s));
-        assert_eq!(s.log_len(), k * 3);
+        assert_eq!(s.log_len(), k);
         s.restore().unwrap();
         assert!(none(&s));
         // No operation: the map's charge is the first read.
@@ -426,16 +445,23 @@ fn a_refused_log_charge_refuses_the_write() {
 fn clearing_the_caches_ends_the_operation() {
     let mut state = state();
     state.begin(OPEN).unwrap();
-    state.cache_value(obj(1), &null_entry()).unwrap();
-    state.set_retained(7);
+    state.admit(obj(1), 0).unwrap();
+    state
+        .cache_admitted(Key::from(obj(1)), &null_entry(), u64::MAX)
+        .unwrap();
+    state.keep(7, u64::MAX);
     state.clear_caches();
     assert_eq!(
         (state.cache_len(), state.retained(), state.log_len()),
         (0, 0, 0)
     );
-    state.cache_value(obj(2), &null_entry()).unwrap();
+    assert!(!state.is_admitted(obj(1)));
+    state.admit(obj(2), 0).unwrap();
+    state
+        .cache_admitted(Key::from(obj(2)), &null_entry(), u64::MAX)
+        .unwrap();
     state.restore().unwrap();
-    assert!(state.is_cached(obj(2)));
+    assert!(state.is_cached(obj(2)) && state.is_admitted(obj(2)));
 }
 
 /// The used-entry rebuild keeps the operation in progress, with the rebuilt view's state as a
@@ -502,7 +528,7 @@ fn begin_is_the_commit_point_after_earlier_writes() {
     doc.retain(5).unwrap();
     doc.begin(PAGE).unwrap();
     let begun = seen(&doc);
-    assert_eq!(begun.cached, 1);
+    assert_eq!((begun.kept, begun.admitted), (5, (0, 0)));
     doc.resolve(obj(4)).unwrap();
     doc.retain(7).unwrap();
     doc.restore().unwrap();
@@ -513,7 +539,7 @@ fn begin_is_the_commit_point_after_earlier_writes() {
     doc.resolve(obj(4)).unwrap();
     doc.begin(OPEN).unwrap();
     let again = seen(&doc);
-    assert_eq!(again.cached, 3);
+    assert_eq!((again.admitted, doc.state().cache_len()), ((0, 0), 3));
     doc.resolve(obj(1)).unwrap();
     doc.restore().unwrap();
     assert_eq!(seen(&doc), again);

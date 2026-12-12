@@ -152,8 +152,10 @@ fn finished(doc: &XrefDocument) -> Option<usize> {
 /// The walk of `file` under one operation, from a store holding only the chain read's chunks,
 /// supplied only what each `NeedData` names, restored and rerun after each.
 ///
-/// Two stops restored to one commit point (the same kids finished) must hold the same retained
-/// bytes: a commit inside a kid would keep the kid's reads in the second. After an answer, a
+/// Two stops restored to one commit point (the same kids finished) must hold the same admitted
+/// bytes: a commit inside a kid would keep the kid's admissions in the second. (Not the retained
+/// bytes: the cache, which a restore leaves as it is, holds the kid's reads after both; ADR 0046
+/// point 9 (c).) After an answer, a
 /// restore must change nothing: the answer is the walk's last commit point.
 fn starved(file: &[u8]) -> Result<Starved, String> {
     let limits = Limits::default();
@@ -165,7 +167,7 @@ fn starved(file: &[u8]) -> Result<Starved, String> {
         match flat_page_tree(&doc, &limits) {
             Err(CosError::Syntax(SyntaxError::NeedData(chunks))) => {
                 doc.restore().map_err(|e| e.to_string())?;
-                let stop = (finished(&doc), doc.retained_bytes());
+                let stop = (finished(&doc), doc.admitted_bytes());
                 if let Some(before) = last.filter(|b| b.0.is_some() && b.0 == stop.0)
                     && before != stop
                 {
@@ -190,9 +192,9 @@ fn starved(file: &[u8]) -> Result<Starved, String> {
                     if finished(&doc).is_some() {
                         return Err("an answer left its continuation".to_owned());
                     }
-                    let at = (doc.recovery(), doc.retained_bytes(), finished(&doc));
+                    let at = (doc.recovery(), doc.admitted_bytes(), finished(&doc));
                     doc.restore().map_err(|e| e.to_string())?;
-                    let again = (doc.recovery(), doc.retained_bytes(), finished(&doc));
+                    let again = (doc.recovery(), doc.admitted_bytes(), finished(&doc));
                     if again != at {
                         return Err(format!(
                             "a restore after the answer: {at:?}, then {again:?}"
