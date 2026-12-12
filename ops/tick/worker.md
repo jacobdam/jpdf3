@@ -38,11 +38,35 @@
    one boundary test per member; otherwise each round finds one more (retro 0007, promoted from
    ops/LESSONS.md: PRs #142, #186, #232, #362, #540, #551, #593, #724, #729, #736, #737 and
    #755). In the light lane, the light-lane tests above replace this list.
+   A claim about how a real tool, reference engine, host or runner behaves (a version, an
+   output field, a reading, a rate, an exit status) is probed on the real thing, near misses
+   included, before it goes into a spec, ADR, table or estimate; never take it from docs, ISO's
+   tables, an older PR's numbers or one sample (retro 0014: PRs #43, #382, #444, #584, #734,
+   #882, #982, #1222, #1432; #26, #650, #1181). An engine table (ADR 0025) gives each value it
+   reads every shape the reader tells apart (absent, null, each object type, a direct object,
+   near misses on both sides of each split, the entries the engines consult with it) and each
+   candidate source a reading of its own, keeps its probes in a committed script with each
+   engine's whole output, and its test pins the whole reading of every row a spec or comment
+   cites (retro 0014: PRs #756, #870, #977, #1043, #1091, #1322, #1357, #1371). Work that starts
+   from older text (a closed or parked PR's branch, a proposal's copy of a file, an issue's
+   claim about main) is first checked against current origin/main: `git fetch`, `git diff <its
+   base> origin/main -- <each file it reads, mirrors or copies>`, then the check it adds run on
+   the merged tree (retro 0014: PRs #979, #1158, #1280; #632, #674).
 3. **Local checks:**
    - `cargo fmt --all`
    - `cargo clippy --workspace --all-targets --locked -- -D warnings`
    - `cargo nextest run --workspace --locked`
-   - plus whatever `cargo xtask` checks touch your change
+   - plus whatever `cargo xtask` checks touch your change; CI runs these, nextest and the
+     reviewers don't: `cargo xtask check-specs` for a new or moved spec,
+     `/opt/homebrew/bin/python3.14 -I ops/judge/policy.py --root .` for a new `Cargo.toml` or a
+     jpdf-alloc line (retro 0014: PRs #551, #836, #1243, #1290; #1030), and `cargo xtask limits
+     --mib 64` for a change to what the engine allocates, copies, caches or reruns, compared case
+     by case (counted peaks, footprints, times) with main's run on the same machine (retro 0014:
+     PRs #1233, #1388, #1434; #1156)
+   - code whose result depends on the platform (std layouts, shell tools, file-system calls,
+     memory figures) also runs on the other of the Mac mini (aarch64 macOS) and Linux x86_64:
+     `--target x86_64-apple-darwin`, or the pinned `rust:<toolchain>` image under `colima start`
+     (ops/lessons/tooling.md) (retro 0014: PRs #171, #551, #1127, #1388; #366, #519)
 4. **PR:** `gh pr create --draft -t "..." -b "🤖 jpdf-agent ..."` early. The final description says `Closes #<issue>`, links the spec and ADRs,
    and **explains any change to an existing test assertion**. Mark it ready when local checks pass.
 

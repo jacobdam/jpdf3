@@ -15,6 +15,11 @@ through every case before round 1" lessons (PRs #289, #312, #479, #524, #528) in
 dropped stale or restated entries (judge calibration, the skipped-job verdict, settings bootstrap, "last X" from git,
 the #25 harness size formula, and the #317 filter-bucket test, which the template's "replace each term with `true`" states).
 Retro 0007 merged duplicates and dropped stale entries (108 → 60, with PR #768's four new entries folded in).
+Retro 0014 merged duplicates into general entries with their cases as linked examples, dropped restated ones, folded
+the two pending files, and promoted "probe the real tool first", the engine-table method and "check older text against
+current main" into ops/tick/worker.md step 2, the platform, check-specs, policy and limits runs into its step 3, the
+design invariant table into ops/tick/design-technical.md output 2, and the pick re-check and the sizing count into
+ops/TICK.md (223 → 58).
 
 | File | Who reads it |
 |---|---|
