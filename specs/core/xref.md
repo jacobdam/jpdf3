@@ -115,11 +115,25 @@ The engines, probed with hand-built unfiltered files (qpdf 12.4.2, mutool 1.28.6
 
 The stream's dictionary is not a trailer: its `/Prev`, `/Root` and other entries are not read.
 Once read, it counts as a section against `max_xref_sections` (an ignored one counts nothing)
-and its span joins the sections'. A stream an older table's `/XRefStm` names again (an update
-that copies the trailer) is not read again: its entries are already in, ahead of that table's,
-and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
-integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
-at white space before one, a malformed stream, an indirect `/Length`, a filtered one until
+and its span joins the sections'. A `/Prev` that names the same stream (`/XRefStm S /Prev S`,
+#1028) reaches that section: its dictionary is then read as an older trailer, its `/Prev`
+followed, as qpdf and mutool read it (they read `/XRefStm S /Prev S` as `/Prev S` alone, and
+follow the stream's `/Prev` only under a `/Prev` to it: crates/jpdf-syntax/tests/engines/
+prev_xrefstm.tsv, 2026-12-12). It is not read again when the trailer whose `/XRefStm` read the
+stream also names it as `/Prev`: that read keeps the section and the `/Prev` step takes it, so
+the stream counts once against `max_xref_sections`, its records once against
+`max_xref_entries`, and its bytes and objects once against the lexing budget and
+`max_objects_per_job`; its entries, already in after the table's, are not added again. At most
+one kept section is held, until the next step. A `/Prev` from another trailer to a stream an
+`/XRefStm` read (an older table's `/Prev` naming a newer table's stream, that older table's own
+`/XRefStm` naming it too or not, since an offset tried once is not read again) reads it again
+and counts it twice, as before #1028 (#1504). Only the newest trailer's `/Root` is read (ADR
+0039 point 3), so a stream dictionary's `/Root` lends none to a table without one, as qpdf finds
+none (pdfinfo reads it, mutool shows no page). A stream an older table's `/XRefStm` names
+again (an update that copies the trailer) is not read again: its entries are already in, ahead
+of that table's, and it counts once. An `/XRefStm` that is not a readable unfiltered stream
+(negative, not an integer, past the end, inside a section read, at bytes that are not a
+cross-reference stream, at white space before one, a malformed stream, an indirect `/Length`, a filtered one until
 #1024) leaves the entries, spans and noted tolerances as they were and sets `XRefStmIgnored`:
 the table is read alone, as every hybrid file was before #575 (the existing tolerance,
 specs/core/recovery.md). The records a failed stream counted stay counted against
@@ -213,10 +227,17 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   counted once its records are found in its data, before they are read, and a table's entries
   one at a time as each is read (#1141, specs/core/rebuild.md item 1), so in both a count
   stands only for entries the file holds. Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
-  stream on a table; a count of 2^21 − 2 with no data behind it is short data, charged nothing) and
-  `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails).
+  stream on a table; a count of 2^21 − 2 with no data behind it is short data, charged nothing),
+  `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails),
+  `the_shared_stream_counts_once` (crates/jpdf-syntax/tests/prev_xrefstm.rs: a stream that
+  `/XRefStm S /Prev S` names, its records counted once: 8 or 10 open, 7 or 9 fail) and
+  `a_prev_from_another_trailer_reads_the_stream_again` (a stream a `/Prev` from another trailer
+  reaches, its records counted again, #1504: 10 opens, 9 fails).
 - `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read (a `/Prev 0`
-  read as no `/Prev` is no section, #1141). Tests:
+  read as no `/Prev` is no section, #1141), a stream counted once when the trailer whose
+  `/XRefStm` read it also names it as `/Prev` (#1028), and twice when a `/Prev` from another
+  trailer reaches it (#1504). Tests: `the_shared_stream_counts_once` (2 or 3 open, 1 or 2 fail),
+  `a_prev_from_another_trailer_reads_the_stream_again` (5 opens, 4 fails),
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails),
   `a_stream_named_twice_is_read_once` (3 opens, 2 fails), `an_ignored_xrefstm_counts_nothing`
   (an ignored `/XRefStm` opens at 1; a failed stream's records stay counted: 6 opens, 5 fails;
@@ -225,6 +246,12 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   read at constant work per record. Test: `the_stream_read_is_inside_the_lexing_budget` (one
   row per exit: no end-of-line, no `endstream`, bad `/W`, filtered, opens; each at `n − 1` and
   `n`), and the look-ahead's rows in `section_offset_look_ahead_is_inside_the_lexing_budget`.
+  A stream that the trailer whose `/XRefStm` read it also names as `/Prev` is lexed once, its
+  bytes against the budget and its objects against `max_objects_per_job` (#1028):
+  `the_shared_stream_is_lexed_once` (crates/jpdf-syntax/tests/prev_xrefstm.rs; each at `n − 1`
+  and `n`: against the `prev` twin, the `stm` twin for `-` and `root`, and pinned minima for
+  `prev` and `both`). A `/Prev` from another trailer lexes it again (#1504), and an older
+  trailer's repeated `/XRefStm S` costs only its key: `a_prev_from_another_trailer_reads_the_stream_again`.
 - Field widths: 8 bytes at most (the `[8 8 8]` row reads, each 9 fails).
 - Memory: records are pushed through `jpdf-mem` as a table's are (`mem::push`); no buffer is
   allocated for the data (it is a slice of the file). Test:
@@ -299,3 +326,6 @@ item of Object streams) and `the_compressed_resolve_propagates_a_refusal`. Item 
 over: `data_length_must_cover_the_records` and the `long` case of
 `a_hybrid_files_stream_comes_after_its_table` (xref_stream_tests.rs), and
 crates/jpdf-cos/tests/xref_stream_long.rs, which reads every row of the engine table (#1025).
+A `/Prev` to the `/XRefStm` stream: crates/jpdf-syntax/tests/prev_xrefstm.rs reads every row of
+its engine table and pins the counts at the limits (#1028), and a `/Prev` from another
+trailer reading the stream again (`a_prev_from_another_trailer_reads_the_stream_again`, #1504).

@@ -479,10 +479,10 @@ impl XrefDocument {
         // inserts, specs/core/syntax-memory.md).
         let mut visited: HashMap<usize, ()> = HashMap::new();
         let mut total_entries: usize = 0;
-        // Offsets of the `/XRefStm` values tried so far, each with whether its stream was read:
-        // each offset is tried once, and each stream read counts as a section against
-        // `max_xref_sections`, with the `/Prev` chain's.
-        let mut stm_tried: HashMap<usize, bool> = HashMap::new();
+        // Offsets of the `/XRefStm` values tried so far, each with what it gave: each offset is
+        // tried once, and each stream read counts as a section against `max_xref_sections`,
+        // with the `/Prev` chain's, until its own trailer's `/Prev` reaches it (`Tried::Read`).
+        let mut stm_tried: HashMap<usize, Tried> = HashMap::new();
         let mut stm_read: usize = 0;
         // Set once the newest trailer has made the document unencrypted, to the tolerance kind
         // an older trailer's `/Encrypt` value then sets: `EncryptNullOverOlder` for an
@@ -513,6 +513,18 @@ impl XrefDocument {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 *cause = RebuildCause::PrevLoop;
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
+            }
+            // A `/Prev` to the stream its own trailer's `/XRefStm` read (#1028) reaches that
+            // section: it is read from what that read kept, as qpdf and mutool read it, its
+            // dictionary a trailer (tests/engines/prev_xrefstm.tsv), and it moves from the
+            // `/XRefStm` count to the chain's, so it counts once and its records are not read
+            // again.
+            let kept = match stm_tried.get_mut(&offset) {
+                Some(Tried::Read(kept)) => kept.take(),
+                _ => None,
+            };
+            if kept.is_some() {
+                stm_read = stm_read.saturating_sub(1);
             }
             // A `/Prev 0` counts as a section only once offset 0 is found to hold one (below).
             if !prev_zero && over_sections(&visited, stm_read) {
@@ -551,6 +563,8 @@ impl XrefDocument {
             let noted = budget.noted();
             let read = if !read_there {
                 None
+            } else if let Some(section) = kept {
+                Some(section)
             } else {
                 match parse_section(
                     src,
@@ -599,17 +613,30 @@ impl XrefDocument {
                         // entries in already, ahead of this older table's, and one that failed
                         // fails again, so neither is read again (R1.4, R2.1 of PR #1026).
                         Ok(at) if stm_tried.contains_key(&at) => {
-                            stm_tried.get(&at).copied().unwrap_or(false)
+                            matches!(stm_tried.get(&at), Some(Tried::Read(_)))
                         }
                         Ok(at) => {
-                            let read = read_xref_stm(
+                            let tried = match read_xref_stm(
                                 src,
                                 at,
                                 &mut spans,
                                 &mut entries,
                                 &mut total_entries,
-                            )?;
-                            mem::hash_insert(&mut stm_tried, at, read)?;
+                            )? {
+                                // Kept only when this trailer's `/Prev` names the same
+                                // offset (#1028): the next step takes it, so at most one is
+                                // held. A `/Prev` from another trailer reads it again.
+                                Some(section) => {
+                                    let next = matches!(
+                                        section_trailer.get(b"Prev"),
+                                        Some(Object::Integer(p)) if usize::try_from(*p) == Ok(at)
+                                    );
+                                    Tried::Read(next.then_some(section))
+                                }
+                                None => Tried::Ignored,
+                            };
+                            let read = matches!(tried, Tried::Read(_));
+                            mem::hash_insert(&mut stm_tried, at, tried)?;
                             // Counted once read, so an ignored `/XRefStm` counts nothing (R1.1
                             // of PR #1026); at most one stream is read past the limit, and its
                             // records are within `max_xref_entries`, which every record read,
@@ -1911,10 +1938,11 @@ struct Source<'d, 'b> {
 }
 
 /// Reads the cross-reference stream at a hybrid file's `/XRefStm` offset `at` (§7.5.8.4) and
-/// appends its entries, after the table's; its dictionary is not a trailer and is dropped.
-/// Returns whether it was read. A stream that can't be read (an offset that holds none, a
+/// appends its entries, after the table's; its dictionary is not read as a trailer here, and is
+/// returned with the section, which the same trailer's `/Prev` to `at` reads (#1028). Returns
+/// the section read, or `None`. A stream that can't be read (an offset that holds none, a
 /// section it overlaps, a malformed stream, a filtered one until #1024) leaves `entries`,
-/// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
+/// `spans` and the lexer's noted tolerances as they were and is `None`: the table is read
 /// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
 /// A limit, `NeedData` and `Cancelled` are returned as they are. A stream whose chunks aren't
@@ -1926,9 +1954,9 @@ fn read_xref_stm(
     spans: &mut BTreeMap<usize, usize>,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
-) -> Result<bool, SyntaxError> {
+) -> Result<Option<Section>, SyntaxError> {
     if at >= src.data.len() || overlaps(spans, at, None) {
-        return Ok(false);
+        return Ok(None);
     }
     let (kept, noted) = (entries.len(), src.budget.noted());
     // A stream section notes no layout tolerance (`seen` is for tables).
@@ -1948,10 +1976,10 @@ fn read_xref_stm(
         if overlaps(spans, at, Some(section.end)) {
             return Err(malformed("cross-reference sections overlap", at));
         }
-        Ok(section.end)
+        Ok(section)
     });
-    let end = match read {
-        Ok(end) => end,
+    let section = match read {
+        Ok(section) => section,
         // Only a stream that can't be read is ignored: a limit, missing bytes and a cancel are
         // returned as they are (ADR 0049 point 6; specs/core/cancel.md item 4).
         Err(
@@ -1962,11 +1990,20 @@ fn read_xref_stm(
         Err(SyntaxError::Malformed { .. } | SyntaxError::Unsupported(_)) => {
             entries.truncate(kept);
             src.budget.restore(noted);
-            return Ok(false);
+            return Ok(None);
         }
     };
-    mem::btree_insert(spans, at, end)?;
-    Ok(true)
+    mem::btree_insert(spans, at, section.end)?;
+    Ok(Some(section))
+}
+
+/// What a hybrid file's `/XRefStm` offset gave when tried.
+enum Tried {
+    /// No readable stream there (`XRefStmIgnored`).
+    Ignored,
+    /// A stream read there, with its section when the same trailer's `/Prev` names the offset,
+    /// until that `/Prev` step takes it (#1028).
+    Read(Option<Section>),
 }
 
 /// What [`parse_section`] accepts at its offset.
