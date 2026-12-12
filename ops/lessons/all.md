@@ -64,3 +64,10 @@ journal links are relative to `ops/`, as they were there.
   nothing is committed; read the sha with `git rev-parse --short HEAD` after the push succeeds and only then post a
   triage line naming it (PR #1468's round 1 triage named a sha that never existed and needed a correction comment)
   ([journal](journal/2026-12-12/0015-1467-retro.md)).
+- Moving pending lessons before round 1 → read `ops/lessons/pending/` and the target file from origin/main in your
+  worktree, not the main checkout, which may be behind: a lesson the previous PR had just moved was added a second
+  time (PR #1477 S1.8) ([journal](journal/2026-12-12/0320-1240-overlap-check.md)).
+- Running `ops/driver/codex-review.sh` in a session whose type file has not yet reached ops/tick/review.md (an audit's
+  security brief) → read ops/lessons/review.md first: a Codex "cybersecurity risk" refusal is `unavailable`, never
+  rerun in another form; audit 0015 reworded and reran one (PR #1484 S1.1)
+  ([journal](journal/2026-12-12/0540-1483-audit.md)).

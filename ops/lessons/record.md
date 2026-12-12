@@ -13,9 +13,7 @@ journal links are relative to `ops/`, as they were there.
   Auto-merge on a `CLEAN` PR failing with "Pull request is in clean status" → check `mergeStateStatus` is still
   `CLEAN` and run `gh pr merge N --squash` (PR #899, [journal](journal/2026-12-06/0512-875-design-window.md)).
 - Moving pending lessons before round 1 → list `ops/lessons/pending/` from origin/main after `git fetch`, not from the
-  main checkout, and read each target file there too (two files merged mid-session in PR #726,
-  [journal](journal/2026-11-30/0409-513-syntax-mem.md); a lesson just moved was added twice, PR #1477 S1.8,
-  [journal](journal/2026-12-12/0320-1240-overlap-check.md)); the
+  main checkout (two files merged mid-session in PR #726, [journal](journal/2026-11-30/0409-513-syntax-mem.md)); the
   moved lines are reviewed like new text, so check each factual claim and narrow what a command can't show (PR #732
   S1.2 to S4.1, [journal](journal/2026-11-30/0650-552-no-clone.md)); for a line stating a rule its readers don't load,
   file an Ops issue and name it in the PR description instead of changing a rule in a product PR (PR #942 S1.14 to

@@ -830,7 +830,7 @@ mod tests {
     }
 
     /// `MAX_DIGITS` (specs/core/rebuild.md item 2): a number or generation of 10 digits is
-    /// read, 11 are not (the byte before the 10 it reads is a digit, so regular).
+    /// read, 11 are not.
     #[test]
     fn the_look_back_reads_ten_digits() {
         let start = |header: &str| {

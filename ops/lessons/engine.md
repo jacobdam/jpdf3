@@ -47,8 +47,8 @@ journal links are relative to `ops/`, as they were there.
   the failing token from its start, never a fixed width ([journal](journal/2026-12-07/0356-577-own-pr.md)); compare
   sections by token start, not by the offset that reached them (PR #1219, [journal](journal/2026-12-09/0638-1141-xref-count.md));
   a slow per-byte loop copies plain runs as spans bounded by the buffer's spare capacity, and the byte that finds it
-  full takes the charge-then-push path (a span that grew the buffer put capacities off the doubling sequence and left a
-  refused growth uncharged, PR #1458 S1.1, [journal](journal/2026-12-11/2218-1456-string-lex.md)); a check moved from a
+  full takes the charge-then-push path (a span that grew the buffer put capacities off the doubling sequence, so 4
+  limits cases went `over_baseline` by 20 to 33 MiB, and left a refused growth uncharged, PR #1458 S1.1, [journal](journal/2026-12-11/2218-1456-string-lex.md)); a check moved from a
   parse to after it keeps an early check where both answer alike, for every location kind (an in-use offset, a
   compressed object's stream), since the early refusal was also the re-parse bound; pin it with "lexes nothing" on
   each repeated read (PR #1477 R1.1, S1.1, [journal](journal/2026-12-12/0320-1240-overlap-check.md)).
