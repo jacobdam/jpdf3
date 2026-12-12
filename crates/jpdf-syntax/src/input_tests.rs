@@ -367,7 +367,14 @@ fn from_vec_holds_every_chunk() {
 fn a_search_split_at_stops_charges_as_one() {
     let found = b"xx%xxxxobjtrailerx".to_vec();
     let none = b"xxxxxxxxxxxxxxx".to_vec();
-    for (data, slack) in [(&found, 64), (&none, 64), (&none, 9), (&found, 6)] {
+    let cases = [
+        (&found, 64),
+        (&none, 64),
+        (&none, 9),
+        (&found, 9),
+        (&found, 8),
+    ];
+    for (data, slack) in cases {
         let limits = Limits {
             lex_budget_factor: 0,
             lex_budget_slack: slack,
@@ -380,6 +387,15 @@ fn a_search_split_at_stops_charges_as_one() {
             let got = p.lexer.find_first_of(&needles);
             (got, budget.used())
         };
+        // `obj` is at 7 to 10, nine bytes from the start at 1: a budget of 9 finds it, one of 8
+        // runs out inside it (one byte past it charged).
+        if data == &found && slack == 9 {
+            assert_eq!(whole, (Ok(Some((7, 0))), 9));
+        }
+        if data == &found && slack == 8 {
+            let spent = SyntaxError::LimitExceeded("bytes lexed per job");
+            assert_eq!(whole, (Err(spent), 9));
+        }
         for step in 1..=data.len() {
             let budget = LexBudget::new(data.len(), &limits);
             let mut p = Parser::new(Input::from(data), 1, &limits, &budget);
@@ -397,7 +413,8 @@ fn a_search_split_at_stops_charges_as_one() {
                 }
             };
             assert_eq!((got, budget.used()), whole, "{data:?} {slack} {step}");
-            // No needle starts at 1, so a step of one byte stops before any answer.
+            // The search starts at offset 1, where no needle starts, so a step of one byte
+            // (a stop at 2) stops before any answer.
             assert!(step > 1 || stops > 0, "{data:?} {slack}");
         }
     }

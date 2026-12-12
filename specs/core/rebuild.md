@@ -226,8 +226,11 @@ its resumable form in ADR 0045 (points 6 to 9) and ADR 0052 (Requirements on fut
      as that commit point left it, and a rerun goes on from there.
    - **Batch ends** (ADR 0052 Requirements on future callers point 1). While the search passes
      bytes between values (a comment's line, white space, junk), it stops at every multiple of
-     `BATCH_BYTES` = `REBUILD_BATCH` × `CHUNK` (1 MiB) and commits there, so no top-level
-     comment or run of junk is one segment. The offsets are fixed, so a starved run makes the
+     `BATCH_BYTES` = `REBUILD_BATCH` × `CHUNK` (1 MiB) and commits there, so the forward
+     search makes no top-level comment or run of junk one segment. Not yet the header
+     look-back: an `obj` after a run of white space looks back over the whole run, down to
+     `floor`, in its own step, however many batch ends the run spans (#1472, which lands before
+     the cap, #1460). The offsets are fixed, so a starved run makes the
      same commit points as the run with every chunk held (point 7). A stop splits the search
      only: a keyword that starts before it and ends after it is found, and the bytes charged in
      all are those one search charges. A commit point inside a comment's line keeps the flag;
@@ -351,13 +354,16 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   `xref::newest_per_number`; specs/core/syntax-memory.md item 4), and the offsets' sort is in
   place. One parsed object is alive at a time: each is dropped once its kind is read.
   Item 7's continuation is these same values, moved into `DocState`, not copied: each step
-  clones only the cursor (two positions, an optional offset and three flags), and a commit point adds no copy
-  of the table. A batch ask reserves at most the chunks its read named plus 16 indices.
+  clones only the cursor (two positions, an optional offset and three flags), and a commit
+  point adds no copy of the table. A batch ask reserves at most the chunks its read named
+  plus 16 indices; a refused reservation is final, like any other error, and drops the
+  continuation.
 - **Item 7's bounds.** A batch end costs one more budget checkpoint per 1 MiB the search passes
   and no byte charged twice (`input_tests::a_search_split_at_stops_charges_as_one`, at every
-  stop step, with the budget ending inside the search at 9 bytes and inside a needle at 6). A
-  batch names at most 16 chunks past the read's own, never one past the chunk count (the file's
-  last three, 37 to 39, in `the_batch_names_the_chunks_forward`) and never a held one. Each
+  stop step, with no needle and a budget of 9, and with `obj` nine bytes on: found at a budget
+  of 9, `LimitExceeded` at 8, inside it). A batch names the read's own chunks and the chunks
+  not held among the 16 from its first on, never one past the chunk count (the file's last
+  three, 37 to 39, in `the_batch_names_the_chunks_forward`) and never a held one. Each
   rerun holds at least one more chunk, so a starved scan ends within as many asks as the file
   has chunks (`scan_starved`'s bound, fed one chunk at a time).
 
@@ -391,7 +397,9 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   (`encrypt-in-failed-trailer`, the `forged-trailer-*` near misses; R1.3).
 - **Resuming** (item 7). A rerun reads nothing the run with every chunk held doesn't, in the
   same order from the same commit point, so a host that supplies bytes in pieces gets the same
-  view, charges and errors (ADR 0045 point 7; `a_starved_scan_answers_as_the_whole_scan`); a
+  view, charges and errors (ADR 0045 point 7; `a_starved_scan_answers_as_the_whole_scan`, and
+  `a_starved_scan_fails_as_the_whole_scan` for the lexing budget spent past a batch end and in a
+  value, the entry cap and an `/Encrypt` refusal); a
   header or trailer inside a comment line stopped at a batch end is still not read, since the
   flag is part of the commit point (the `long-comment` fixture). Two hand-run mutants fail that
   test: a commit point before a value is read (the rerun skips the header) and a scan that
@@ -490,8 +498,15 @@ task 2 (`cargo xtask limits`, #588) and the `wide` run (#583).
   just after it, junk over a batch end with a header whose `obj` straddles the next, and a
   comment whose line ends exactly at a batch end; each starved with every named chunk supplied
   and with only the first, against the scan with every chunk held: the same view, bytes charged
-  and objects built); `scan_tests::skipped_bytes_commit_at_each_batch_end` (the continuation at
-  the batch end, inside a comment and in junk, and the ask from there; none after the end);
+  and objects built; after each restore the continuation's position and the bytes charged
+  never go back), and a file whose newest trailer's `/Encrypt` is null after an older value
+  (`EncryptNullOverOlder`); `scan_tests::a_starved_scan_fails_as_the_whole_scan` (the lexing
+  budget spent in junk past a batch end and inside a value, the entry cap, an `/Encrypt` value
+  past a batch end and one in chunk 0 before a missing chunk: the same error, bytes charged and
+  objects built, and no continuation left); `scan_tests::skipped_bytes_commit_at_each_batch_end`
+  (the continuation at the first and the second batch end, inside a comment and in junk, the
+  bytes charged and the ask from there; a run that stops at its first read leaves the
+  continuation the decision started; none after the end);
   `input_tests::a_search_split_at_stops_charges_as_one` (every stop step, with a needle, a
   needle across a stop, none, and a budget that runs out); `input_tests::
   the_batch_names_the_chunks_forward` (16, a held one left out, the file's end, a read over 20

@@ -437,6 +437,7 @@ impl XrefDocument {
         op: Option<Operation>,
     ) -> Result<Result<Self, FileBytes>, ReadFailure> {
         let state = DocState::new(budget, BTreeMap::new(), op);
+        scan::ScanState::start(&state, limits);
         let view = match scan::scan(Input::from(&bytes), limits, &state) {
             Ok(Some(view)) => view,
             Ok(None) => return Ok(Err(bytes)),

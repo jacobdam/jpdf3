@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::doc_state::DocState;
 use crate::lexer::LexBudget;
-use crate::scan::{BATCH_BYTES, Rebuilt, scan};
+use crate::scan::{BATCH_BYTES, Rebuilt, ScanState, scan};
 use crate::xref::chain_charges;
 use crate::{
     CHUNK, FileBytes, Limits, ObjRef, Object, Operation, RebuildCause, SyntaxError, Tolerance,
@@ -641,16 +641,16 @@ enum Feed {
 
 /// The scan of `data` in an operation (ADR 0045 point 3) over a store holding the chunks in
 /// `held`, with the state it ran over.
-fn scan_held(data: &[u8], held: &[usize]) -> (Counted, FileBytes, DocState) {
-    let limits = Limits::default();
-    let mut bytes = FileBytes::new(data.len() as u64, &limits).expect("store");
+fn scan_held(data: &[u8], held: &[usize], limits: &Limits) -> (Counted, FileBytes, DocState) {
+    let mut bytes = FileBytes::new(data.len() as u64, limits).expect("store");
     for &i in held {
         let span = bytes.chunk_span(i).expect("chunk");
         bytes.supply(i, &data[span]).expect("supplied");
     }
-    let budget = LexBudget::new(data.len(), &limits);
+    let budget = LexBudget::new(data.len(), limits);
     let state = DocState::new(budget, BTreeMap::new(), Some(Operation::new(1)));
-    let out = scan((&bytes).into(), &limits, &state).map(|r| r.map(outcome_of));
+    ScanState::start(&state, limits);
+    let out = scan((&bytes).into(), limits, &state).map(|r| r.map(outcome_of));
     let counted = (out, state.budget().used(), state.budget().objects());
     (counted, bytes, state)
 }
@@ -658,23 +658,37 @@ fn scan_held(data: &[u8], held: &[usize]) -> (Counted, FileBytes, DocState) {
 /// The scan of `data` starved: it starts with no chunk held, and at each `NeedData` the state
 /// is restored to its last commit point (ADR 0045 point 4), `feed` chunks are supplied and the
 /// scan runs again from its continuation. Also returns every set of chunks asked for. Each ask
-/// names at least one chunk and none held (point 9).
-fn scan_starved(data: &[u8], feed: Feed) -> (Counted, Vec<Vec<usize>>) {
-    let limits = Limits::default();
-    let mut bytes = FileBytes::new(data.len() as u64, &limits).expect("store");
-    let budget = LexBudget::new(data.len(), &limits);
+/// names at least one chunk and none held (point 9), and the scan ends within as many asks as
+/// the file has chunks; once it answers anything else, its continuation is gone. After each
+/// restore the continuation's position and the bytes charged never go back: a rerun goes on
+/// from its last commit point and never reads a finished value again.
+fn scan_starved(data: &[u8], feed: Feed, limits: &Limits) -> (Counted, Vec<Vec<usize>>) {
+    let mut bytes = FileBytes::new(data.len() as u64, limits).expect("store");
+    let budget = LexBudget::new(data.len(), limits);
     let state = DocState::new(budget, BTreeMap::new(), Some(Operation::new(1)));
+    ScanState::start(&state, limits);
     let mut asks = Vec::new();
+    let mut last = (0, 0);
     loop {
-        let out = scan((&bytes).into(), &limits, &state).map(|r| r.map(outcome_of));
+        let out = scan((&bytes).into(), limits, &state).map(|r| r.map(outcome_of));
         let Err(SyntaxError::NeedData(set)) = out else {
+            assert!(
+                state.scan_state().is_none(),
+                "the continuation outlived the scan"
+            );
             let counted = (out, state.budget().used(), state.budget().objects());
             return (counted, asks);
         };
-        assert!(asks.len() <= bytes.chunk_count(), "more asks than chunks");
         let named = set.as_slice().to_vec();
         assert!(!named.is_empty() && named.iter().all(|&i| !bytes.is_held(i)));
         state.restore().expect("restored");
+        let at = state.scan_state().as_ref().map(|s| s.position().0);
+        let now = (at.expect("a continuation"), state.budget().used());
+        assert!(
+            now.0 >= last.0 && now.1 >= last.1,
+            "went back: {last:?} to {now:?}"
+        );
+        last = now;
         let fed = match feed {
             Feed::Named => &named[..],
             Feed::First => &named[..1],
@@ -684,6 +698,7 @@ fn scan_starved(data: &[u8], feed: Feed) -> (Counted, Vec<Vec<usize>>) {
             bytes.supply(i, &data[span]).expect("supplied");
         }
         asks.push(named);
+        assert!(asks.len() <= bytes.chunk_count(), "more asks than chunks");
     }
 }
 
@@ -748,13 +763,15 @@ fn a_starved_scan_answers_as_the_whole_scan() {
         ("long-comment", long_comment()),
         ("junk", junk()),
         ("comment-to-batch-end", comment_to_batch_end()),
+        ("encrypt-null-after", encrypted_early(true)),
     ];
+    let limits = Limits::default();
     for (name, data) in cases {
         let every: Vec<usize> = (0..data.len().div_ceil(CHUNK)).collect();
-        let (whole, ..) = scan_held(&data, &every);
+        let (whole, ..) = scan_held(&data, &every, &limits);
         assert!(matches!(whole.0, Ok(Some(_))), "{name}: {:?}", whole.0);
         for feed in [Feed::Named, Feed::First] {
-            let (starved, asks) = scan_starved(&data, feed);
+            let (starved, asks) = scan_starved(&data, feed, &limits);
             assert_eq!(starved, whole, "{name} {feed:?}");
             // Fed one chunk at a time, the scan stops once per chunk.
             let least = match feed {
@@ -772,30 +789,118 @@ fn a_starved_scan_answers_as_the_whole_scan() {
     };
     assert_eq!(nums(&long_comment()), Ok(Some(vec![1])));
     assert_eq!(nums(&junk()), Ok(Some(vec![1, 4])));
+    let kinds = outcome(&encrypted_early(true)).map(|o| o.map(|(.., t)| t));
+    assert_eq!(
+        kinds,
+        Ok(Some(Tolerances::of(&[Tolerance::EncryptNullOverOlder])))
+    );
+}
+
+/// `n` bytes of `fill` after `head`, then a catalog and a trailer.
+fn filled(head: &[u8], fill: u8, n: usize) -> Vec<u8> {
+    let mut data = head.to_vec();
+    data.resize(n, fill);
+    data.extend(b"\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n");
+    data
 }
 
 /// The commit points inside skipped bytes (ADR 0052 Requirements on future callers point 1):
-/// with the first batch's chunks held, a scan inside a comment line, or inside junk, stops at
-/// the next chunk with its continuation at the batch end, the comment flag kept, and asks for
-/// the chunks forward from there.
+/// with the first one or two batches' chunks held, a scan inside a comment line, or inside
+/// junk, stops at the next chunk with its continuation at that batch end, the comment flag
+/// kept, and asks for the chunks forward from there. A run that stops at its first read leaves
+/// the continuation the decision started.
 #[test]
 fn skipped_bytes_commit_at_each_batch_end() {
-    let first: Vec<usize> = (0..BATCH_BYTES / CHUNK).collect();
-    for (data, in_comment) in [(long_comment(), true), (junk(), false)] {
-        let ((out, ..), _, state) = scan_held(&data, &first);
-        let Err(SyntaxError::NeedData(set)) = out else {
-            panic!("a NeedData: {out:?}");
-        };
-        let count = data.len().div_ceil(CHUNK);
-        let want: Vec<usize> = (16..32.min(count)).collect();
-        assert_eq!(set.as_slice(), &want[..]);
-        state.restore().expect("restored");
-        let at = state.scan_state().as_ref().map(|s| s.position());
-        assert_eq!(at, Some((BATCH_BYTES, in_comment)));
+    let per = BATCH_BYTES / CHUNK;
+    let comment = filled(b"%PDF-1.7\n%", b'x', 2 * BATCH_BYTES + 100_000);
+    let junk = filled(b"", b'z', 2 * BATCH_BYTES + 100_000);
+    for batches in [1, 2] {
+        let held: Vec<usize> = (0..batches * per).collect();
+        for (data, in_comment) in [(&comment, true), (&junk, false)] {
+            let ((out, ..), _, state) = scan_held(data, &held, &Limits::default());
+            let Err(SyntaxError::NeedData(set)) = out else {
+                panic!("a NeedData: {out:?}");
+            };
+            let count = data.len().div_ceil(CHUNK);
+            let want: Vec<usize> = (batches * per..((batches + 1) * per).min(count)).collect();
+            assert_eq!(set.as_slice(), &want[..], "{batches} {in_comment}");
+            state.restore().expect("restored");
+            let at = state.scan_state().as_ref().map(|s| s.position());
+            assert_eq!(at, Some((batches * BATCH_BYTES, in_comment)));
+            assert_eq!(state.budget().used(), batches * BATCH_BYTES);
+        }
     }
+    let ((out, ..), _, state) = scan_held(&junk, &[], &Limits::default());
+    assert!(matches!(out, Err(SyntaxError::NeedData(_))), "{out:?}");
+    state.restore().expect("restored");
+    let at = state.scan_state().as_ref().map(|s| s.position());
+    assert_eq!((at, state.budget().used()), (Some((0, false)), 0));
     // With every chunk held the scan ends and drops its continuation.
     let data = long_comment();
     let every: Vec<usize> = (0..data.len().div_ceil(CHUNK)).collect();
-    let (_, _, state) = scan_held(&data, &every);
+    let (_, _, state) = scan_held(&data, &every, &Limits::default());
     assert!(state.scan_state().is_none());
+}
+
+/// A trailer with an `/Encrypt` value in chunk 0, then a catalog three chunks on; with
+/// `null_after`, a newer trailer whose `/Encrypt` is null and whose `/Root` is a reference.
+fn encrypted_early(null_after: bool) -> Vec<u8> {
+    let mut data = b"trailer << /Root 1 0 R /Encrypt 5 0 R >>\n".to_vec();
+    data.resize(3 * CHUNK, b' ');
+    data.extend(b"1 0 obj << /Type /Catalog >> endobj\n");
+    if null_after {
+        data.extend(b"trailer << /Root 1 0 R /Encrypt null >>\n");
+    }
+    data
+}
+
+/// A trailer with an `/Encrypt` value one batch end past the file's start.
+fn encrypted_past_a_batch_end() -> Vec<u8> {
+    let mut data = b"1 0 obj << /Type /Catalog >> endobj\n".to_vec();
+    data.resize(BATCH_BYTES + 5_000, b' ');
+    data.extend(b"trailer << /Root 1 0 R /Encrypt 5 0 R >>\n");
+    data
+}
+
+/// A starved scan that ends in an error ends in the same one, with the same bytes charged and
+/// objects built, as the scan with every chunk held (ADR 0045 point 7): the lexing budget spent
+/// in junk past a batch end (a later segment than the commit point there), and in the middle of
+/// a value; the entry cap met by a definition read across chunks; and the refusal of a trailer
+/// `/Encrypt` value read after a batch end. Each error drops the continuation
+/// (`scan_starved`).
+#[test]
+fn a_starved_scan_fails_as_the_whole_scan() {
+    let budget = |slack| Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: slack,
+        ..Limits::default()
+    };
+    let entries = Limits {
+        max_xref_entries: 2,
+        ..Limits::default()
+    };
+    let cases = [
+        ("budget-in-junk", junk(), budget(BATCH_BYTES + 70_000)),
+        ("budget-in-value", values_over_chunks(), budget(100_000)),
+        ("entries", values_over_chunks(), entries),
+        ("encrypt", encrypted_past_a_batch_end(), Limits::default()),
+        ("encrypt-early", encrypted_early(false), Limits::default()),
+    ];
+    let want = [
+        SyntaxError::LimitExceeded("bytes lexed per job"),
+        SyntaxError::LimitExceeded("bytes lexed per job"),
+        SyntaxError::LimitExceeded("cross-reference entries"),
+        SyntaxError::Unsupported("encrypted documents"),
+        SyntaxError::Unsupported("encrypted documents"),
+    ];
+    for ((name, data, limits), want) in cases.into_iter().zip(want) {
+        let every: Vec<usize> = (0..data.len().div_ceil(CHUNK)).collect();
+        let (whole, ..) = scan_held(&data, &every, &limits);
+        assert_eq!(whole.0, Err(want), "{name}: the whole scan");
+        for feed in [Feed::Named, Feed::First] {
+            let (starved, asks) = scan_starved(&data, feed, &limits);
+            assert_eq!(starved, whole, "{name} {feed:?}");
+            assert!(!asks.is_empty(), "{name} {feed:?}");
+        }
+    }
 }

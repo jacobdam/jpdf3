@@ -37,8 +37,9 @@ const COMMENT: &[u8] = b"%";
 /// The end of a comment's line (ISO 32000-2 §7.2.4).
 const LINE_END: [&[u8]; 2] = [b"\n", b"\r"];
 
-/// The most chunks a `NeedData` of the scan adds, from the first its read needs on (ADR 0045
-/// point 8's batch; ADR 0052 task 2 adds the cap term).
+/// The window of a `NeedData` of the scan: it names the chunks not held among this many from
+/// the first its read needs on, besides every chunk the read named (ADR 0045 point 8's batch;
+/// ADR 0052 task 2 adds the cap term).
 pub(crate) const REBUILD_BATCH: usize = 16;
 /// The scan's batch in bytes: while it passes bytes between values (a comment's line, white
 /// space, junk), it makes a commit point at every multiple of this offset it reaches (ADR 0052
@@ -239,6 +240,13 @@ impl ScanState {
         }
     }
 
+    /// Puts a new continuation, at the file's first byte, in `state`: part of the decision to
+    /// rebuild (ADR 0045 point 6), made before the scan's first read, so a run that ends in
+    /// `NeedData` before its first commit point finds it as the decision left it.
+    pub(crate) fn start(state: &DocState, limits: &Limits) {
+        *state.scan_state() = Some(Self::new(limits));
+    }
+
     /// Where the search goes on, and whether it is inside a comment's line (tests).
     #[cfg(test)]
     pub(crate) fn position(&self) -> (usize, bool) {
@@ -264,7 +272,8 @@ fn batch_end(at: usize) -> usize {
 }
 
 /// Scans `data` from its first byte (ADR 0021 point 4; specs/core/rebuild.md), or from the
-/// continuation `state` holds (ADR 0045 point 6). Every byte it searches or lexes is charged to
+/// continuation `state` holds (ADR 0045 point 6; [`ScanState::start`] puts the first one there,
+/// and a state without one gets it here). Every byte it searches or lexes is charged to
 /// `state`'s budget, which the chain read has already drawn from; every definition it records
 /// counts against `max_xref_entries`, every object it builds against `max_objects_per_job`.
 /// `None`: no `/Root` was found, so the file can't be repaired. A limit or unsupported error
@@ -272,8 +281,9 @@ fn batch_end(at: usize) -> usize {
 ///
 /// It makes a commit point after each step: a value, a trailer, an `obj` that heads nothing,
 /// a comment's start and end, and each batch end it reaches while it searches. A `NeedData`
-/// leaves the continuation at the last one and names the next chunks forward from its read, at
-/// most [`REBUILD_BATCH`] more ([`Input::forward`]). Once it answers anything else the
+/// leaves the continuation at the last one and names the chunks not held among the
+/// [`REBUILD_BATCH`] from its read's first on, besides those the read named
+/// ([`Input::forward`]). Once it answers anything else the
 /// continuation is gone.
 pub(crate) fn scan(
     data: Input<'_>,
@@ -285,15 +295,17 @@ pub(crate) fn scan(
         let st = slot.get_or_insert_with(|| ScanState::new(limits));
         search(data, limits, state, st)
     };
-    match searched {
-        Ok(()) => {}
-        Err(SyntaxError::NeedData(need)) => {
-            return Err(SyntaxError::NeedData(data.forward(&need, REBUILD_BATCH)?));
-        }
-        Err(e) => {
-            *state.scan_state() = None;
-            return Err(e);
-        }
+    if let Err(e) = searched {
+        let e = match e {
+            SyntaxError::NeedData(need) => match data.forward(&need, REBUILD_BATCH) {
+                Ok(batch) => return Err(SyntaxError::NeedData(batch)),
+                // A refused batch (`LimitExceeded("memory")`) is final, as any other error.
+                Err(refused) => refused,
+            },
+            e => e,
+        };
+        *state.scan_state() = None;
+        return Err(e);
     }
     let Some(ScanState {
         mut entries,

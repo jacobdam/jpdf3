@@ -249,8 +249,8 @@ pub(crate) enum Search {
     Found(usize, usize),
     /// No needle starts before the stop, which the position moved to.
     Stopped,
-    /// No needle starts before the end of the input, or of the budget's window (then the check
-    /// failed); the position is unchanged.
+    /// No needle starts before the end of the input, all within the budget; the position is
+    /// unchanged. (When the budget runs out first, the answer is the check's `Err`.)
     End,
 }
 
