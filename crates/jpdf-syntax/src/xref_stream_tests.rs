@@ -529,6 +529,37 @@ fn measured_stream_readings() {
     assert_eq!(parse_err(&comment), at_comment);
 }
 
+/// A comment before a stream's header holds no section (#1027), so a `/Prev 0` that reaches a
+/// stream past the file header is read as no `/Prev` (`PrevZero`), as qpdf and pdfinfo read
+/// it, not as a bad section to rebuild from (S1.4 of PR #1498): the table's object 2 is read,
+/// not the later definition a rebuild would take.
+#[test]
+fn a_prev_zero_at_a_header_before_a_stream_is_no_prev() {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let at = out.len();
+    put_stream(
+        &mut out,
+        9,
+        "/Size 10 /W [1 4 1] /Index [9 1]",
+        &recs(&[(1, at, 0)]),
+    );
+    let one = put(&mut out, 1, CATALOG);
+    let two = put(&mut out, 2, b"(table)");
+    put(&mut out, 2, b"(later)");
+    let table = put_table(
+        &mut out,
+        0,
+        &[one, two],
+        b"",
+        "/Size 10 /Root 1 0 R /Prev 0",
+    );
+    tail(&mut out, table);
+    let doc = parse(&out).expect("opens");
+    let kinds = Tolerances::of(&[Tolerance::PrevZero]);
+    assert_eq!(doc.recovery(), Recovery::with_tolerances(kinds));
+    assert_eq!(value(&doc, 2), string("table"));
+}
+
 /// A stream section read past white space starts at its header (#1027), which a `/Prev 0` is
 /// compared by (R2.1 of PR #1219): a file without a header whose one section is a stream
 /// after two line feeds, read at `startxref 1` (the second), and whose `/Prev 0` (the first)

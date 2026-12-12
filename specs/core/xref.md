@@ -18,20 +18,31 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    there is `Malformed("expected 'xref'")` at the offset, as before (#78); bytes that fail to
    lex or parse in this look-ahead are that answer too, and a limit met in it is the limit.
    **An offset before the header** (#1027, P14; engine table
-   crates/jpdf-syntax/tests/engines/xref_stream_offsets.tsv, 9,552 `prefix` rows: the 256 byte values
-   and every sequence of 0 to 3 bytes over 11 classes, with and without eight leading spaces,
+   crates/jpdf-syntax/tests/engines/xref_stream_offsets.tsv, 15,048 `prefix` rows: the 256
+   byte values and every sequence of 0 to 3 bytes over 13 classes, with and without eight
+   leading spaces,
    at a `startxref`, `/Prev` and `/XRefStm` offset). Table 1 white space (NUL, HT, LF, FF, CR,
    SP), any run of it, between the offset and the header is stepped over, as qpdf 12.4.2,
    mutool 1.28.6 and pdfinfo 26.11.0 all do at the three offset kinds, and noted
-   (`OffsetBeforeToken`; the section's start is the header's first byte, which a `/Prev 0` is
-   compared by). A comment there, alone or after white space, is
-   `Malformed("comment before a cross-reference stream's object")` at the offset (`BadSection`;
-   at `/XRefStm`, `XRefStmIgnored`): mutool repairs the file and qpdf steps over the comment,
+   (`OffsetBeforeToken`; the section's start, and its span's, is the header's first byte, where
+   the stream's own entry points and which a `/Prev 0` is compared by; another offset before the
+   same header overlaps it, `SectionsOverlap`). A comment there, alone or after white space, is
+   `Malformed("comment before a cross-reference stream's object")` at the offset, a cause of
+   `NoSectionAtOffset` (so a `/Prev 0` at a file header followed by a stream is read as no
+   `/Prev`, `PrevZero`, as qpdf and pdfinfo read it; at `/XRefStm`, `XRefStmIgnored`): mutool repairs the file and qpdf steps over the comment,
    so there is no consensus (ADR 0025 point 3), unlike before a table's `xref`, where they
    agree. Every other byte there (VT, a delimiter, a regular byte) is where the engines repair
    or split and the reader finds no section, as before. Bytes that lex into one integer with
-   the header's number (`05`, `+5`, `15`) are not before the header: they are its number,
-   which the reader compares with nothing; the engines agree only on leading zeros (#1499).
+   the header's number (`05`, `+5`, `15`) are not before the header: they are its number. Every
+   row the engines read past white space is a stream whose own records list that number in
+   use, and where the number is another they split (`  15 0 obj`) or both repair
+   (`        1115 0 obj`), so past white space a stream section whose records don't list its
+   header's number in use is `Malformed("cross-reference stream past white space without its
+   own number")` (`BadSection`, or `XRefStmIgnored`). At the offset itself the number is
+   compared with nothing, as before #1027: of those rows (`+5`, `-5`, `15`, `1115`) the
+   engines agree on a read only for leading zeros; mutool repairs every other one and qpdf
+   reads some (`15`, `+5`) and repairs others (`-5`, `1115`), where both repair and the
+   reader reads (#1499).
 2. **The body.** After the dictionary, the keyword `stream` (else `Malformed("cross-reference
    stream without data")`), then the body read as every stream's is (specs/core/streams.md:
    end-of-line after `stream`, a usable `/Length` followed by `endstream`, else the first
@@ -43,8 +54,13 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    as all three engines read every one of those shapes (each warns). At an `/XRefStm` offset
    qpdf fails to recover the data and reconstructs the file while mutool and pdfinfo read the
    stream, so it is `Unsupported("indirect /Length of a cross-reference stream")` there
-   (`XRefStmIgnored`); qpdf splits the same way on a missing or non-integer direct `/Length`
-   at `/XRefStm`, which the reader still reads (#1500).
+   (`XRefStmIgnored`). qpdf splits the same way at `/XRefStm` on every direct `/Length` whose
+   data had to be found by its `endstream` (the `absent`, `direct-name` and `direct-short`
+   rows), so there a stream is read only when its `/Length` is a direct integer that spans its
+   data; anything else is `Unsupported("cross-reference stream at /XRefStm without a usable
+   /Length")` (`XRefStmIgnored`; #1500 sweeps the rest of that neighbourhood). At `startxref`
+   and `/Prev` the engines agree on `absent` and `direct-name` and split on `direct-short`,
+   which the reader rebuilds from, as before.
 3. **The filter.** `/Filter` absent, null or `[]`: the data is read as it is. Anything else is
    `Unsupported("filtered cross-reference streams")` (exit 3) until #1024 decodes the data
    through the filter pipeline (jpdf-filters, FlateDecode with its predictor the common case).
@@ -137,7 +153,8 @@ and its span joins the sections'. A stream an older table's `/XRefStm` names aga
 that copies the trailer) is not read again: its entries are already in, ahead of that table's,
 and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
 integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
-at white space before one, a malformed stream, an indirect `/Length`, a filtered one until
+at a comment before one, past white space without its own number (item 1), a malformed
+stream, a `/Length` that isn't a direct integer spanning the data (item 2), a filtered one until
 #1024) leaves the entries, spans and noted tolerances as they were and sets `XRefStmIgnored`:
 the table is read alone, as every hybrid file was before #575 (the existing tolerance,
 specs/core/recovery.md). The records a failed stream counted stay counted against
@@ -296,15 +313,22 @@ Self-check:
 - Items 1 and 2's measured readings (#1027): the white space before a stream section's header
   is stepped over by the lexer, each byte charged as any token's (`skip_whitespace` before
   the first token), so a run of it is bounded by the lexing budget; the comment check looks
-  at the one byte the next token starts with. What broken implementation still passes? One
-  that compared the header's object number with something the engines don't (no table row
-  has another number: #1499), or that read a missing or non-integer direct `/Length` at
-  `/XRefStm` otherwise (the two known-gap rows of #1500 are pinned to today's reading).
+  at the one byte the next token starts with; `white_space_before_a_stream_section_is_charged`
+  (crates/jpdf-syntax/src/xref.rs) pins the charge at the exact budget. What broken
+  implementation still passes? One that checked the header's number past white space against
+  something other than the stream's own in-use records that agrees with them on every table
+  row (each row's stream lists only objects 0 to 5), or that read the header-number rows at
+  the offset itself otherwise (the known gap of #1499 is pinned to today's reading), or a
+  `/Length` shape at `/XRefStm` outside the table's (#1500).
   crates/jpdf-syntax/tests/xref_stream_offsets.rs fails a reader that accepts a comment,
   rejects white space, skips no `OffsetBeforeToken` note, drops the note of a read
-  `/XRefStm`, refuses an indirect `/Length` at `startxref` or `/Prev`, or reads one at
-  `/XRefStm` (each checked by hand); `a_prev_zero_back_to_a_stream_past_white_space_ends_the_chain`
-  fails one that keeps the offset rather than the header as the section's start.
+  `/XRefStm`, reads a stream past white space whose records don't list its number, refuses
+  an indirect `/Length` at `startxref` or `/Prev`, or reads one, or a recovered direct one, at
+  `/XRefStm` (each checked by hand), or one whose stream object doesn't resolve past white
+  space; it also checks that every row is the script's input, once, in its order;
+  `a_prev_zero_back_to_a_stream_past_white_space_ends_the_chain` fails one that keeps the
+  offset rather than the header as the section's start, and
+  `a_prev_zero_at_a_header_before_a_stream_is_no_prev` one that rebuilds there.
 - Not seen by these tests: real-world streams, which are filtered (#1024's and #1037's corpus
   checks).
 

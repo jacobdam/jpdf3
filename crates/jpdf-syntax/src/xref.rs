@@ -577,13 +577,19 @@ impl XrefDocument {
             if prev_zero && over_sections(&visited, stm_read) {
                 return Err(SyntaxError::LimitExceeded("cross-reference sections"));
             }
+            // A stream section's span starts at its header, where its own entry points, so a
+            // resolve of the stream's object doesn't overlap it (S1.2 of PR #1498); a table's at
+            // the offset, as before. A stream reached again by another offset before the same
+            // header overlaps it, as a table reached so does.
+            let key = if section.table { offset } else { section.start };
+            let again = !section.table && key != offset && starts.contains_key(&key);
             mem::hash_insert(&mut starts, section.start, ())?;
             let (mut section_trailer, end) = (section.trailer, section.end);
-            if overlaps(&spans, offset, Some(end)) {
+            if again || overlaps(&spans, key, Some(end)) {
                 *cause = RebuildCause::SectionsOverlap;
                 return Err(malformed("cross-reference sections overlap", offset));
             }
-            mem::btree_insert(&mut spans, offset, end)?;
+            mem::btree_insert(&mut spans, key, end)?;
             // ISO 32000-2 §7.5.8.4: a hybrid file's table section leaves out what only readers
             // of cross-reference streams can read (objects in object streams), on purpose; a
             // reader of streams looks in the table, then in the stream at `/XRefStm`, then
@@ -1948,13 +1954,16 @@ fn read_xref_stm(
         &mut cause,
     )
     .and_then(|section| {
-        if overlaps(spans, at, Some(section.end)) {
+        // Its span starts at its header, as a stream section's at `/Prev` (S1.2 of PR #1498).
+        let key = section.start;
+        let again = key != at && spans.contains_key(&key);
+        if again || overlaps(spans, key, Some(section.end)) {
             return Err(malformed("cross-reference sections overlap", at));
         }
-        Ok(section.end)
+        Ok((key, section.end))
     });
-    let end = match read {
-        Ok(end) => end,
+    let (key, end) = match read {
+        Ok(read) => read,
         // Only a stream that can't be read is ignored: a limit, missing bytes and a cancel are
         // returned as they are (ADR 0049 point 6; specs/core/cancel.md item 4).
         Err(
@@ -1968,7 +1977,7 @@ fn read_xref_stm(
             return Ok(false);
         }
     };
-    mem::btree_insert(spans, at, end)?;
+    mem::btree_insert(spans, key, end)?;
     *seen = seen.union(here);
     Ok(true)
 }
@@ -2064,8 +2073,11 @@ fn parse_section(
             // tests/engines/xref_stream_offsets.tsv): qpdf, mutool and pdfinfo step over Table 1
             // white space there at all three offset kinds (`OffsetBeforeToken`), but mutool
             // repairs the file where a comment comes first, which qpdf steps over: an offset at
-            // a comment holds no stream section (`BadSection`; at `/XRefStm`, `XRefStmIgnored`).
+            // a comment holds no stream section (`NoSectionAtOffset`, so a `/Prev 0` at a file
+            // header before a stream is read as no `/Prev`, `PrevZero`, S1.4 of PR #1498; at
+            // `/XRefStm`, `XRefStmIgnored`).
             if comment {
+                *cause = RebuildCause::NoSectionAtOffset;
                 return Err(malformed(
                     "comment before a cross-reference stream's object",
                     offset,
@@ -2334,7 +2346,7 @@ mod tests {
             lex_budget_slack: 0,
             ..Limits::default()
         };
-        let read = |spaces: usize, units: usize| {
+        let read = |want: Want, spaces: usize, units: usize| {
             let lead = " ".repeat(spaces);
             let at = u8::try_from(spaces).unwrap_or(u8::MAX);
             let mut data = format!("{lead}1 0 obj\n<< /Type /XRef /Size 2 /W [1 1 0] /Length 4 >>")
@@ -2353,7 +2365,7 @@ mod tests {
             parse_section(
                 src,
                 0,
-                Want::Section,
+                want,
                 &mut entries,
                 &mut total,
                 &mut seen,
@@ -2361,17 +2373,23 @@ mod tests {
             )
             .map(|_| seen)
         };
-        let least = (0..1000).find(|u| read(0, *u).is_ok()).unwrap_or(1000);
-        assert!(least < 1000);
-        assert_eq!(read(0, least), Ok(Tolerances::NONE));
-        let early = Tolerances::NONE.with(Tolerance::OffsetBeforeToken);
-        for k in [1, 7] {
-            assert_eq!(read(k, least + k), Ok(early), "{k}");
-            let spent = read(k, least + k - 1);
-            assert!(
-                matches!(spent, Err(SyntaxError::LimitExceeded(_))),
-                "{k}: {spent:?}"
-            );
+        // As a `startxref` or `/Prev` section and as a hybrid file's `/XRefStm` stream, whose
+        // read returns the limit error as it is (`read_xref_stm`) (S1.6 of PR #1498).
+        for (i, want) in [Want::Section, Want::Stream].into_iter().enumerate() {
+            let least = (0..1000)
+                .find(|u| read(want, 0, *u).is_ok())
+                .unwrap_or(1000);
+            assert!(least < 1000);
+            assert_eq!(read(want, 0, least), Ok(Tolerances::NONE));
+            let early = Tolerances::NONE.with(Tolerance::OffsetBeforeToken);
+            for k in [1, 7] {
+                assert_eq!(read(want, k, least + k), Ok(early), "{i} {k}");
+                let spent = read(want, k, least + k - 1);
+                assert!(
+                    matches!(spent, Err(SyntaxError::LimitExceeded(_))),
+                    "{i} {k}: {spent:?}"
+                );
+            }
         }
     }
 

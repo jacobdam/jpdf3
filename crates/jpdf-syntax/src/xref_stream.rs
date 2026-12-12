@@ -89,6 +89,18 @@ pub(crate) fn read_body_and_entries(
             "indirect /Length of a cross-reference stream",
         ));
     }
+    // At `/XRefStm` qpdf reconstructs the file wherever the data had to be found by its
+    // `endstream` (a `/Length` missing, not an integer, or not spanning the data), while
+    // mutool and pdfinfo read the stream (the table's `absent`, `direct-name` and
+    // `direct-short` rows; S1.1 of PR #1498), so only a direct `/Length` that spans the data
+    // is read there.
+    let spanned = matches!(budget.get(dict, b"Length"),
+        Some(Object::Integer(n)) if usize::try_from(*n).ok() == Some(body.len()));
+    if hybrid && !spanned {
+        return Err(SyntaxError::Unsupported(
+            "cross-reference stream at /XRefStm without a usable /Length",
+        ));
+    }
     let end = p.lexer.pos();
     match budget.get(dict, b"Filter") {
         None => {}
