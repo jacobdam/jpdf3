@@ -15,7 +15,10 @@ journal links are relative to `ops/`, as they were there.
   (PR #1303, [journal](journal/2026-12-10/1323-640-metrics.md)). A test-strength PR → run each named mutant's
   neighbours first (each character of a class, position in a chain, tuple component, sign and padding) and evaluate
   every mutant you call caught or equivalent (`0o4000 ^ 0o400` equals `|` on disjoint bits) (PR #749,
-  [journal](journal/2026-12-04/1646-559-test-strength.md); PR #729, [journal](journal/2026-11-30/0609-543-boundaries.md)).
+  [journal](journal/2026-12-04/1646-559-test-strength.md); PR #729, [journal](journal/2026-11-30/0609-543-boundaries.md));
+  a method several call sites share is mutated at each site on its own (a call that keeps the effect but drops the
+  side step, such as a take-back that releases nothing), each survivor a test (PR #1476 R1.1,
+  [journal](journal/2026-12-12/0229-1239-value-eviction.md)).
 - Writing a triage line's sha → copy it from `git rev-parse --short HEAD` after the push and check the push output
   named the old and new shas, never from memory: a `git reset --soft` squash misses edits after the last `git add`
   (run `git add -A` first and read `git status --short` after, PR #755 R3.1), and a commit chained with a script
@@ -52,7 +55,9 @@ journal links are relative to `ops/`, as they were there.
   in the light lane) and post on an empty post-cap diff (PR #758 R5.1, [journal](journal/2026-12-04/1959-757-tolerance-design.md));
   change no line no finding names and regrade rather than "fix anyway" (PR #528, PR #551,
   [journal](journal/2026-11-28/2052-510-jpdf-mem.md); PR #732, [journal](journal/2026-11-30/0650-552-no-clone.md)); fix
-  a false claim by narrowing it, not by a new rule (PR #540, [journal](journal/2026-11-28/1448-78-lenient-read.md));
+  a false claim by narrowing it, not by a new rule (PR #540, [journal](journal/2026-11-28/1448-78-lenient-read.md)), by
+  cutting the claim, never by a negative one ("no test does X": grep the tests for the operation and the refusal it
+  names first; PR #1458 S4.1, R5.1, [journal](journal/2026-12-11/2218-1456-string-lex.md));
   rewrap and `awk 'length>100'` each touched paragraph (PR #895, [journal](journal/2026-12-06/0125-892-count-no-libtest.md));
   run one mutant per near-miss assertion of a post-cap test (PR #866, [journal](journal/2026-12-05/1922-866-ratchet.md));
   a regrade the two reviewers split on counts as rejected (PR #882, [journal](journal/2026-12-05/2007-579-std-handler.md)).

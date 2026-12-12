@@ -479,8 +479,8 @@ fn definition(
 }
 
 /// Where the header `N G` before the `obj` at `at` starts: back over white space, digits,
-/// white space and digits, each run at least one byte (white space of any length, digits at most
-/// `MAX_DIGITS`), preceded by the start of the file or a byte that is neither regular nor `/`,
+/// white space and digits, each run at least one byte (white space at most `MAX_SPACE`, digits at
+/// most `MAX_DIGITS`), preceded by the start of the file or a byte that is neither regular nor `/`,
 /// and never before `floor`.
 /// Also returns how many bytes it looked at, which the caller charges. It looks at no more than
 /// `room` + 1 bytes, `room` being what the lexing budget has left: once it has, the caller's
@@ -808,8 +808,6 @@ mod tests {
         );
     }
 
-    /// `MAX_DIGITS` (specs/core/rebuild.md item 2): a number or generation of 10 digits is
-    /// read, 11 are not (the byte before the 10 it reads is a digit, so regular).
     /// `MAX_SPACE` (specs/core/rebuild.md item 2): a run of white space of exactly one batch
     /// between the generation and `obj`, or between the number and the generation, still heads
     /// a definition; one byte more heads nothing, and the look-back reads one byte past the
@@ -831,6 +829,8 @@ mod tests {
         assert_eq!(found, Ok((None, MAX_SPACE + 1)));
     }
 
+    /// `MAX_DIGITS` (specs/core/rebuild.md item 2): a number or generation of 10 digits is
+    /// read, 11 are not.
     #[test]
     fn the_look_back_reads_ten_digits() {
         let start = |header: &str| {
