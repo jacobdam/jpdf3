@@ -10,9 +10,10 @@ Each argument is the file under test: the live protected file, or a patched copy
 imports the three Python files from the paths given, each with the lib/common.py beside it;
 a copy with no lib/ beside it gets the first lib/common.py already on the path (an earlier
 file's, else the repo's ops/judge/lib). It never writes next to them and works in a temporary
-directory. The reference cases and the verdict's cases with a real qpdf need qpdf on PATH and
-are skipped, with a SKIP line, without it; the verdict's count cases also run with its qpdf call
-stubbed, so they run on Linux CI too.
+directory. The reference cases and the verdict's cases with a real qpdf need qpdf on PATH. The
+manifest entry lists qpdf as a tool and CI's project jobs install it (#754), so under the runner a
+missing qpdf fails the entry; run by hand without it, those cases are skipped with a SKIP line.
+The verdict's count cases also run with its qpdf call stubbed, so they run without qpdf too.
 Python 3.11+ (tomllib). Exit 0 when every case passed, 1 otherwise.
 """
 from __future__ import annotations
@@ -251,8 +252,8 @@ def plaintext_guesses(data: bytes) -> dict:
 def test_reference(ref_mod) -> None:
     print("reference (build_probes, kind unlock):")
     if not shutil.which("qpdf"):
-        # CI's project jobs have no qpdf; the judge's selftest --e2e (reference job) builds the
-        # plan with it there. Skipped cases count neither as passed nor as failed.
+        # a hand run only: the runner fails the entry when qpdf (one of its tools) is missing.
+        # Skipped cases count neither as passed nor as failed.
         print("  SKIP reference cases: qpdf is not on PATH")
         return
     ref_mod.make_sign_material = lambda d: False  # no signing tools needed for these cases

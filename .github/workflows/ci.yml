@@ -453,6 +453,12 @@ jobs:
       - *judge-checkout
       - *pr-checkout
       - *pin-config
+      # #754: qpdf for the m1-decrypt-probe protected test, whose manifest entry lists it: its
+      # reference and real-qpdf cases then run here instead of printing SKIP.
+      - name: Install qpdf
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qpdf
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -499,6 +505,12 @@ jobs:
       - *judge-checkout
       - *pr-checkout
       - *pin-config
+      # #754: as in project-linux (the entry runs on both platforms).
+      - name: Install qpdf
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install qpdf
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"

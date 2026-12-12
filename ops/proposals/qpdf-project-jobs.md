@@ -1,6 +1,7 @@
 # Proposal: CI's project jobs install qpdf, so the m1-decrypt-probe test runs its reference cases
 
-Status: proposed for #754 (`ops-tier:1`; deferred from PR #752 R1.2), 2026-12-10, against main
+Status: **applied** by the owner for #1335, 2026-12-12, in one signed commit: `qpdf.diff` as is
+(the ci.yml hunks at new offsets after #1439). Proposed for #754 (`ops-tier:1`; deferred from PR #752 R1.2), 2026-12-10, against main
 d9dd71a7. It touches one protected file (CONSTITUTION 12), `.github/workflows/ci.yml`, and two
 unprotected ones that must change in the same commit: `ops/protected-tests/manifest.toml` and
 `ops/protected-tests/m1-decrypt-probe/test-unlock.py`. The manifest change alone would turn CI
