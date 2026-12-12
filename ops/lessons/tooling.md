@@ -72,7 +72,7 @@ journal links are relative to `ops/`, as they were there.
   [journal](journal/2026-12-11/0201-996-lzw-fuzz.md)).
 - Running Linux checks from the Mac mini → `colima start`, then `docker run --rm --user 1000:1000 -v "$PWD":/src:ro -v
   $HOME/.cargo/registry:/usr/local/cargo/registry:ro -e RUSTUP_TOOLCHAIN=1.100.0 -e CARGO_TARGET_DIR=/tmp/t -e HOME=/tmp
-  -w /src rust:1.100.0 cargo test --offline -p <crate>` (uid 1000 for permission cases; no `ulimit -v` around the build)
+  -w /src rust:1.100.0 cargo test --offline -p <crate>` (the local image is aarch64; uid 1000 for permission cases; no `ulimit -v` around the build)
   ([journal](journal/2026-12-08/0756-1070-repo-input.md), [journal](journal/2026-12-11/1230-1388-limits-baselines.md));
   cargo-fuzz there runs as root with the image's CARGO_HOME (about 10 min, [journal](journal/2026-12-08/1715-519-fuzz-cap.md));
   memory checks under `ulimit -v 2097152`, reference tools with timeouts, and Playwright on Linux with fetched Node and

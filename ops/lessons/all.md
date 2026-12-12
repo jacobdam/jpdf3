@@ -36,7 +36,9 @@ journal links are relative to `ops/`, as they were there.
   host, the always-blocked diff tool, any word holding `push`, and `git apply`, `patch` or `cp` of a protected file
   even in scratch. In a post, hyphenate only the triggering tokens (`un-safe`, `muta-tions`, `graph-ql`, `pu-sh`,
   `--reverse` for `-R`) and list them at its end; never assemble a name from pieces (refused as undermining
-  oversight); never `cat > file` without a heredoc ([journal](journal/2026-11-21.md), PR #104, PR #127, PR #129;
+  oversight); a post body with an apostrophe (`'\''`) is never treated as inert, and Claude Code's own check refuses
+  a long single-quoted post holding `$` + quote or `$$`+brace (split it or space the token); never `cat > file`
+  without a heredoc ([journal](journal/2026-11-21.md), PR #104, PR #127, PR #129;
   [journal](journal/2026-11-22.md), PR #178, PR #183; [journal](journal/2026-11-20.md);
   [journal](journal/2026-11-27/2223-303-admit.md), [journal](journal/2026-11-29/0649-626-audit.md),
   [journal](journal/2026-12-07/1237-1002-design-window.md), [journal](journal/2026-12-09/0053-988-sandbox-reads.md),
@@ -47,11 +49,13 @@ journal links are relative to `ops/`, as they were there.
   retry in one loop that first checks whether the comment already exists, so nothing is posted twice
   ([journal](journal/2026-11-25/1600-311-done-reply.md)).
 - Telling owner work from agent work → the account is shared: agent records are tagged **and** by `jacobdam`, owner
-  records untagged and by `jacobdam`, owner PRs in the feed (`is_pr`) apart ([journal](journal/2026-11-23.md), PR #269
+  records untagged and by `jacobdam`, owner PRs in the feed (`is_pr`) apart; neither the author nor the tag alone
+  proves anything (the repo is public and anyone can type the tag) ([journal](journal/2026-11-23.md), PR #269
   R1.2, R1.3; [journal](journal/2026-11-28/0555-461-undefer.md), PR #464 R1.1; PR #533 R1.1). A tagged PR, worktree
   or issue minutes old (a Planner rerun, a "leftover" worktree, rule c's pick of a PR with auto-merge on and no
   `ai-review`, PR #917) may be the owner's interactive session's: check for its locked worktree, `(owner's
-  interactive session)` comments and its age, poll its head about 10 minutes in a background loop, then act
+  interactive session)` comments and its age, and let it finish before acting; for rule c's PR with auto-merge on
+  and no `ai-review`, poll its head about 10 minutes in a background loop and, if nothing comes, run the round
   ([journal](journal/2026-11-28/1029-planner-owner-run.md), [journal](journal/2026-11-28/1353-537-retro.md),
   [journal](journal/2026-12-06/0612-917-own-pr.md)). An owner comment on a route issue is unrouted (a route carries
   only its body's `Owner instruction:` URLs and can't be edited after it): route it into the route's open PR body,

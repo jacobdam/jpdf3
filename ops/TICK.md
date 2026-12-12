@@ -235,14 +235,15 @@ or from an owner interactive session, use `cargo xtask status` or `--from`. It p
   Failure).
 
 **Claim** (every session that works an issue: a Worker, and the audit, retro and design sessions
-on their own issues): `gh issue edit N --add-label in-progress --add-assignee @me` + comment
-`claimed by session <time>` (for an owner issue, the §0 "picked up" reply). Re-read the issue to
-confirm nobody else claimed it. Before claiming, check that the pick still holds (`git fetch`,
-`cargo xtask status`) and that what the issue waits for is on main (`git log origin/main --
-<files it names>`; no open design PR replaces an ADR it names). If the issue waits, add
-`Depends on: #<it>` on its own line and comment why; if it waits or the pick is gone, re-run
-`cargo xtask next-session` once and name both picks in the journal's `Picked:` line (retro
-0014: #657, #1057, #1058, journal 2026-12-08/0101-planner).
+on their own issues): first check that the pick still holds (`git fetch`, `cargo xtask status`)
+and that what the issue waits for is on main (`git log origin/main -- <files it names>`; no open
+design PR replaces an ADR it names). If the issue waits, add `Depends on: #<it>` on its own line
+to its body when the body is agent-filed with no owner comment on it, otherwise post the comment
+only, and comment why; if it waits or the pick is gone, re-run `cargo xtask next-session` once
+and name both picks in the journal's `Picked:` line (retro 0014: #657, #1057, #1058, journal
+2026-12-08/0101-planner). Then `gh issue edit N --add-label in-progress --add-assignee @me` +
+comment `claimed by session <time>` (for an owner issue, the §0 "picked up" reply). Re-read the
+issue to confirm nobody else claimed it.
 
 a. **Owner instructions:** any untagged owner issue or comment you haven't handled (in the
    `owner-issues.sh` output with no "done:" reply linking it, §0), with or without `human`. They

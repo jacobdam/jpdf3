@@ -8,7 +8,8 @@ journal links are relative to `ops/`, as they were there.
   45649071740, [journal](journal/2026-11-25/1620-main-red-pages.md)); never `rerun --failed` while a newer main run is in
   progress (run 45249100863, [journal](journal/2026-11-23.md), PR #271); a rerun carries unrerun jobs as new check runs
   without annotations, so read the earliest attempt (`runs/{id}/attempts/{n}/jobs`, PR #1223, [journal](journal/2026-12-09/0941-1016-prev-artifacts.md));
-  a selftest wall-clock bound failing on a docs commit is no flake until the next main run passes it (#1341,
+  a selftest wall-clock bound failing on a docs commit is no flake until the next main run passes it: profile the
+  timed call under each installed `python3` (`project-macos` runs the image's, version unprinted) (#1341,
   [journal](journal/2026-12-11/0047-1341-selftest-timing.md)); a hosted macOS limits timeout after an engine merge
   → run `cargo xtask limits --mib 64` on the mini at main and at `<merge>~1`'s `crates/` and compare each case's `ms`
   and `counted_peak` (run 48873028208 matched to 3 % while hosted cases ran 25 to 50 % slower, #1456,

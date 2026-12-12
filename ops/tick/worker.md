@@ -64,9 +64,12 @@
      by case (counted peaks, footprints, times) with main's run on the same machine (retro 0014:
      PRs #1233, #1388, #1434; #1156)
    - code whose result depends on the platform (std layouts, shell tools, file-system calls,
-     memory figures) also runs on the other of the Mac mini (aarch64 macOS) and Linux x86_64:
-     `--target x86_64-apple-darwin`, or the pinned `rust:<toolchain>` image under `colima start`
-     (ops/lessons/tooling.md) (retro 0014: PRs #171, #551, #1127, #1388; #366, #519)
+     memory figures) reads a std capacity or layout from the value rather than hard-coding it,
+     and is checked on each axis it depends on: x86_64 std layouts with
+     `--target x86_64-apple-darwin` on the Mac mini, Linux behaviour (GNU tools, file-system
+     calls) in the pinned `rust:<toolchain>` image under `colima start` (ops/lessons/tooling.md;
+     that image is aarch64, so it checks no x86_64 layout) (retro 0014: PRs #171, #551, #1127,
+     #1388; #366, #510, #519)
 4. **PR:** `gh pr create --draft -t "..." -b "🤖 jpdf-agent ..."` early. The final description says `Closes #<issue>`, links the spec and ADRs,
    and **explains any change to an existing test assertion**. Mark it ready when local checks pass.
 
