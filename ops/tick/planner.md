@@ -207,11 +207,11 @@ gate them.
    unless your newest such comment there already gives that reason. **A retro's false-prune
    `design` issue** (ADR 0031 Enforcement 3; ops/tick/retro.md step 5): add `ready`
    to an open tagged one (by `jacobdam`) whose first body line after the tag starts `False
-   prunes over ADR 0031's bound:` and that names a weekly retro record (`docs/retros/NNNN.md`) on
-   main; it needs no group test. If that record is not on main and no open PR adds it (its retro PR
-   closed unmerged), close the issue as not planned with a tagged comment saying so: the measure
-   that filed it never landed, and its asked-only kind ends with it. Only a full run does this: a
-   `planner new-issues` rerun skips step 2a, so such an issue waits for the next full Planner run.
+   prunes over ADR 0031's bound:` and whose body names the false prunes (the issues and their
+   kinds), whether or not the retro record it names reached main: the false prunes are on GitHub
+   (their `Pruned:` comments, reopens and refiled work), where the design session re-reads them.
+   It needs no group test. Only a full run does this: a `planner new-issues` rerun skips step
+   2a, so such an issue waits for the next full Planner run.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it
