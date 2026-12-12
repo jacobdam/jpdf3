@@ -192,11 +192,14 @@ fn loop_stops(s: &Starved) -> Vec<usize> {
     s.stops.iter().flatten().copied().collect()
 }
 
+/// A case: its name, its file, the stops with a continuation, a tolerance the whole walk reports.
+type Case<'a> = (&'a str, Vec<u8>, &'a [usize], Option<Tolerance>);
+
 #[test]
 fn a_starved_walk_answers_as_the_whole_walk() -> Result<(), String> {
     let untyped: &[u8] = b"<< /Parent 2 0 R >>";
     // (name, file, the stops with a continuation, a tolerance the whole walk reports).
-    let cases: [(&str, Vec<u8>, &[usize], Option<Tolerance>); 5] = [
+    let cases: [Case; 5] = [
         ("three pages", three(), &[0, 1, 2], None),
         (
             "an untyped first page",
@@ -306,8 +309,7 @@ fn the_continuation_stays_only_for_a_rerun() -> Result<(), String> {
         assert_eq!(finished(&doc), want, "a stop keeps the last commit point's");
         if want.is_none() {
             for &i in chunks.as_slice() {
-                doc.supply(i, chunk(&file, i)?)
-                    .map_err(|e| e.to_string())?;
+                doc.supply(i, chunk(&file, i)?).map_err(|e| e.to_string())?;
             }
         }
     }
