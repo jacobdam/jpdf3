@@ -1,6 +1,8 @@
 # Proposal: an /allow-test-drop approval pays only for its own PR's drop
 
-Status: proposed for #1362 (`ops-security`, `ops-sev:high`; audit 0014 finding AS.1),
+Status: **applied** by the owner for #1493, 2026-12-12, in one signed commit: the three diffs
+and `test_drop.py` as is, `test-test-drop.py` moved to `ops/protected-tests/test-drop-scope/` with
+its manifest entry. Proposed for #1362 (`ops-security`, `ops-sev:high`; audit 0014 finding AS.1),
 2026-12-12. Against main dd3ce067. Touches `ops/judge/test_drop.py`, `ops/judge/verdict.py`,
 `.github/workflows/ci.yml` and `.github/workflows/owner-commands.yml` (all protected,
 CONSTITUTION 12), so the owner applies it with signed commits. Files in

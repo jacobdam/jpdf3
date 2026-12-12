@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use super::{
-    Inputs, Issue, Pr, choose, current_milestone, has_label, held_prs, iso, linked_issue,
+    Inputs, Issue, Pr, choose, current_milestone, has_label, held_prs, iso, linked_issue, links,
     parse_issues, parse_prs, unix,
 };
 
@@ -110,7 +110,7 @@ pub(super) fn render(inp: &Inputs) -> Result<String, String> {
         any = true;
         let linking: Vec<String> = open
             .iter()
-            .filter(|p| linked_issue(&p.body) == Some(i.number))
+            .filter(|p| links(&p.body, i.number))
             .map(|p| format!("PR #{}", p.number))
             .collect();
         let by = if linking.is_empty() {

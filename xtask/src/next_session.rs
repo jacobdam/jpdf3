@@ -743,13 +743,25 @@ fn reply(replies: &[String], word: &str, url: &str) -> bool {
     })
 }
 
-/// The number in the first `Closes #N` of a PR body.
+/// The numbers of every `Closes #N` of a PR body, in order.
 /// `Closes #` without digits after it (a quoted `Closes #<issue>`) is skipped.
-fn linked_issue(body: &str) -> Option<u64> {
-    body.split("Closes #").skip(1).find_map(|rest| {
+fn linked_issues(body: &str) -> impl Iterator<Item = u64> + '_ {
+    body.split("Closes #").skip(1).filter_map(|rest| {
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
         digits.parse().ok()
     })
+}
+
+/// The number in the first `Closes #N` of a PR body (*Linked issue*): the issue a work record,
+/// a brief and a PR's skip labels read.
+fn linked_issue(body: &str) -> Option<u64> {
+    linked_issues(body).next()
+}
+
+/// Whether a PR body links issue `n` on any of its `Closes #N` lines (#906): the in-flight and
+/// route tests, so an issue a PR's later line closes is not picked again while it is open.
+fn links(body: &str, n: u64) -> bool {
+    linked_issues(body).any(|m| m == n)
 }
 
 struct Pr {
@@ -1725,11 +1737,8 @@ fn step1(
     let open = parse_owner(&inp.owner_open, "owner-open.json", false)?;
     let closed = parse_owner(&inp.owner_closed, "owner-closed.json", true)?;
     let in_flight_issue = |n: u64| {
-        prs.iter().any(|p| {
-            p.open
-                && (!p.failing || p.parked() || p.needs_design())
-                && linked_issue(&p.body) == Some(n)
-        })
+        prs.iter()
+            .any(|p| p.open && (!p.failing || p.parked() || p.needs_design()) && links(&p.body, n))
     };
     // The pending owner issues (ADR 0020 invariant 1): no done: reply, no skip label.
     let mut pending_issues: Vec<u64> = Vec::new();
@@ -1773,11 +1782,16 @@ fn step1(
             .filter(|u| p.open && routes::routes_url(&p.body, u))
             .collect()
     };
-    let route_issue =
-        |p: &Pr| linked_issue(&p.body).filter(|n| p.open && routes.iter().any(|r| r.number == *n));
+    let route_issues = |p: &Pr| -> Vec<u64> {
+        routes
+            .iter()
+            .map(|r| r.number)
+            .filter(|n| p.open && links(&p.body, *n))
+            .collect()
+    };
     let pr_routes: Vec<&Pr> = prs
         .iter()
-        .filter(|p| route_issue(p).is_some() || !pr_items(p).is_empty())
+        .filter(|p| !route_issues(p).is_empty() || !pr_items(p).is_empty())
         .collect();
     let routed = |u: &str| {
         routes.iter().any(|r| r.items.iter().any(|i| i == u))
@@ -1817,9 +1831,7 @@ fn step1(
         .filter(|(n, labels, is_tagged, replies)| {
             let url = format!("{ISSUE_URL}{n}");
             !is_tagged
-                && !prs
-                    .iter()
-                    .any(|p| p.open && linked_issue(&p.body) == Some(*n))
+                && !prs.iter().any(|p| p.open && links(&p.body, *n))
                 && (labels.iter().any(|l| l == routes::ROUTE_LABEL)
                     || reply(replies, "picked up", &url))
                 && !done_reply(replies, &url)
@@ -1918,10 +1930,7 @@ fn step1(
     // Then routes (invariant 3): open, linked by no open PR, no skip label, and no item that
     // the per-item terms below would pick sits on it (it may change the work, so it goes
     // first; so a suspended route always leaves a pick).
-    let linked = |n: u64| {
-        prs.iter()
-            .any(|p| p.open && linked_issue(&p.body) == Some(n))
-    };
+    let linked = |n: u64| prs.iter().any(|p| p.open && links(&p.body, n));
     let sits = |n: u64| {
         pending.contains(&n) || comments.iter().any(|(_, u)| routes::sits_on(u) == Some(n))
     };
@@ -1950,13 +1959,19 @@ fn step1(
     let pr_pick = pr_routes
         .iter()
         .filter(|p| own_pr_due(p, issues))
-        .find(|p| !sits(p.number) && !route_issue(p).is_some_and(sits))
+        .find(|p| !sits(p.number) && !route_issues(p).into_iter().any(sits))
         .map(|p| {
-            // The PR's own list, then each item it carries: its own lines' and, when it links
-            // a route issue, that route's (#686 R1.6).
+            // The PR's own list, then each item it carries: its own lines' and, for each route
+            // issue it links, that route's (#686 R1.6), after the route issue itself when a
+            // later `Closes` line names it (#906 R1.3: `own_pr_load` views the first only).
             let mut load = own_pr_load(p);
             load.extend(pr_items(p).into_iter().map(str::to_owned));
-            for r in routes.iter().filter(|r| route_issue(p) == Some(r.number)) {
+            let linked_routes = route_issues(p);
+            for r in routes.iter().filter(|r| linked_routes.contains(&r.number)) {
+                let view = view_issue(r.number);
+                if !load.contains(&view) {
+                    load.push(view);
+                }
                 load.extend(r.items.iter().filter(|u| !load.contains(u)).cloned().collect::<Vec<_>>());
             }
             load.extend(pr_type_files(p, issues));
@@ -1989,7 +2004,7 @@ fn step1(
         || pr_routes
             .iter()
             .filter(|p| own_pr_due(p, issues))
-            .any(|p| sits(p.number) || route_issue(p).is_some_and(sits));
+            .any(|p| sits(p.number) || route_issues(p).into_iter().any(sits));
     let quiet = iso(now.saturating_sub(FEED_QUIET));
     let trickle = iso(now.saturating_sub(FEED_TRICKLE));
     let newest = comments.iter().map(|(at, _)| *at).max();
@@ -2647,10 +2662,7 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let work = work_records(&records, &prs, &meta, &kinds);
     let mix = work_mix(&work, milestone.as_deref(), &meta);
     let reading = split(&work, capacity);
-    let in_flight = |n: u64| {
-        prs.iter()
-            .any(|p| p.open && linked_issue(&p.body) == Some(n))
-    };
+    let in_flight = |n: u64| prs.iter().any(|p| p.open && links(&p.body, n));
     let workable = |i: &&Issue| !skipped(&i.labels) && !in_flight(i.number);
     let labels_of = |n: u64| issue_labels(&issues, n);
 
@@ -3861,6 +3873,18 @@ mod tests {
         assert_eq!(linked_issue("x\nCloses #42.\nCloses #7"), Some(42));
         assert_eq!(linked_issue("closes #42"), None);
         assert_eq!(linked_issue("Closes #x"), None);
+        // Every line (#906): in order, quoted and lowercase ones skipped.
+        let all = |b: &str| linked_issues(b).collect::<Vec<_>>();
+        assert_eq!(
+            all("Closes #865\nCloses #857\nCloses #901"),
+            [865, 857, 901]
+        );
+        assert_eq!(all("Closes #<issue>\ncloses #3\nCloses #4"), [4]);
+        assert_eq!(all("no link"), [0; 0]);
+        assert!(links("Closes #865\nCloses #901", 901));
+        assert!(links("Closes #865\nCloses #901", 865));
+        assert!(!links("Closes #865\nCloses #9011", 901));
+        assert!(!links("Closes #865\ncloses #901", 901));
     }
 
     #[test]
