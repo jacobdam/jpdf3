@@ -255,8 +255,9 @@ gate them.
      `Depends on:` line with a tagged comment naming the authority. Otherwise post the `Prune
      question` on it and a tagged comment naming it on each dependent, and close or edit
      nothing.
-     **Reopen stands** (invariant 5): after a `reopened` event later than its newest `Pruned:`
-     comment, only an authority merged or written after the reopen counts.
+     **Reopen stands** (invariant 5): after a `reopened` event at or after its newest
+     `Pruned:` comment (by `createdAt`), only an authority merged or written after the reopen
+     counts.
      **Actions** (invariant 2), on any other issue: moot, contradicted or off-goal: close it as
      not planned with a tagged comment whose first line is
      `🤖 jpdf-agent Pruned: <kind> (<authority>)` and that says what would make the work wanted
