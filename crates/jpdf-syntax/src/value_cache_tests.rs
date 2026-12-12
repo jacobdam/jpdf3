@@ -37,7 +37,7 @@ fn four() -> Vec<u8> {
 fn costs(data: &[u8], n: u32) -> Vec<u64> {
     (1..=n)
         .map(|k| {
-            let doc = XrefDocument::parse(data, &Limits::default()).expect("opens");
+            let doc = XrefDocument::parse(data, &Limits::default(), crate::nd()).expect("opens");
             doc.resolve(obj(k)).expect("resolves");
             doc.state.cached(obj(k)).expect("cached").cost()
         })
@@ -47,7 +47,7 @@ fn costs(data: &[u8], n: u32) -> Vec<u64> {
 /// A document of `data` under `max` with `kept` non-evictable bytes retained at the open, after
 /// the job `WARM` read `warm`, in that order.
 fn warmed(data: &[u8], max: u64, kept: u64, warm: &[u32]) -> XrefDocument {
-    let mut doc = XrefDocument::parse(data, &limits(max)).expect("opens");
+    let mut doc = XrefDocument::parse(data, &limits(max), crate::nd()).expect("opens");
     doc.retain(kept).expect("the kept bytes fit");
     doc.begin(WARM).unwrap();
     for n in warm {
@@ -153,7 +153,7 @@ fn a_hit_whose_table_produced_again_evicts_its_entry() {
     // Object 2's cost must lie between 4's and the table's: the first padding that puts it there.
     let pick = (1..200).find_map(|k| {
         let data = compressed_file(&objects, "", &format!("[{}]", "9 ".repeat(k)));
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
         doc.resolve(obj(4)).unwrap();
         doc.resolve(obj(2)).unwrap();
         let cost = |k: Key| doc.state.cached(k).expect("cached").cost();
@@ -201,11 +201,11 @@ fn a_rerun_after_a_restore_reads_as_a_fresh_run() {
         what: "indirect objects overlap",
         offset: two,
     });
-    let mut fresh = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let mut fresh = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
     fresh.begin(JOB).unwrap();
     assert!(fresh.resolve(obj(1)).is_ok());
     assert_eq!(fresh.resolve(obj(2)).map(|_| ()), overlap);
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
     doc.begin(JOB).unwrap();
     assert!(doc.resolve(obj(2)).is_ok());
     assert!(doc.resolve(obj(3)).is_ok());
@@ -298,7 +298,7 @@ fn the_recency_list_evicts_from_its_head_and_never_a_pinned_value() {
 #[test]
 fn every_admission_taken_back_is_evictable_again() {
     let data = four();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     doc.resolve(obj(1)).unwrap();
     doc.commit();
@@ -327,7 +327,7 @@ fn a_slots_links_are_part_of_its_cost() {
         assert_eq!(crate::value_cache::slot_links_cost(), 70);
     }
     let data = four();
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.resolve(obj(1)).unwrap();
     let entry = doc.state.cached(obj(1)).expect("cached");
     let record = match entry.record().heap_len() {
@@ -348,7 +348,7 @@ fn a_slots_links_are_part_of_its_cost() {
 fn a_failed_read_releases_the_dependency_it_admitted() {
     let (dict, body) = crate::objstm_tests::objstm(&crate::objstm_tests::USUAL);
     let data = crate::objstm_tests::file(&dict, &body, "null", &[(7, 1, 0), (4, 1, 0)]);
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(JOB).unwrap();
     assert!(doc.resolve(obj(7)).is_err());
     assert!(!doc.state.is_admitted(Key::Table(1)));

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::Limits;
 use crate::cancel::Cancel;
+use crate::decode::StreamDecoder;
 use crate::doc_state::{Cached, DocState, Event, Key, Operation, Record, Value};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
@@ -495,7 +496,7 @@ impl XrefDocument {
     /// as a commit point (ADR 0045 point 6: the decision to rebuild is one). The scan runs over
     /// that state, which holds its continuation and makes its commit points
     /// (specs/core/rebuild.md item 7); the scan's end is one more, after the kinds its lexer
-    /// noted are dropped.
+    /// noted are dropped. The new view keeps `decoder`, the document's.
     fn rebuilt_by_scan(
         bytes: FileBytes,
         limits: &Limits,
@@ -2684,13 +2685,13 @@ mod tests {
             let doc = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");
             retained_cost(&doc.resolve(obj(1)).expect("resolves")) + doc.entry_extra(obj(1))
         };
-        let at = XrefDocument::parse(&data, &limits).expect("parses");
+        let at = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");
         at.state.keep(cap - cost, cap);
         let a = at.resolve(obj(1)).expect("resolves");
         assert!(Arc::ptr_eq(&a, &at.resolve(obj(1)).expect("resolves")));
         assert_eq!(at.retained_bytes(), cap);
 
-        let past = XrefDocument::parse(&data, &limits).expect("parses");
+        let past = XrefDocument::parse(&data, &limits, crate::nd()).expect("parses");
         past.state.keep(cap - cost + 1, cap);
         let a = past.resolve(obj(1)).expect("resolves");
         assert!(!Arc::ptr_eq(&a, &past.resolve(obj(1)).expect("resolves")));

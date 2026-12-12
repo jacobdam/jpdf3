@@ -51,7 +51,8 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
    (ADR 0046 point 9 (c); the caches are out of the undo log since #1239,
    specs/core/resolve-cache.md item 8): the cancel takes back the job's admissions, so they are
    evictable, and a later job's read of one replays its record.
-6. **The checkpoints in `jpdf-filters`.** `DecodeBudget` holds the job's signal:
+6. **The checkpoints in `jpdf-filters`.** `DecodeBudget` (a jpdf-syntax type since ADR 0049
+   task 1, #1024) holds the job's signal:
    `DecodeBudget::new(&limits)` has none, `DecodeBudget::with_cancel(&limits, cancel)` checks
    `cancel`. Every stage's budget checkpoint, where the stage reads its cap from the budget
    before it does any work (the counting stages, FlateDecode before `inflate` is called, and a

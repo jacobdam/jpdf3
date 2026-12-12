@@ -496,7 +496,7 @@ fn a_compressed_hit_replays_the_table_another_object_read() {
 #[test]
 fn a_compressed_hit_whose_table_is_not_cached_produces_it_again() {
     let data = compressed_file(&crate::objstm_tests::USUAL, "", "null");
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.resolve(obj(4)).unwrap();
     let table = doc.objstm_cost(1).expect("cached");
     let four = doc.state.cached(obj(4)).expect("cached").cost();
@@ -505,7 +505,7 @@ fn a_compressed_hit_whose_table_is_not_cached_produces_it_again() {
         max_retained_bytes_per_document: four,
         ..Limits::default()
     };
-    let mut doc = XrefDocument::parse(&data, &l).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     doc.resolve(obj(4)).unwrap();
     doc.end();

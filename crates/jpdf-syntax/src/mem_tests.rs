@@ -755,7 +755,7 @@ fn a_retry_pays_the_per_document_budgets_again() {
         // The resolve's last two reads are its overlap check's (its list of the spans it
         // added, the span in the tally); the one before is its cache entry's admission.
         let last = gauge.reads().saturating_sub(3);
-        let doc = XrefDocument::parse(&data, &limits).unwrap();
+        let doc = XrefDocument::parse(&data, &limits, crate::nd()).unwrap();
         gauge.refuse_only(last);
         assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY), "limit {max}");
         assert_eq!(doc.retained_bytes(), 0, "nothing cached, limit {max}");
@@ -794,12 +794,12 @@ fn a_refused_resolve_leaves_no_span_to_check() {
     data.extend(format!("{one:010} 00000 n\r\n{two:010} 00000 n\r\n").as_bytes());
     data.extend(format!("trailer\n<< /Size 3 >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
     gauge.set_room(usize::MAX);
-    let twin = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    let twin = XrefDocument::parse(&data, &Limits::default(), crate::nd()).unwrap();
     gauge.set_room(usize::MAX);
     twin.resolve(obj(1)).unwrap();
     // As in `a_retry_pays_the_per_document_budgets_again`: the admission's read.
     let admission = gauge.reads().saturating_sub(3);
-    let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).unwrap();
     gauge.refuse_only(admission);
     assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY));
     gauge.set_room(usize::MAX);

@@ -3,7 +3,9 @@
 //! holds every `Cell` and `RefCell` of the reader but the value cache's
 //! ([`crate::value_cache`], outside the undo log, ADR 0046 point 9 (c)) and `FileBytes`': the
 //! lexing budget's counters, the spans, the non-evictable retained charges, the missed-entry
-//! flag and the object-stream load flag. Their fields are private here, and every write that a
+//! flag, the object-stream load flag, and the decode budget's counter (ADR 0049 point 2), a
+//! public type that jpdf-filters charges through `DecodeBudget::charge`, held in the lexing
+//! budget and restored with the other counters. Their fields are private here, and every write that a
 //! restore must undo goes through a method of this module that logs it first.
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -319,7 +321,7 @@ impl LexBudget {
         std::mem::take(&mut self.unchecked.borrow_mut())
     }
 
-    /// The signal every later check reads.
+    /// The signal every later check reads, the decode budget's included.
     pub(crate) fn set_cancel(&mut self, cancel: Cancel) {
         self.decode.set_cancel(cancel.clone());
         self.cancel = cancel;

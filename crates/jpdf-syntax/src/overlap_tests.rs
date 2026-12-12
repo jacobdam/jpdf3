@@ -59,7 +59,7 @@ type Got = Result<Arc<Object>, SyntaxError>;
 /// What the job `JOB` gets from each of `reads`, in order, on a replica where the job `WARM`
 /// first resolved each of `warm` (none: a fresh one), with its tally after them.
 fn run(data: &[u8], warm: &[u32], reads: &[u32]) -> (Vec<Got>, Seen) {
-    let mut doc = XrefDocument::parse(data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(data, &Limits::default(), crate::nd()).expect("opens");
     if !warm.is_empty() {
         doc.begin(WARM).unwrap();
         for n in warm {
@@ -125,7 +125,7 @@ fn a_length_inside_a_string_reads_the_same_in_every_order_and_on_every_replica()
 #[test]
 fn objects_only_different_jobs_read_are_not_checked_against_each_other() {
     let (data, seven, nine) = fixture();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(WARM).unwrap();
     doc.resolve(obj(9)).unwrap();
     doc.end();
@@ -149,7 +149,7 @@ fn objects_only_different_jobs_read_are_not_checked_against_each_other() {
 #[test]
 fn a_failed_outer_read_restores_the_tally_and_keeps_its_charges() {
     let (data, _, nine) = fixture();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(JOB).unwrap();
     doc.resolve(obj(7)).unwrap();
     let mut before = seen(&doc);
@@ -185,7 +185,7 @@ fn a_failed_outer_read_restores_the_tally_and_keeps_its_charges() {
 fn an_offset_inside_a_checked_span_is_refused_before_its_parse() {
     let (data, seven, _) = fixture();
     for warm in [&[][..], &[7]] {
-        let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
         if !warm.is_empty() {
             doc.begin(WARM).unwrap();
             doc.resolve(obj(7)).unwrap();
@@ -208,7 +208,7 @@ fn an_offset_inside_a_checked_span_is_refused_before_its_parse() {
 #[test]
 fn the_rebuild_decision_empties_the_tallys_spans() {
     let (data, seven, _) = fixture();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(JOB).unwrap();
     doc.resolve(obj(9)).unwrap();
     assert_eq!(doc.resolve(obj(7)).map(|_| ()), Err(overlap(seven)));
@@ -226,7 +226,7 @@ fn the_rebuild_decision_empties_the_tallys_spans() {
 #[test]
 fn the_check_takes_back_what_it_added_at_the_first_overlap() {
     let (data, _, _) = fixture();
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     let (at, end) = doc
         .state
         .sections()
@@ -299,7 +299,7 @@ fn the_check_takes_back_what_it_added_at_the_first_overlap() {
 #[test]
 fn a_read_inside_a_production_checks_no_span() {
     let (data, seven, _) = fixture();
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.resolve(obj(9)).unwrap();
     let before = doc.state.spans().clone();
     let budget = doc.state.budget();
@@ -329,7 +329,7 @@ fn an_offset_inside_a_section_is_refused_before_its_parse() {
     data.extend(trailer.as_bytes());
     data.extend(format!("2 0 obj 3 endobj) >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
     assert!(data[two..].starts_with(b"2 0 obj"));
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     for job in [WARM, JOB] {
         doc.begin(job).unwrap();
         let before = seen(&doc);
