@@ -1,0 +1,70 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -581,11 +581,14 @@
+     if: always() && needs.classify.outputs.records_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
++    outputs:
++      own_test_drop: ${{ steps.drop-record.outputs.own_used }}
+     permissions:
+       contents: read
+       actions: write   # read baselines; delete the exam results artifact after grading
+       issues: read     # count open sev:* issues for the ADR 0009 gates (nightly); read /allow-test-drop comments
+       pull-requests: read  # find the PRs merged since the baseline (test_drop.py)
++      checks: read     # read a merged PR's used-drop record on its judge-verdict check run (test_drop.py)
+     steps:
+       - name: All upstream jobs must have succeeded (skipped/cancelled = fail; macOS only nightly)
+         env:
+@@ -648,8 +651,9 @@
+             echo "status=missing" >> "$GITHUB_OUTPUT"
+           fi
+           gh run download "$latest" -R "$GITHUB_REPOSITORY" -n gates-report -D prev-gates || true
+-      # The owner's /allow-test-drop N (test_drop.py): on this PR, and on every PR merged into main
+-      # since the baseline's commit. Errors count as no approval; the ratchet then applies in full.
++      # The owner's /allow-test-drop N (test_drop.py): this PR's in full, and each PR merged into
++      # main since the baseline's commit credited at most the drop its own PR run used (its
++      # judge-verdict record, #1362). Errors count as no approval; the ratchet then applies in full.
+       - name: Owner-approved test-count drops
+         env:
+           GH_TOKEN: ${{ github.token }}
+@@ -673,6 +677,23 @@
+             --journeys pr/specs/journeys --base-journeys judge/specs/journeys \
+             --e2e e2e/e2e-linux/e2e.json e2e/e2e-macos/e2e.json \
+             --junit results/smoke/junit.xml "${drop[@]}" --out report
++      # #1362: the part of the approved drop charged to this PR's own /allow-test-drop (after the
++      # merged PRs' credit), from the verdict's own report.json, handed to judge-verdict, which
++      # records it on its check run for test_drop.py to read once this PR has merged. A judge
++      # copy that writes no test_drop (main's, on the PR that applies #1362) records 0.
++      - name: This PR's used test-count drop (pull_request)
++        id: drop-record
++        if: github.event_name == 'pull_request'
++        run: |
++          python3 -I - <<'REC'
++          import json, os, sys
++          report = json.load(open("report/report.json"))
++          v = report["test_drop"].get("own_used") if "test_drop" in report else 0
++          if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 9999999):
++              sys.exit(f"report.json test_drop.own_used is {v!r}, want an int from 0 to 9999999")
++          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
++              f.write(f"own_used={v}\n")
++          REC
+       - if: always()
+         run: cat report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+       - name: Download exam results (nightly)
+@@ -782,6 +803,16 @@
+               sys.exit(0)
+           sys.exit("judge-verdict: no full verdict success and not records only")
+           GATE
++      # #1362: the drop this PR's own /allow-test-drop paid for, as exactly one notice on this
++      # check run, which test_drop.py reads once the PR has merged. A job annotates only its own
++      # check run, and no job of ci.yml may write check runs; this step prints only that line.
++      - name: Record this PR's used test-count drop (pull_request)
++        if: github.event_name == 'pull_request' && needs.verdict.result == 'success'
++        env:
++          OWN_USED: ${{ needs.verdict.outputs.own_test_drop }}
++        run: |
++          [[ "$OWN_USED" =~ ^[0-9]{1,7}$ ]] || { echo "verdict output own_test_drop is not 1 to 7 digits"; exit 1; }
++          echo "::notice title=jpdf-test-drop::own-used=$OWN_USED"
+ 
+   # ---------------------------------------------------------------- deploy the web app + dashboard
+   pages:
