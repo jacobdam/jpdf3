@@ -4,11 +4,11 @@
    header (`prefix` rows): every one of the 256 byte values as one byte there, then every
    sequence of 0 to 3 bytes over the classes that sweep finds (`CLASSES`).
 2. A cross-reference stream whose `/Length` is an indirect reference (`length` rows), at each
-   of the three offset kinds: the shapes of `LENGTHS`.
+   of the three offset kinds: the shapes of `LENGTHS`, with direct ones to compare.
 
-Each file has a catalog (1), a page tree (2), the page (3, `/MediaBox [0 0 11 11]`), a second
-definition of object 3 later in the file that no section lists (`/MediaBox [0 0 99 99]`),
-object 4 (the length object of part 2) and the cross-reference stream (5), whose records list
+Each file has, in this order, a catalog (1), a page tree (2), the page (3, `/MediaBox [0 0 11
+11]`), object 4 (the length object of part 2), a second definition of object 3 that no section
+lists (`/MediaBox [0 0 99 99]`) and the cross-reference stream (5), whose records list
 objects 4, 5, 0, 1, 2 and 3 in that order (`/Index [4 2 0 4]`), so the page's record is the
 last 6 bytes of the data. An engine that reads the stream section reads the page as 11 wide; a
 repair (a scan for `N G obj`, the last definition kept) reads it as 99. Each engine's cell is
@@ -37,19 +37,20 @@ import sys
 KINDS = ["startxref", "prev", "xrefstm"]
 
 # One byte of each class the 256-value sweep finds (point 2: the values qpdf and mutool read
-# alike at all three kinds): the six Table 1 white-space bytes (each its own, as the rule skips
-# them and ends a comment at CR or LF); VT, `+` and `1` to `9` (qpdf reads the section, mutool
-# repairs: VT and `1`); `0` (all read it: `05` is the integer 5); `%` (the rule's comment);
-# every other byte (`a`).
+# alike at all three kinds): the six Table 1 white-space bytes (each its own, as a comment
+# ends at CR or LF); VT, `+` and `1` to `9` (qpdf reads the section, mutool repairs; VT and `1`
+# stand for them); `0` (all read it: `05` is the integer 5); `%` (a comment, split from the
+# rest); every other byte (`a`), where both repair.
 CLASSES = [0x00, 0x09, 0x0A, 0x0C, 0x0D, 0x20, 0x0B, 0x31, 0x30, 0x25, 0x61]
 LEAD = 8  # the sequences again after eight spaces: the rule's skip is unbounded
 
 DATA_LEN = 36  # six records of /W [1 4 1]
 
-# Part 2: `/Length` and object 4. `None` for object 4's body means no object 4 at all.
+# Part 2: the `/Length` value (`None`: no `/Length` key) and object 4's body (`free`: the
+# right length in the file, a free record in the stream).
 LENGTHS = [
     ("direct", "%d" % DATA_LEN, "0"),
-    # Direct lengths no engine can use, to compare the indirect ones with.
+    # Direct lengths that don't span the data, to compare the indirect ones with.
     ("absent", None, "0"),
     ("direct-short", "%d" % (DATA_LEN - 1), "0"),
     ("direct-name", "/L", "0"),

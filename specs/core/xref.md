@@ -16,17 +16,35 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
 1. **What is a stream section.** At a `startxref` or `/Prev` offset, an integer, then `G obj`,
    then a dictionary whose `/Type` (read by `Dict::get`, P22) is the name `XRef`. Anything else
    there is `Malformed("expected 'xref'")` at the offset, as before (#78); bytes that fail to
-   lex or parse in this look-ahead are that answer too, and a limit met in it is the limit. An
-   offset at white space or a comment before a stream's `N G obj` is `Unsupported("cross-reference
-   stream offset before its object")`: `OffsetBeforeToken` has no engine table for streams yet
-   (#1027), and every stream section was refused before #575 (this one as `Malformed("expected
-   'xref'")`, which, unlike `Unsupported`, becomes a rebuild cause with #577).
+   lex or parse in this look-ahead are that answer too, and a limit met in it is the limit.
+   **An offset before the header** (#1027, P14; engine table
+   crates/jpdf-syntax/tests/engines/xref_stream_offsets.tsv, 9,552 `prefix` rows: the 256 byte values
+   and every sequence of 0 to 3 bytes over 11 classes, with and without eight leading spaces,
+   at a `startxref`, `/Prev` and `/XRefStm` offset). Table 1 white space (NUL, HT, LF, FF, CR,
+   SP), any run of it, between the offset and the header is stepped over, as qpdf 12.4.2,
+   mutool 1.28.6 and pdfinfo 26.11.0 all do at the three offset kinds, and noted
+   (`OffsetBeforeToken`; the section's start is the header's first byte, which a `/Prev 0` is
+   compared by). A comment there, alone or after white space, is
+   `Malformed("comment before a cross-reference stream's object")` at the offset (`BadSection`;
+   at `/XRefStm`, `XRefStmIgnored`): mutool repairs the file and qpdf steps over the comment,
+   so there is no consensus (ADR 0025 point 3), unlike before a table's `xref`, where they
+   agree. Every other byte there (VT, a delimiter, a regular byte) is where the engines repair
+   or split and the reader finds no section, as before. Bytes that lex into one integer with
+   the header's number (`05`, `+5`, `15`) are not before the header: they are its number,
+   which the reader compares with nothing; the engines agree only on leading zeros (#1499).
 2. **The body.** After the dictionary, the keyword `stream` (else `Malformed("cross-reference
    stream without data")`), then the body read as every stream's is (specs/core/streams.md:
    end-of-line after `stream`, a usable `/Length` followed by `endstream`, else the first
    `endstream`). §7.5.8.2 makes every value of this dictionary direct; a `/Length` that is a
-   reference is not resolved and is `Unsupported("indirect /Length of a cross-reference
-   stream")` until #1027 measures how the engines read it.
+   reference is never resolved (#1027, the same table's `length` rows: a reference to the
+   right length, one short, one over, past the end, 0, -1, a real, a name, null, another
+   reference, a free object, a missing object, a wrong generation, the stream itself). At a
+   `startxref` or `/Prev` offset it reads exactly as no `/Length` (`StreamLengthRecovered`),
+   as all three engines read every one of those shapes (each warns). At an `/XRefStm` offset
+   qpdf fails to recover the data and reconstructs the file while mutool and pdfinfo read the
+   stream, so it is `Unsupported("indirect /Length of a cross-reference stream")` there
+   (`XRefStmIgnored`); qpdf splits the same way on a missing or non-integer direct `/Length`
+   at `/XRefStm`, which the reader still reads (#1500).
 3. **The filter.** `/Filter` absent, null or `[]`: the data is read as it is. Anything else is
    `Unsupported("filtered cross-reference streams")` (exit 3) until #1024 decodes the data
    through the filter pipeline (jpdf-filters, FlateDecode with its predictor the common case).
@@ -111,7 +129,7 @@ The engines, probed with hand-built unfiltered files (qpdf 12.4.2, mutool 1.28.6
 | H1: object 4 only in the stream | the stream's | the stream's | the stream's | the stream's |
 | H2: object 4 free in the table (`f`, generation 0 or 65535), in use in the stream | null | null | rebuilds, reads another definition | null |
 | H3: object 4 in use in both, at different offsets | the table's | the table's | the table's | the table's |
-| H1 with `/XRefStm` one byte early (at the newline before the header) | the stream's | the stream's | the stream's | null, `XRefStmIgnored` (refused until #1027 measures the neighbours) |
+| H1 with `/XRefStm` one byte early (at the newline before the header) | the stream's | the stream's | the stream's | the stream's, `OffsetBeforeToken` (#1027; item 1 has the neighbours) |
 
 The stream's dictionary is not a trailer: its `/Prev`, `/Root` and other entries are not read.
 Once read, it counts as a section against `max_xref_sections` (an ignored one counts nothing)
@@ -289,7 +307,9 @@ Constant work per record, no copy of the data. Not measured separately: the corp
 it once #1024 makes real files reach it.
 
 ## Tests
-crates/jpdf-syntax/src/xref_stream_tests.rs (one test per set above), the updated look-ahead
+crates/jpdf-syntax/src/xref_stream_tests.rs (one test per set above),
+crates/jpdf-syntax/tests/xref_stream_offsets.rs (items 1 and 2's offsets and indirect lengths
+against the engine table, every row, and `measured_stream_readings`), the updated look-ahead
 tests in crates/jpdf-syntax/src/xref.rs, `the_xref_stream_read_propagates_a_refusal` in
 crates/jpdf-syntax/src/mem_tests.rs, crates/jpdf-engine/tests/open.rs
 (`startxref_at_a_non_xref_object_is_malformed`, `hybrid_file_is_read_through_its_table`) and

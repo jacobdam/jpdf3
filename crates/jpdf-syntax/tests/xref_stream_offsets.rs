@@ -8,11 +8,11 @@
 //! - `prefix` rows: where qpdf and mutool both read the page through the section, the reader
 //!   does too, noting `OffsetBeforeToken` when the offset is before the header's first byte;
 //!   everywhere else it doesn't (a rebuild at `startxref` and `/Prev`, `XRefStmIgnored` at
-//!   `/XRefStm`), but for the rows of [`header_number`] (#OBJNUM);
+//!   `/XRefStm`), but for the rows of [`header_number`] (#1499);
 //! - `length` rows: an indirect `/Length` reads exactly as no `/Length` (the `absent` row of
 //!   its kind) where qpdf and mutool agree, and is `Unsupported` (so `XRefStmIgnored`) at
 //!   `/XRefStm`, where they don't. The direct rows are controls; those the engines split on
-//!   are [`DIRECT_LENGTH_SPLITS`] (#LENSPLIT).
+//!   are [`DIRECT_LENGTH_SPLITS`] (#1500).
 //!
 //! The row counts and the agreed counts are pinned, so a truncated table fails.
 
@@ -55,7 +55,7 @@ fn length(name: &str) -> Option<(Option<String>, String)> {
 
 /// Direct-length controls the engines split on (qpdf repairs, mutool reads the stream) that the
 /// reader still reads through the section, recovering the length: `<kind>:<length>`. Filed as
-/// #LENSPLIT; not #1027's readings. (`direct-short`, which they split on at every kind, the
+/// #1500; not #1027's readings. (`direct-short`, which they split on at every kind, the
 /// reader doesn't read through: a rebuild, or `XRefStmIgnored`.)
 const DIRECT_LENGTH_SPLITS: &str = "xrefstm:absent xrefstm:direct-name";
 
@@ -63,7 +63,7 @@ const DIRECT_LENGTH_SPLITS: &str = "xrefstm:absent xrefstm:direct-name";
 /// another integer than 5 (`+5`, `15`, `-5`: a sign or a nonzero digit before the `5`; leading
 /// zeros keep it 5). mutool repairs every such file and qpdf reads some through the section;
 /// the reader reads them all through it, as it doesn't compare the number with anything.
-/// Filed as #OBJNUM; not #1027's reading.
+/// Filed as #1499; not #1027's reading.
 fn header_number(prefix: &[u8]) -> bool {
     let skipped = prefix.iter().take_while(|b| b"\0\t\n\x0c\r ".contains(b));
     let rest = prefix.get(skipped.count()..).unwrap_or_default();
