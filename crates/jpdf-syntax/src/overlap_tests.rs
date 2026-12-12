@@ -16,9 +16,9 @@ const JOB: Operation = Operation::new(3);
 
 /// The R1.1 and R2.2 cases of PR #1069. Object 1 is the catalog; 2 is a stream `S` whose
 /// `/Length` is `7 0 R` (12) and whose data holds an early `endstream`, so only the length
-/// read gives its 12 bytes (a recovered length gives 3); 9 is an array holding a name with an invalid escape (a kind noted) and
-/// a string, and 7's entry points inside that string, at `7 0 obj 3 endobj`. Objects 3 to 6 and
-/// 8 are free. The offsets of 7 and 9.
+/// read gives its 12 bytes (a recovered length gives 3); 9 is an array holding a name with an
+/// invalid escape (a kind noted) and a string, and 7's entry points inside that string, at
+/// `7 0 obj 12 endobj`. Objects 3 to 6 and 8 are free. The offsets of 7 and 9.
 fn fixture() -> (Vec<u8>, usize, usize) {
     let mut out = b"%PDF-1.7\n".to_vec();
     let one = out.len();
@@ -72,8 +72,8 @@ fn run(data: &[u8], warm: &[u32], reads: &[u32]) -> (Vec<Got>, Seen) {
     (got, seen(&doc))
 }
 
-/// S alone, and 9 then S, read S with its length 12 and keep no missed entry: the length's read appends no span event and
-/// no production checks one, so 7 lying inside 9 changes nothing for S. 9, then S, then 7 is
+/// S alone, and 9 then S, read S with its length 12 and keep no missed entry: the length's read
+/// appends no span event and no production checks one, so 7 lying inside 9 changes nothing for S. 9, then S, then 7 is
 /// the overlap at 7's offset. Each gives the same results and tally on a fresh replica and on
 /// warm ones (an earlier job read S and 9, or 7 and S, so S, 9 and 7's values are cached).
 #[test]

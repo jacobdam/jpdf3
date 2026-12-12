@@ -147,15 +147,15 @@ charges the work of its miss, and a job checks overlap against its own reads onl
    inside the previous one's string rebuilds after reading each byte about three times,
    `objects_nested_in_strings_are_rejected_as_overlapping`; each compressed object of an object
    stream hidden in a string lexes nothing,
-   `an_object_stream_inside_a_checked_span_is_refused_before_its_read`). Both checks read only the tally
-   and what `open` fixed, outside every production, so a job's result is the same on every
+   `an_object_stream_inside_a_checked_span_is_refused_before_its_read`). Both checks read only
+   the tally and what `open` fixed, outside every production, so a job's result is the same on every
    replica and after any earlier job: objects only different jobs read are not checked against
    each other, and a production's `Malformed`, which a production may catch (an indirect
    `/Length` read as unusable), comes from the bytes alone (ADR 0046 point 4). Changes from
    before #1240: an indirect `/Length` inside a span the job read is usable (it appends no
    span; ADR 0046's Consequences say such a stream is `Malformed`, but its Verification's R1.1
-   row, which this follows, reads the stream with its length: R1.4 of PR #1477); a compressed `/Length`'s object stream is not checked (the interim exception of
-   #1239, `a_length_read_checks_no_span`); an object a later job reads inside one an earlier
+   row, which this follows, reads the stream with its length: R1.4 of PR #1477); a compressed
+   `/Length`'s object stream is not checked (the interim exception of #1239, `a_length_read_checks_no_span`); an object a later job reads inside one an earlier
    job read is no overlap; and an object rejected by the check after its production stays
    cached, unadmitted (`object_rejected_for_overlap_stays_cached_unadmitted`).
 6. `XrefDocument::retained_bytes()` reports the cache's costs (objects and tables) and the
@@ -258,8 +258,8 @@ with the limit error its production would give.
     keeps what it added at an overlap, re-adds a span at a start already there, ignores the
     sections or sets the missed entry for a span that only covers a later start
     (`the_check_takes_back_what_it_added_at_the_first_overlap`); the pre-check without the
-    sections (`an_offset_inside_a_section_is_refused_before_its_parse`); the pre-check without compressed
-    objects (`an_object_stream_inside_a_checked_span_is_refused_before_its_read`); a check that
+    sections (`an_offset_inside_a_section_is_refused_before_its_parse`); the pre-check without
+    compressed objects (`an_object_stream_inside_a_checked_span_is_refused_before_its_read`); a check that
     adds a span at a section's start (`the_check_takes_back_what_it_added_at_the_first_overlap`,
     S1.4 of PR #1477); either check without
     the missed entry; a rebuild that keeps the spans
