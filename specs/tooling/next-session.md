@@ -342,12 +342,14 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        open route issue (that route's work). A PR route is picked only when step 3's
        failing-own-PR test (step 3's first term, one function both steps call, so the two can't
        drift) would pick it, and no item the terms below would pick sits on the PR's number or
-       on the route issue it links. A PR route that the test doesn't pick (green, held, on an
+       on a route issue it links (*Links*). A PR route that the test doesn't pick (green, held, on an
        `owner/` branch, `needs-design`, a skip label on it or on its linked issue) keeps its
        items routed, so nothing picks them, as a waiting route issue does. Route issues and PR
        routes together, lowest number first → `worker owner-routed #<n>` for a PR; Load: step
        3's list for the PR (`gh pr view <n> --comments`, `gh pr checks <n>`, its linked
-       issue's `gh issue view`), then each item its lines route. A PR that names an item any
+       issue's `gh issue view`), then each item its lines route, then for each route issue it
+       links, `gh issue view` of that issue (once: none when it is the linked issue) and its
+       items not listed yet (#686 R1.6, #906). A PR that names an item any
        other way (not on such a line) keeps the in-flight tests of the two terms below;
      - *unrouted owner issues* (#694: no pick of their own any more; the owner feed term below
        lists them): an owner issue (a feed line of kind `issue` with `is_pr` false; an owner PR is the
@@ -425,10 +427,10 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        `owner-done`). The pick's *item* is
        `#N` or `<url>`; its *state* is FNV-1a 64 (16 lowercase hex digits) of a text that lists
        the item, then the labels (sorted) of each of its subjects (step 1's parked term: `N`,
-       or for a URL its number, and the issue an agent PR with that number links, which for a
+       or for a URL its number, and the *Linked issue* of an agent PR with that number, which for a
        PR route `#N` is the issue it closes, #689; `-` for one
        `issues.json` doesn't list), then, for each agent PR in `prs.json` of any state that is
-       a subject, links one, or (for a URL) names the URL in its body, the PR's number and the
+       a subject, whose *Linked issue* is one, or (for a URL) names the URL in its body, the PR's number and the
        FNV-1a 64 of its whole parsed object but `mergeable`, which GitHub recomputes lazily
        after main moves (state, draft, auto-merge, labels, body, title, check rollup; `title` joined
        the object with ADR 0028, so each such state changed once then, and a title edit is a
@@ -1810,12 +1812,15 @@ of inputs where no step before 11 applies (→ `planner`):
   with its own line for that item that also links #52, the item loaded once (#686 R2.1).
   `links_every_closes_line` (*Links*, #906): PR #340 whose second line is `Closes #<n>`, after
   `Closes #9`, links #<n> in each test that reads *Links*: route issue #52 (green, no pick;
-  failing, picked as the route), closed owner issue #173 and open owner issue #250 (no owner
+  failing, picked as the route, its Load list `gh issue view 9`, `gh issue view 52`, then #52's
+  item; a fresh unrouted owner comment on #52 sits on it and suspends it, so the owner feed is
+  picked at once, while one on #53 leaves the PR its pick), closed owner issue #173 and open owner issue #250 (no owner
   feed pick), ready issue #701 (no pick), and in-progress issue #312 in the status (`(PR
   #340)`); near misses for each of the four picks: the line as `closes #<n>`, the number with a
   `0` added, the PR closed (each picks the issue as if no PR linked it), and for the status the
-  line as `closes #312` (`no open agent PR closes it`). Each of the six calls reverted to
-  the first line alone fails it. The unit test `closes_link` reads every line in order and
+  line as `closes #312` (`no open agent PR closes it`). Each of the six `links` calls, and each of
+  the PR route's three readings of its route issues (the sits-on test, the suspend term, the
+  Load list), reverted to the first line alone fails it. The unit test `closes_link` reads every line in order and
   skips a quoted or lowercase one.
   `step1_routed_design_pr_in_its_window`: a failing design PR in its window, not a draft, its
   issue with the window's `owner-todo` (picked as the route), and as a draft (no pick).

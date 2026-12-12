@@ -2040,8 +2040,7 @@ fn review_round_1_near_misses() {
         pick(&[both.clone(), two("Closes #<issue>\nCloses #250")]),
         format!("owner-feed {ISSUES}251")
     );
-    let p = pick(&[both, two("Closes #250\nCloses #251")]);
-    assert!(!p.starts_with("owner-feed"), "{p}");
+    assert_eq!(pick(&[both, two("Closes #250\nCloses #251")]), "planner");
     // R2.2: a non-boolean is_pr is exit 1.
     for v in ["\"false\"", "null", "0"] {
         let line = format!(r#"{{"kind":"issue","number":270,"is_pr":{v}}}"#);
@@ -8789,8 +8788,9 @@ fn step1_route_issue_prs() {
 }
 
 /// #906: an issue a later `Closes #N` line of an open agent PR names is linked by it, in each
-/// link test (a route issue, a closed owner issue, a ready issue); near misses: the line in
-/// lowercase, a longer number, the PR closed.
+/// link test (a route issue, its brief and an item sitting on it; a closed and an open owner
+/// issue; a ready issue; the status's in-progress line); near misses: the line in lowercase, a
+/// longer number, the PR closed.
 #[test]
 fn links_every_closes_line() {
     let second = |n: u64, state: &str, line: &str, rollup: &str| {
@@ -8820,11 +8820,38 @@ fn links_every_closes_line() {
         pick(&c)
     };
     assert_eq!(with_route(second(52, "OPEN", "Closes #", GREEN)), "planner");
-    // Failing, it is the route's PR, picked as the route.
+    // Failing, it is the route's PR, picked as the route; its brief loads the route issue and
+    // its item after the PR's own list (R1.1, R1.3).
     assert_eq!(
         with_route(second(52, "OPEN", "Closes #", "[]")),
         "worker owner-routed #340"
     );
+    let mut c = route().to_vec();
+    c.push(second(52, "OPEN", "Closes #", "[]"));
+    let out = brief(&c);
+    assert!(
+        out.contains(&format!(
+            "- gh pr view 340 --comments\n- gh pr checks 340\n- gh issue view 9 --comments\n- gh issue view 52 --comments\n- {ROUTED}\n"
+        )),
+        "{out}"
+    );
+    // An unrouted owner comment on route #52 sits on it: the owner feed goes first, at once
+    // though the comment is fresh (it suspends the route, R1.2).
+    let on52 = format!("{ISSUES}52#issuecomment-77");
+    let sitting = |on: &str| {
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", ROUTED, FLOOR),
+                feed_comment("comment", on, &ago(0)),
+            ]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+            second(52, "OPEN", "Closes #", "[]"),
+        ])
+    };
+    assert_eq!(sitting(&on52), format!("owner-feed {on52}"));
+    // Near miss: a comment on #53 sits on neither, so the route PR is picked.
+    let on53 = format!("{ISSUES}53#issuecomment-77");
+    assert_eq!(sitting(&on53), "worker owner-routed #340");
     for (state, l, n) in [
         ("OPEN", "closes #", 52),
         ("OPEN", "Closes #", 520),
@@ -8836,7 +8863,7 @@ fn links_every_closes_line() {
             "{state} {l}{n}"
         );
     }
-    // A closed owner issue owing its done:: waits while a PR's second line links it.
+    // A closed owner issue owing its done: waits while a PR's second line links it.
     let closed = set(
         "owner-closed.json",
         format!(
@@ -8845,8 +8872,10 @@ fn links_every_closes_line() {
         ),
     );
     let feed173 = format!("owner-feed {ISSUES}173");
-    let p = pick(&[closed.clone(), second(173, "OPEN", "Closes #", GREEN)]);
-    assert!(!p.starts_with("owner-feed"), "{p}");
+    assert_eq!(
+        pick(&[closed.clone(), second(173, "OPEN", "Closes #", GREEN)]),
+        "planner"
+    );
     for (state, l, n) in [
         ("OPEN", "closes #", 173),
         ("OPEN", "Closes #", 1730),
@@ -8886,8 +8915,10 @@ fn links_every_closes_line() {
             pr,
         ])
     };
-    let p = owner_issue(second(250, "OPEN", "Closes #", GREEN));
-    assert!(!p.starts_with("owner-feed"), "{p}");
+    assert_eq!(
+        owner_issue(second(250, "OPEN", "Closes #", GREEN)),
+        "planner"
+    );
     for (state, l, n) in [
         ("OPEN", "closes #", 250),
         ("OPEN", "Closes #", 2500),

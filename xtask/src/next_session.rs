@@ -1961,12 +1961,17 @@ fn step1(
         .filter(|p| own_pr_due(p, issues))
         .find(|p| !sits(p.number) && !route_issues(p).into_iter().any(sits))
         .map(|p| {
-            // The PR's own list, then each item it carries: its own lines' and, when it links
-            // a route issue, that route's (#686 R1.6).
+            // The PR's own list, then each item it carries: its own lines' and, for each route
+            // issue it links, that route's (#686 R1.6), after the route issue itself when a
+            // later `Closes` line names it (#906 R1.3: `own_pr_load` views the first only).
             let mut load = own_pr_load(p);
             load.extend(pr_items(p).into_iter().map(str::to_owned));
             let linked_routes = route_issues(p);
             for r in routes.iter().filter(|r| linked_routes.contains(&r.number)) {
+                let view = view_issue(r.number);
+                if !load.contains(&view) {
+                    load.push(view);
+                }
                 load.extend(r.items.iter().filter(|u| !load.contains(u)).cloned().collect::<Vec<_>>());
             }
             load.extend(pr_type_files(p, issues));
