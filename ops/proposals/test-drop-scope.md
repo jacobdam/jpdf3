@@ -179,7 +179,12 @@ plan):
 2. `python3 ops/judge/selftest.py`: its `test drop:` cases pass unchanged (run here on a copy
    of `ops/judge/` with the two scripts replaced: 20 of 20; the image cases need numpy, which
    CI's selftest job has).
-3. After the apply, on the next PR with `/allow-test-drop`: its `judge-verdict` check run shows
+3. The existing protected tests on the changed files still pass: `cargo xtask protected-tests
+   --copy .github/workflows/ci.yml=<copy> --copy ops/judge/verdict.py=<copy> --copy
+   .github/workflows/owner-commands.yml=<copy>` with the proposed copies ran all twenty macOS
+   entries ok (`ci-records-fast-path`, `ci-test-shards`, `m1-decrypt-probe` and
+   `hold-automerge` among them), exit 0. No entry fails on purpose.
+4. After the apply, on the next PR with `/allow-test-drop`: its `judge-verdict` check run shows
    one `jpdf-test-drop` notice `own-used=<drop>`, and after it merges, the next main run's
    summary notes `credited <drop>`.
 
