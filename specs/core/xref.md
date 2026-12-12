@@ -61,8 +61,9 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    `Malformed` of items 4 to 6: a byte past the last record, which the engines read past, but
    also a bad `/W`, `/Index` or entry, or short data) stays
    `Unsupported("indirect /Length of a cross-reference stream")` as before #1027, where the
-   same stream with no `/Length` is `Malformed` and rebuilt: unmeasured, it is refused, never
-   rebuilt to what may be another definition (S1.3, R3.1 of PR #1498; #1501 measures the
+   same stream with no `/Length` is `Malformed`, which the chain's recovery rules handle
+   (specs/core/rebuild.md, the guard for a selected `/Encrypt` included): unmeasured, it is
+   refused, never a cause to rebuild to what may be another definition (S1.3, R3.1 of PR #1498; #1501 measures the
    bytes past the records). At an `/XRefStm` offset
    qpdf fails to recover the data and reconstructs the file while mutool and pdfinfo read the
    stream, so it is `Unsupported("indirect /Length of a cross-reference stream")` there
