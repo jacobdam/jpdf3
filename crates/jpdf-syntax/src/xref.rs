@@ -481,7 +481,7 @@ impl XrefDocument {
         let mut total_entries: usize = 0;
         // Offsets of the `/XRefStm` values tried so far, each with what it gave: each offset is
         // tried once, and each stream read counts as a section against `max_xref_sections`,
-        // with the `/Prev` chain's, until a `/Prev` reaches it (`Tried::Read`).
+        // with the `/Prev` chain's, until its own trailer's `/Prev` reaches it (`Tried::Read`).
         let mut stm_tried: HashMap<usize, Tried> = HashMap::new();
         let mut stm_read: usize = 0;
         // Set once the newest trailer has made the document unencrypted, to the tolerance kind
@@ -514,10 +514,11 @@ impl XrefDocument {
                 *cause = RebuildCause::PrevLoop;
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
             }
-            // A `/Prev` to a stream an `/XRefStm` read (#1028) reaches that section: it is
-            // read from what that read kept, as qpdf and mutool read it, its dictionary a
-            // trailer (tests/engines/prev_xrefstm.tsv), and it moves from the `/XRefStm` count
-            // to the chain's, so it counts once and its records are not read again.
+            // A `/Prev` to the stream its own trailer's `/XRefStm` read (#1028) reaches that
+            // section: it is read from what that read kept, as qpdf and mutool read it, its
+            // dictionary a trailer (tests/engines/prev_xrefstm.tsv), and it moves from the
+            // `/XRefStm` count to the chain's, so it counts once and its records are not read
+            // again.
             let kept = match stm_tried.get_mut(&offset) {
                 Some(Tried::Read(kept)) => kept.take(),
                 _ => None,
@@ -622,7 +623,16 @@ impl XrefDocument {
                                 &mut entries,
                                 &mut total_entries,
                             )? {
-                                Some(section) => Tried::Read(Some(section)),
+                                // Kept only when this trailer's `/Prev` names the same
+                                // offset (#1028): the next step takes it, so at most one is
+                                // held. A `/Prev` from another trailer reads it again.
+                                Some(section) => {
+                                    let next = matches!(
+                                        section_trailer.get(b"Prev"),
+                                        Some(Object::Integer(p)) if usize::try_from(*p) == Ok(at)
+                                    );
+                                    Tried::Read(next.then_some(section))
+                                }
                                 None => Tried::Ignored,
                             };
                             let read = matches!(tried, Tried::Read(_));
@@ -1929,10 +1939,10 @@ struct Source<'d, 'b> {
 
 /// Reads the cross-reference stream at a hybrid file's `/XRefStm` offset `at` (§7.5.8.4) and
 /// appends its entries, after the table's; its dictionary is not read as a trailer here, and is
-/// returned with the section, which a `/Prev` to `at` reads (#1028). Returns the section read,
-/// or `None`. A stream that can't be read (an offset that holds none, a
+/// returned with the section, which the same trailer's `/Prev` to `at` reads (#1028). Returns
+/// the section read, or `None`. A stream that can't be read (an offset that holds none, a
 /// section it overlaps, a malformed stream, a filtered one until #1024) leaves `entries`,
-/// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
+/// `spans` and the lexer's noted tolerances as they were and is `None`: the table is read
 /// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
 /// A limit, `NeedData` and `Cancelled` are returned as they are. A stream whose chunks aren't
@@ -1991,7 +2001,8 @@ fn read_xref_stm(
 enum Tried {
     /// No readable stream there (`XRefStmIgnored`).
     Ignored,
-    /// A stream read there, with its section until a `/Prev` to the offset takes it (#1028).
+    /// A stream read there, with its section when the same trailer's `/Prev` names the offset,
+    /// until that `/Prev` step takes it (#1028).
     Read(Option<Section>),
 }
 

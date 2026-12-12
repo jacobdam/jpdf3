@@ -19,8 +19,8 @@ warnings.
 
 Object bodies (the labels of the `qpdf` and `mutool` columns): 1 the catalog (`c`), 2 its page
 tree (`t`), 3 the page (`a`), 6 the second catalog (`d`), 7 its page tree (`u`), 8 its second
-page (`b`), 9 the string only P lists (`o`), 5 the stream (`x`). crates/jpdf-syntax/src/
-xref_stream_tests.rs builds the same files; the `fnv` column (FNV-1a of the file) ties the two.
+page (`b`), 9 the string only P lists (`o`), 5 the stream (`x`). crates/jpdf-syntax/tests/
+prev_xrefstm.rs builds the same files; the `fnv` column (FNV-1a of the file) ties the two.
 
 Run from the repository root, with a scratch directory outside the git tree:
     python3 -I crates/jpdf-syntax/tests/engines/prev_xrefstm.py <scratch dir> \

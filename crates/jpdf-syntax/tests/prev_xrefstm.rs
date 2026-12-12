@@ -221,6 +221,67 @@ fn jpdf_reads_a_prev_to_the_xrefstm_stream_as_qpdf_and_mutool_do() {
     }
 }
 
+const ENTRIES: SyntaxError = SyntaxError::LimitExceeded("cross-reference entries");
+const SECTIONS: SyntaxError = SyntaxError::LimitExceeded("cross-reference sections");
+
+/// Opens `data` at these two limits.
+fn open(data: &[u8], entries: usize, sections: usize) -> Result<(), SyntaxError> {
+    let limits = Limits {
+        max_xref_entries: entries,
+        max_xref_sections: sections,
+        ..Limits::default()
+    };
+    XrefDocument::parse(data, &limits).map(|_| ())
+}
+
+/// The order #1028 leaves to #1504: the newest table's `/XRefStm` reads the stream at S and its
+/// `/Prev` names an older table, whose own `/Prev` names S. The stream is kept only for its own
+/// trailer's `/Prev`, so this `/Prev` reads it again: it counts twice against both limits, as on
+/// main before #1028 (4 sections for 3 distinct ones; 8 records for 6: the newest table's 3,
+/// the stream's 2 twice, the older table's 1). The answer is the same either way.
+#[test]
+fn a_prev_from_another_trailer_reads_the_stream_again() {
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let mut offs = Vec::new();
+    for (num, body) in OBJECTS.iter().take(3) {
+        offs.extend([data.len()]);
+        data.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let s = data.len();
+    let mut recs = record(offs.get(2).copied().unwrap_or(0));
+    recs.extend(record(s));
+    data.extend(
+        format!(
+            "4 0 obj\n<< /Type /XRef /W [1 2 1] /Size 5 /Index [3 2] /Length {} >>\nstream\n",
+            recs.len()
+        )
+        .as_bytes(),
+    );
+    data.extend(&recs);
+    data.extend(b"\nendstream\nendobj\n");
+    let older = data.len();
+    data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
+    data.extend(format!("trailer\n<< /Size 5 /Root 1 0 R /Prev {s} >>\n").as_bytes());
+    let newest = data.len();
+    data.extend(b"xref\n0 3\n0000000000 65535 f\r\n");
+    for o in offs.iter().take(2) {
+        data.extend(format!("{o:010} 00000 n\r\n").as_bytes());
+    }
+    data.extend(
+        format!("trailer\n<< /Size 5 /Root 1 0 R /XRefStm {s} /Prev {older} >>\n").as_bytes(),
+    );
+    data.extend(format!("startxref\n{newest}\n%%EOF\n").as_bytes());
+    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    assert!(matches!(
+        &*doc.resolve(obj(3)).expect("the page"),
+        Object::Dict(_)
+    ));
+    assert!(doc.recovery().is_intact());
+    assert_eq!(open(&data, 8, 4), Ok(()));
+    assert_eq!(open(&data, 7, 4), Err(ENTRIES));
+    assert_eq!(open(&data, 8, 3), Err(SECTIONS));
+}
+
 /// #1028: the stream a `/Prev` and an `/XRefStm` both name counts once against
 /// `max_xref_sections`, and its records once against `max_xref_entries`: each file opens at its
 /// distinct counts (the table's 6 records, the stream's 2, and the older table's 2 when the
@@ -228,16 +289,7 @@ fn jpdf_reads_a_prev_to_the_xrefstm_stream_as_qpdf_and_mutool_do() {
 /// `both` file needed one section and the stream's 2 records more than its `prev` twin.
 #[test]
 fn the_shared_stream_counts_once() {
-    let limits = |entries, sections| Limits {
-        max_xref_entries: entries,
-        max_xref_sections: sections,
-        ..Limits::default()
-    };
-    let open = |data: &[u8], entries, sections| {
-        XrefDocument::parse(data, &limits(entries, sections)).map(|_| ())
-    };
-    let entries = SyntaxError::LimitExceeded("cross-reference entries");
-    let sections = SyntaxError::LimitExceeded("cross-reference sections");
+    let (entries, sections) = (ENTRIES, SECTIONS);
     for trailer in ["stm", "prev", "both"] {
         for dict in DICTS {
             let follows = trailer != "stm" && matches!(dict, "prev" | "both");
