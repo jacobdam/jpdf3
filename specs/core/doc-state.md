@@ -63,10 +63,11 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
    operation sets the lexing budget's counters and kinds to zero before its commit point;
    nothing else of this spec changes.
 9. **The resumable readers' continuations.** The rebuild scan's (specs/core/rebuild.md) and
-   the page tree walk's (specs/core/page-walk.md) are fields of `DocState`, each written only
-   at its reader's commit points, right before the commit, so no restore changes them and the
-   log has no entry for them. `end` (so `cancel`, and a `begin` of another operation) takes the
-   walk's out.
+   the page tree walk's (specs/core/page-walk.md) are fields of `DocState`. Each is changed
+   only at its reader's commit points, right before the commit, so no restore changes them and
+   the log has no entry for them, or taken out once the reader answers something final, with no
+   commit point (the scan in `scan`; the walk by `drop_page_walk`), after which no rerun reads
+   it. `end` (so `cancel`, and a `begin` of another operation) takes the walk's out too.
 
 ## Persistence
 None: the state lives as long as its document.

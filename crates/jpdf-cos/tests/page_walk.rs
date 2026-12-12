@@ -277,6 +277,42 @@ fn a_rerun_goes_on_from_the_continuation() -> Result<(), String> {
 }
 
 #[test]
+fn a_rerun_skips_the_first_segment() -> Result<(), String> {
+    // The catalog is not a dictionary: a walk from the start is malformed in its first segment.
+    // A continuation at kid 0 reads nothing of the first segment again, and answers.
+    let file = pdf(&[
+        b"(not a catalog)".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R >>".to_vec(),
+    ]);
+    let limits = Limits::default();
+    let mut doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    assert_eq!(
+        flat_page_tree(&doc, &limits),
+        Err(CosError::Malformed("catalog is not a dictionary")),
+        "near miss: no continuation"
+    );
+    doc.begin(Operation::new(1)).map_err(|e| e.to_string())?;
+    doc.commit_page_walk(|w| {
+        *w = Some(PageWalk {
+            root: r(1),
+            pages: r(2),
+            catalog_type: Deferred::Value(true),
+            root_type: Deferred::Value(true),
+            count: Deferred::Value(Some(1)),
+            kids: vec![r(3)],
+            next: 0,
+            seen: HashMap::new(),
+            tolerances: Tolerances::NONE,
+        });
+        Ok::<_, ()>(())
+    })
+    .map_err(|()| "commit")?;
+    assert_eq!(flat_page_tree(&doc, &limits), Ok((1, Tolerances::NONE)));
+    Ok(())
+}
+
+#[test]
 fn a_kid_finished_before_a_stop_is_still_seen() -> Result<(), String> {
     // `/Kids [4 0 R 6 0 R 4 0 R]`, 4 in chunk 1 and 6 in chunk 2 (ADR 0045, Verification).
     let file = spread(&[PAGE; 2], &[0, 1, 0], "/Count 3", &[]);
@@ -331,26 +367,14 @@ fn the_continuation_stays_only_for_a_rerun() -> Result<(), String> {
         assert_eq!(finished(&doc), None, "{name}");
         doc.end();
     }
-    // An error other than `NeedData` takes it out, at the start and in the loop.
-    for (name, file) in [
-        (
-            "in the loop",
-            spread(&[PAGE, b"42"], &[0, 1], "/Count 2", &[]),
-        ),
-        (
-            "at the start",
-            pdf(&[b"<< /Type /Catalog /Pages 1 0 R >>".to_vec()]),
-        ),
-    ] {
-        let doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
-        let walked = flat_page_tree(&doc, &limits);
-        assert!(
-            matches!(walked, Err(CosError::Malformed(_))),
-            "{name}: {walked:?}"
-        );
-        assert_eq!(finished(&doc), None, "{name}");
-    }
-    // A walk that answers takes it out too, with or without an operation.
+    // An error other than `NeedData` in the loop takes it out (one at the start comes before
+    // the first commit point, so there is none to take out).
+    let bad = spread(&[PAGE, b"42"], &[0, 1], "/Count 2", &[]);
+    let doc = XrefDocument::parse(&bad, &limits).map_err(|e| e.to_string())?;
+    let walked = flat_page_tree(&doc, &limits);
+    assert!(matches!(walked, Err(CosError::Malformed(_))), "{walked:?}");
+    assert_eq!(finished(&doc), None, "a final error");
+    // A walk that answers takes it out too, with no operation as under one.
     let doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
     assert_eq!(flat_page_tree(&doc, &limits), Ok((3, Tolerances::NONE)));
     assert_eq!(finished(&doc), None, "an answer");

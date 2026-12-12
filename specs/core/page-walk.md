@@ -52,7 +52,8 @@ keeping the reader across runs is #1470 (ADR 0045 task 11 part 2), which reuses 
    the counters as the stopped run left them: nothing restores them. No caller does this today
    (the engine drops the reader). `end`, and a `begin` of any operation but the one in
    progress, take the continuation out with or without an operation in progress (that `begin`
-   cancels first, which ends); so does clearing the caches (`EncryptedDocument::attach`, which ends the operation first).
+   cancels first, which ends); so does clearing the caches (`EncryptedDocument::attach`, which
+   ends the operation first).
 7. **Order change.** The duplicate check reads `seen` before the kid's resolve, as before, but
    the kid goes into `seen` at the kid's commit point, after its resolve, where it went in
    before the resolve. The answers are the same: an insert into a reserved map that already
@@ -102,12 +103,13 @@ Self-check before review:
   | Rule | Shown by | Near miss |
   |---|---|---|
   | a rerun goes on from the continuation | a continuation past a kid that is not a dictionary answers | the same file with no continuation is `Malformed` |
+  | a rerun skips the first segment | a continuation at kid 0 of a file whose catalog is not a dictionary answers | the same file with no continuation is `Malformed` |
   | a stop keeps the last commit point | after the first-segment stop no continuation; after the kid stop `next` = 0 | — |
   | the kids finished stay seen | `/Kids [4 6 4]`, stopped at 6, is `appears twice` | the whole walk gives the same |
   | the kinds so far are kept | an untyped first page, stopped at the second, reports `UntypedPage` | three typed pages report none |
   | the report resumes after the loop | an indirect `/Count` in a later chunk: stops at 0, 1, 2 and 3 | a direct `/Count`: stops at 0, 1 and 2 |
   | an answer takes it out | after `Ok`, none | after `NeedData`, one |
-  | a final error takes it out | `Malformed` at the start and in the loop: none | `NeedData`: one |
+  | a final error takes it out | `Malformed` in the loop: none | `NeedData`: one |
   | `end`, `cancel`, another `begin` take it out | none after each | a restore keeps it |
 
 - **Not seen by these tests:** a memory refusal at a kid's commit point (`hash_insert` into the

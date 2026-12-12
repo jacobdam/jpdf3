@@ -603,10 +603,11 @@ pub(crate) struct DocState {
     /// scan's commit points, each right before its [`Self::commit`], so no restore changes it
     /// and the undo log needs no entry for it ([`crate::scan::ScanState`]).
     scan: RefCell<Option<ScanState>>,
-    /// The page tree walk's continuation while it runs (ADR 0045 point 6): written only by
+    /// The page tree walk's continuation while it runs (ADR 0045 point 6): changed only by
     /// [`Self::commit_page_walk`], each write followed by its [`Self::commit`], so no restore
-    /// changes it and the undo log needs no entry for it; taken out when the walk answers
-    /// ([`Self::drop_page_walk`]) and when the operation ends ([`Self::end`]).
+    /// changes it and the undo log needs no entry for it (an answer takes it out that way too);
+    /// taken out with no commit point after a final error ([`Self::drop_page_walk`]), which no
+    /// rerun follows, and when the operation ends ([`Self::end`]).
     walk: RefCell<Option<PageWalk>>,
 }
 
