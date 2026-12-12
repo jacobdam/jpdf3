@@ -373,10 +373,14 @@ def controls(scratch):
 
 def controls_in(d):
     """The base file with each password (103, 103, `e`), a file whose `/U` no password matches
-    (`e` with each), and a cut file (`x`)."""
+    (`e` with each), the base file with another IV, whose object stream both passwords unlock
+    to other bytes (`x` with each, `e` with none), and a cut file (`x`)."""
     os.makedirs(d, exist_ok=True)
+    base = build("r4.U", "a")
+    assert base.count(IV) == 1
     cases = [
-        ("base.pdf", build("r4.U", "a"), {"user": "103", "owner": "103", "-": "e"}),
+        ("base.pdf", base, {"user": "103", "owner": "103", "-": "e"}),
+        ("iv.pdf", base.replace(IV, bytes([0xA5]) * 16), {"user": "x", "owner": "x", "-": "e"}),
         ("wrong.pdf", build("r4.U", "b"), {"user": "e", "owner": "e", "-": "e"}),
         ("cut.pdf", b"%PDF-1.7\n", {"user": "x", "owner": "x", "-": "x"}),
     ]

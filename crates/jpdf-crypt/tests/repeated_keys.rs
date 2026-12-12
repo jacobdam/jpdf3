@@ -55,7 +55,8 @@ const CF_RC4: &str = "<< /StdCF << /CFM /V2 /Length 16 >> >>";
 /// The object stream (object 4) holding the page tree (objects 2 and 3), encrypted with each
 /// dictionary's `a` file key by ISO 32000-2 §7.6.3.2 Algorithm 1, as the script prints them
 /// to stderr (`OBJSTM`): `r4` AES-128-CBC (`/AESV2`; its first 16 bytes are the IV), `r3` RC4
-/// with a 16-byte key, `r2` RC4 with a 5-byte key. The `fnv` column ties them to the table.
+/// with a 16-byte file key, `r2` RC4 with a 5-byte file key (each through Algorithm 1's
+/// object key: 16 and 10 bytes). The `fnv` column ties them to the table.
 const OBJSTM_R4: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a11e5b66cbcce698fd5885bf80534631527946fbe7d3ef342d7be4e0470266086cfa715a6a9c0d19590bc5bb400e98fbd9ea2eaa8781bdd521335698f9681fa898169b0fa7e2586cc4904bc5e7a23902c39a5b8dec65085c18b3f94ca4c229a2128dbf2d31e298d9899eb883bc4dc127c";
 const OBJSTM_R3: &str = "f331be8d89fcb3545a36ae3ed3276bbeec8604f713ae68c62610e0f631db6cdd37d9a42302c8e338c90855ee24020cd7f5083c4683c1a29f51c9f17204a92ddecaf7444790831dba4fcebc4e7f8bb77a22c4273236af7bb019b35d7b5a02edbd0316aff10d5678a15a1d";
 const OBJSTM_R2: &str = "921da6f7421ac3c5f8423f8ec10442d305cc6d7b71e9dc6e4371bfc50187287baec5e2fa00e452e1c6885f3b347d83c4f5c59d3d7c73ec29232952bd8f3b31cc98beb33f8e8431156ccb1fc248d7d869bb80ab47d18b4b3d5beedc202883b98e1cac8c83922b91e3bbbd";
@@ -453,6 +454,17 @@ fn every_engine_reads_a_repeated_key_as_its_last_entry() {
             assert_eq!(at("stdcf.CFM", shape, pw)[0], want, "qpdf {shape} {pw}");
         }
     }
+    // mutool shows no page of a `/StdCF` that is null or missing, alone or last: the rows of
+    // `cf.StdCF` with no entry or a null last read `x` with a password, as its `b` (RC4) does,
+    // and `ba` reads as `a`.
+    for pw in ["user", "owner"] {
+        for (shape, want) in "a:103 b:x -:x n:x an:x nn:x abn:x ba:103"
+            .split_whitespace()
+            .filter_map(|sw| sw.split_once(':'))
+        {
+            assert_eq!(at("cf.StdCF", shape, pw)[1], want, "mutool {shape} {pw}");
+        }
+    }
     // Revision 2 compares all 32 bytes of `/U`: with either password every engine opens `a` and
     // refuses `b` (its last 16 bytes changed), so `ab` is refused and `ba` opened.
     for pw in ["user", "owner"] {
@@ -568,22 +580,32 @@ const JPDF_DISTINGUISHED: &str = "\
     trailer.ID:user trailer.ID:owner trailer.Encrypt:user trailer.Encrypt:owner";
 
 /// jpdf's whole reading of the `b` files that name another supported crypt filter, and of
-/// their `ab` and `ba` repeats, with the user password: `ab` takes `b`'s filters, `ba` `a`'s
+/// their `ab` and `ba` repeats, with the user and the owner password (each unlocking as
+/// itself): `ab` takes `b`'s filters, `ba` `a`'s
 /// (`/AESV2` for both), where every engine shows `a`'s page and none `b`'s
 /// (`DISTINGUISHED`; `stdcf.CFM`, which qpdf shows with either, aside).
 #[test]
 fn jpdf_reads_the_crypt_filter_of_the_last_entry() {
-    let aes = "User streams AesV2 strings AesV2";
+    let aes = "streams AesV2 strings AesV2";
+    let mut checked = 0;
     for (k, b) in [
-        ("r4.CF", "User streams Rc4 strings Rc4"),
-        ("cf.StdCF", "User streams Rc4 strings Rc4"),
-        ("stdcf.CFM", "User streams Identity strings Identity"),
-        ("r4.StmF", "User streams Identity strings AesV2"),
+        ("r4.CF", "streams Rc4 strings Rc4"),
+        ("cf.StdCF", "streams Rc4 strings Rc4"),
+        ("stdcf.CFM", "streams Identity strings Identity"),
+        ("r4.StmF", "streams Identity strings AesV2"),
     ] {
-        for (s, want) in [("a", aes), ("b", b), ("ab", b), ("ba", aes)] {
-            assert_eq!(jpdf(&build(k, s), "user"), want, "{k} {s}");
+        for (pw, by) in [("user", "User"), ("owner", "Owner")] {
+            for (s, filters) in [("a", aes), ("b", b), ("ab", b), ("ba", aes)] {
+                assert_eq!(
+                    jpdf(&build(k, s), pw),
+                    format!("{by} {filters}"),
+                    "{k} {s} {pw}"
+                );
+                checked += 1;
+            }
         }
     }
+    assert_eq!(checked, 4 * 2 * 4);
 }
 
 #[test]

@@ -404,11 +404,14 @@ Self-check:
      last entry only on the shapes the table has (a fourth entry, another value type) still
      passes; the unit test `get_answers_the_last_entry_for_every_short_sequence` covers every
      sequence of up to three entries over two values and null.
-  5. Part 2's script (#975) reads three control files with each password before any row, in
+  5. Part 2's script (#975) reads four control files with each password before any row, in
      the same two directories: the base file (`103` with `user` and with `owner`, `e` with none),
-     the base file with a wrong `/U` (`e` with each) and a cut file (`x`), and stops if any
-     engine reads one otherwise. So `/O` and `/U` that the script computed wrong, or a reader
-     that took a refused password for an error (or the reverse), stop it.
+     the base file with a wrong `/U` (`e` with each), the base file with another AES IV (#1092:
+     both passwords unlock it and its object stream decrypts to other bytes, so `x` with each
+     and `e` with none) and a cut file (`x`), and stops if any engine reads one otherwise. So
+     `/O` and `/U` that the script computed wrong, a reader that took a refused password for an
+     error (or the reverse), or one that took an unlocked file with no readable page for a
+     refused password, stop it.
   6. Part 2's table not made by its test's files, or a "last entry" claim that holds because
      the values don't matter: as in items 2 and 3, each row's `fnv` is checked, the rows are
      exactly 18 × 12 × 3, each reading cell is `e`, `x` or page widths and the versions line
