@@ -479,8 +479,8 @@ fn definition(
 }
 
 /// Where the header `N G` before the `obj` at `at` starts: back over white space, digits,
-/// white space and digits, each run at least one byte (white space of any length, digits at most
-/// `MAX_DIGITS`), preceded by the start of the file or a byte that is neither regular nor `/`,
+/// white space and digits, each run at least one byte (white space at most `MAX_SPACE`, digits at
+/// most `MAX_DIGITS`), preceded by the start of the file or a byte that is neither regular nor `/`,
 /// and never before `floor`.
 /// Also returns how many bytes it looked at, which the caller charges. It looks at no more than
 /// `room` + 1 bytes, `room` being what the lexing budget has left: once it has, the caller's
