@@ -2042,9 +2042,9 @@ fn parse_section(
             }
         }
         not_xref => {
-            let dict = match not_xref {
-                Some(Token::Integer(_)) => xref_stream::stream_dict(&mut p)?,
-                _ => None,
+            let (header, dict) = match not_xref {
+                Some(Token::Integer(n)) => (n, xref_stream::stream_dict(&mut p)?),
+                _ => (0, None),
             };
             // Since #556 `next_token` checks the lexing budget before it returns a token or a
             // malformed error, so every byte read here was checked; this check before any answer
@@ -2075,6 +2075,7 @@ fn parse_section(
                 *seen = seen.with(Tolerance::OffsetBeforeToken);
                 start = token_at;
             }
+            let kept = entries.len();
             let end = xref_stream::read_body_and_entries(
                 &mut p,
                 offset,
@@ -2084,6 +2085,23 @@ fn parse_section(
                 entries,
                 total_entries,
             )?;
+            // Every row the engines read past white space is a stream whose own records list
+            // its header's number in use; where the number is another (`  15 0 obj` over a
+            // stream of objects 0 to 5) they split or both repair (R1.1 of PR #1498), so past
+            // white space that number must be listed. At the offset itself the number is read
+            // as before, unchecked (#1499).
+            let listed = || {
+                entries.get(kept..).is_some_and(|new| {
+                    new.iter()
+                        .any(|e| i64::from(e.num) == header && e.kind == Kind::InUse)
+                })
+            };
+            if token_at > offset && !listed() {
+                return Err(malformed(
+                    "cross-reference stream past white space without its own number",
+                    offset,
+                ));
+            }
             return Ok(Section {
                 trailer: dict,
                 end,
@@ -2301,6 +2319,58 @@ mod tests {
                 chain_only(data.as_bytes(), &l, false),
                 (Err(bad), RebuildCause::BadSection),
                 "{count}"
+            );
+        }
+    }
+
+    /// #1027 (R1.3 of PR #1498): the white space stepped over before a stream section's header
+    /// is charged to the lexing budget, one unit per byte. With a budget of exactly `n` units
+    /// (`lex_budget_factor` 1, no slack), the least that reads the section at its header, `n +
+    /// k` reads it after `k` spaces and `n + k - 1` is the budget's limit error.
+    #[test]
+    fn white_space_before_a_stream_section_is_charged() {
+        let l = Limits {
+            lex_budget_factor: 1,
+            lex_budget_slack: 0,
+            ..Limits::default()
+        };
+        let read = |spaces: usize, units: usize| {
+            let lead = " ".repeat(spaces);
+            let at = u8::try_from(spaces).unwrap_or(u8::MAX);
+            let mut data = format!("{lead}1 0 obj\n<< /Type /XRef /Size 2 /W [1 1 0] /Length 4 >>")
+                .into_bytes();
+            data.extend(b"\nstream\n\x00\x00\x01");
+            data.push(at);
+            data.extend(b"\nendstream\nendobj\n");
+            let budget = LexBudget::new(units, &l);
+            let src = Source {
+                data: data.as_slice().into(),
+                limits: &l,
+                budget: &budget,
+            };
+            let (mut entries, mut total) = (Vec::new(), 0);
+            let (mut seen, mut cause) = (Tolerances::NONE, RebuildCause::NoStartxref);
+            parse_section(
+                src,
+                0,
+                Want::Section,
+                &mut entries,
+                &mut total,
+                &mut seen,
+                &mut cause,
+            )
+            .map(|_| seen)
+        };
+        let least = (0..1000).find(|u| read(0, *u).is_ok()).unwrap_or(1000);
+        assert!(least < 1000);
+        assert_eq!(read(0, least), Ok(Tolerances::NONE));
+        let early = Tolerances::NONE.with(Tolerance::OffsetBeforeToken);
+        for k in [1, 7] {
+            assert_eq!(read(k, least + k), Ok(early), "{k}");
+            let spent = read(k, least + k - 1);
+            assert!(
+                matches!(spent, Err(SyntaxError::LimitExceeded(_))),
+                "{k}: {spent:?}"
             );
         }
     }

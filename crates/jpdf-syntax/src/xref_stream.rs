@@ -79,7 +79,8 @@ pub(crate) fn read_body_and_entries(
             Ok(stream::Length::Unusable)
         })
     };
-    let body = stream::read_body(&mut p.lexer, length)?; // Every byte lexed up to here was checked (the lexer checks before it answers); the data
+    let body = stream::read_body(&mut p.lexer, length)?;
+    // Every byte lexed up to here was checked (the lexer checks before it answers); the data
     // itself is not lexed: it is read below at constant work per entry, and every record read
     // in the document, a failed `/XRefStm`'s included, counts against `max_xref_entries`.
     p.lexer.check_budget()?;

@@ -487,7 +487,8 @@ fn a_filtered_stream_is_unsupported() {
 /// #1027 (tests/xref_stream_offsets.rs has the engines' whole neighborhood): an indirect
 /// `/Length` at a `startxref` offset is not resolved but read as no `/Length`, whatever the
 /// object says (the data's real length, 18, or one less), as qpdf, mutool and pdfinfo read it
-/// (a direct `/Length` that isn't an integer, `/L`, reads the same); and an offset at the white space before the stream's object reads the stream there, noting
+/// (a direct `/Length` that isn't an integer, `/L`, reads the same); and an offset at the
+/// white space before the stream's object reads the stream there, noting
 /// `OffsetBeforeToken`, where a comment before it holds no section (mutool repairs, qpdf
 /// reads). Both were `Unsupported` before #1027 (R1.3, R1.7 of PR #1026).
 #[test]

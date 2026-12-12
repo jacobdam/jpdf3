@@ -8,7 +8,7 @@
 //! - `prefix` rows: where qpdf and mutool both read the page through the section, the reader
 //!   does too, noting `OffsetBeforeToken` when the offset is before the header's first byte;
 //!   everywhere else it doesn't (a rebuild at `startxref` and `/Prev`, `XRefStmIgnored` at
-//!   `/XRefStm`), but for the rows of [`header_number`] (#1499);
+//!   `/XRefStm`), but for the rows of [`header_number`] (#1499), right at a header;
 //! - `length` rows: an indirect `/Length` reads exactly as no `/Length` (the `absent` row of
 //!   its kind) where qpdf and mutool agree, and is `Unsupported` (so `XRefStmIgnored`) at
 //!   `/XRefStm`, where they don't. The direct rows are controls; those the engines split on
@@ -59,18 +59,21 @@ fn length(name: &str) -> Option<(Option<String>, String)> {
 /// reader doesn't read through: a rebuild, or `XRefStmIgnored`.)
 const DIRECT_LENGTH_SPLITS: &str = "xrefstm:absent xrefstm:direct-name";
 
-/// Whether the bytes at the offset, past any white space, make the header's object number
-/// another integer than 5 (`+5`, `15`, `-5`: a sign or a nonzero digit before the `5`; leading
-/// zeros keep it 5). mutool repairs every such file and qpdf reads some through the section;
-/// the reader reads them all through it, as it doesn't compare the number with anything.
-/// Filed as #1499; not #1027's reading.
+/// Whether the offset is right at a header whose object number is another integer than 5
+/// (`+5`, `15`, `-5`, `1115`: a sign or a nonzero digit before the `5`, no white space before
+/// it; leading zeros keep it 5). mutool repairs every such file; qpdf reads some through the
+/// section (`15`, `+5`) and repairs others (`-5`, `1115`), so on some rows both repair. The
+/// reader reads them all through it, as at the offset itself it compares the number with
+/// nothing, as before #1027. Filed as #1499; not #1027's reading. Past white space the reader
+/// reads a section only if its records list the header's number (R1.1 of PR #1498), so those
+/// rows follow the table like any other.
 fn header_number(prefix: &[u8]) -> bool {
-    let skipped = prefix.iter().take_while(|b| b"\0\t\n\x0c\r ".contains(b));
-    let rest = prefix.get(skipped.count()..).unwrap_or_default();
-    !rest.is_empty()
-        && rest.iter().all(|b| b"+-0123456789".contains(b))
-        && rest.iter().skip(1).all(u8::is_ascii_digit)
-        && rest.iter().any(|b| *b != b'0')
+    let Some((first, rest)) = prefix.split_first() else {
+        return false;
+    };
+    b"+-0123456789".contains(first)
+        && rest.iter().all(u8::is_ascii_digit)
+        && prefix.iter().any(|b| *b != b'0')
 }
 
 /// One record of `/W [1 4 1]`.
@@ -279,8 +282,8 @@ fn stream_sections_read_where_both_engines_read_them() {
     // `00`, `000`). Plus 17 length rows at `startxref` and `/Prev` (all but `direct-short`)
     // and 1 at `/XRefStm` (`direct`).
     assert_eq!((agreed, before), (3 * 627 + 2 * 17 + 1, 3 * 622));
-    // Header numbers: per kind, `+`, `-` and `1` to `9` in the sweep (11); in the sequences,
-    // `a` white-space bytes then `d` zeros and ones with a one, `a + d <= 3`: 1 + (3 + 6) +
-    // (7 + 18 + 36) = 71, twice (153).
-    assert_eq!((numbers, splits), (3 * 153, 2));
+    // Header numbers at the offset: per kind, `+`, `-` and `1` to `9` in the sweep (11); in the
+    // sequences without leading spaces, the zeros and ones of 1 to 3 bytes with a one: 1 + 3 +
+    // 7 = 11 (22).
+    assert_eq!((numbers, splits), (3 * 22, 2));
 }
