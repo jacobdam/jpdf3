@@ -211,7 +211,7 @@ fn without_an_operation_need_data_puts_nothing_back() {
     let before = seen(&doc);
     let e = doc.resolve(obj(2)).expect_err("object 2 is in chunk 1");
     assert!(need(&e, &[1]), "{e:?}");
-    assert_eq!(seen(&doc).cached, 1);
+    assert!(doc.state().is_cached(obj(1)) && doc.state().is_admitted(obj(1)));
     assert_eq!(seen(&doc).spans, before.spans);
     assert!(!doc.missed_entry());
 }

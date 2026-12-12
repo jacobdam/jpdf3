@@ -944,6 +944,9 @@ pub struct CaseResult {
     pub footprint: Option<u64>,
     /// The case's baseline footprint (macOS), when the baseline has its platform and target.
     pub footprint_baseline: Option<u64>,
+    /// The first run's footprint when that run was `over_footprint` and the case ran again
+    /// (spec item 6); the other fields are the second run's.
+    pub footprint_first: Option<u64>,
     /// Kept for every status but `pass`.
     pub stderr: Option<String>,
 }
@@ -1306,9 +1309,10 @@ pub fn read_baselines(root: &Path, platform: &str, mib: u64) -> Result<Baselines
 }
 
 /// Builds each case's file at `file` (removed afterwards), checks its size, runs
-/// `exec(file, cap_mib)` once and checks the run's memory report against `base` (spec items
-/// 2–6; `host`: which OS peak is required and checked, and whether the `macos_only` cases
-/// run). `Err`: a file could not be written or missed its size, a tool failure.
+/// `exec(file, cap_mib)` once (twice when the first run is `over_footprint`, [`measure`]) and
+/// checks the run's memory report against `base` (spec items 2–6; `host`: which OS peak is
+/// required and checked, and whether the `macos_only` cases run). `Err`: a file could not be
+/// written or missed its size, a tool failure.
 pub fn run_cases(
     target: u64,
     file: &Path,
@@ -1330,48 +1334,77 @@ pub fn run_cases(
                     512 * MIB
                 ));
             }
-            let o = exec(file, case.cap_mib);
-            let report = o.as_ref().and_then(|o| parse_report(&o.stderr));
-            let footprint = match host {
-                Host::Macos => o.as_ref().and_then(|o| parse_footprint(&o.stderr)),
-                Host::Linux | Host::Other => None,
-            };
-            let peaks = base.as_ref().and_then(|b| b.get(case.id).copied());
-            let mut status = verdict(case.expect, o.as_ref());
-            if status == "pass"
-                && let Some(m) = memory_status(
-                    report.as_ref(),
-                    footprint,
-                    case.cap_mib.unwrap_or(HARD_CAP_MIB).saturating_mul(MIB),
-                    host,
-                    base.is_some(),
-                    peaks,
-                )
-            {
-                status = m;
-            }
-            Ok(CaseResult {
-                id: case.id,
-                bytes,
-                status,
-                exit: o.as_ref().and_then(|o| o.code),
-                signal: o.as_ref().and_then(|o| o.signal),
-                ms: o.as_ref().map(|o| o.took.as_millis()),
-                report,
-                baseline: peaks.map(|p| p.counted),
-                footprint,
-                footprint_baseline: peaks.and_then(|p| p.footprint),
-                stderr: (status != "pass").then(|| {
-                    o.as_ref().map_or("cannot start jpdf-cli".into(), |o| {
-                        String::from_utf8_lossy(&o.stderr).into_owned()
-                    })
-                }),
-            })
+            Ok(measure(case, bytes, host, base, &mut || {
+                exec(file, case.cap_mib)
+            }))
         });
         let _ = std::fs::remove_file(file);
         results.push(result.map_err(|e| format!("case {}: {e}", case.id))?);
     }
     Ok(results)
+}
+
+/// Runs `case` once through `exec` and judges the run (spec items 5 and 6); a run that ends
+/// `over_footprint` runs once more, and the second run is the result (#1452). `bytes`: the
+/// case's file size, reported.
+fn measure(
+    case: Case,
+    bytes: u64,
+    host: Host,
+    base: &Baselines,
+    exec: &mut dyn FnMut() -> Option<Outcome>,
+) -> CaseResult {
+    let peaks = base.as_ref().and_then(|b| b.get(case.id).copied());
+    let judge = |o: Option<&Outcome>| {
+        let report = o.and_then(|o| parse_report(&o.stderr));
+        let footprint = match host {
+            Host::Macos => o.and_then(|o| parse_footprint(&o.stderr)),
+            Host::Linux | Host::Other => None,
+        };
+        let mut status = verdict(case.expect, o);
+        if status == "pass"
+            && let Some(m) = memory_status(
+                report.as_ref(),
+                footprint,
+                case.cap_mib.unwrap_or(HARD_CAP_MIB).saturating_mul(MIB),
+                host,
+                base.is_some(),
+                peaks,
+            )
+        {
+            status = m;
+        }
+        (report, footprint, status)
+    };
+    let mut o = exec();
+    let (mut report, mut footprint, mut status) = judge(o.as_ref());
+    // A footprint over its baseline alone is measured again once (#1452): the hosted
+    // runner's footprint was once 38 % over five other runs of the same code, with the
+    // counted peak the same to the byte. The second run is the case's result.
+    let mut footprint_first = None;
+    if status == "over_footprint" {
+        footprint_first = footprint;
+        o = exec();
+        (report, footprint, status) = judge(o.as_ref());
+    }
+    CaseResult {
+        id: case.id,
+        bytes,
+        status,
+        exit: o.as_ref().and_then(|o| o.code),
+        signal: o.as_ref().and_then(|o| o.signal),
+        ms: o.as_ref().map(|o| o.took.as_millis()),
+        report,
+        baseline: peaks.map(|p| p.counted),
+        footprint,
+        footprint_baseline: peaks.and_then(|p| p.footprint),
+        footprint_first,
+        stderr: (status != "pass").then(|| {
+            o.as_ref().map_or("cannot start jpdf-cli".into(), |o| {
+                String::from_utf8_lossy(&o.stderr).into_owned()
+            })
+        }),
+    }
 }
 
 /// A case's file must reach half the target, so a generator bug can't pass with a small file,
@@ -1408,7 +1441,7 @@ pub fn results_json(
 ) -> String {
     let failed = results.iter().filter(|r| r.status != "pass").count();
     let mut s = format!(
-        "{{\"schema\":3,\"target_bytes\":{target},\"memory_limit_kib\":{},\"time_limit_ms\":{},\"platform\":\"{platform}\",\"baseline\":{based},\"failed\":{failed},\"cases\":[",
+        "{{\"schema\":4,\"target_bytes\":{target},\"memory_limit_kib\":{},\"time_limit_ms\":{},\"platform\":\"{platform}\",\"baseline\":{based},\"failed\":{failed},\"cases\":[",
         if mem {
             crate::nightly::MEM_KIB.to_string()
         } else {
@@ -1423,7 +1456,7 @@ pub fn results_json(
         let opt = |v: Option<String>| v.unwrap_or_else(|| "null".into());
         let report = r.report.as_ref();
         s.push_str(&format!(
-            "{{\"id\":\"{}\",\"bytes\":{},\"status\":\"{}\",\"exit\":{},\"signal\":{},\"ms\":{},\"counted_peak\":{},\"os_peak\":{},\"baseline\":{},\"footprint\":{},\"footprint_baseline\":{}",
+            "{{\"id\":\"{}\",\"bytes\":{},\"status\":\"{}\",\"exit\":{},\"signal\":{},\"ms\":{},\"counted_peak\":{},\"os_peak\":{},\"baseline\":{},\"footprint\":{},\"footprint_baseline\":{},\"footprint_first\":{}",
             r.id,
             r.bytes,
             r.status,
@@ -1435,6 +1468,7 @@ pub fn results_json(
             opt(r.baseline.map(|x| x.to_string())),
             opt(r.footprint.map(|x| x.to_string())),
             opt(r.footprint_baseline.map(|x| x.to_string())),
+            opt(r.footprint_first.map(|x| x.to_string())),
         ));
         if let Some(e) = &r.stderr {
             s.push_str(",\"stderr\":");
@@ -1488,9 +1522,11 @@ pub fn run_results(
     for r in &results {
         let footprint = match host {
             Host::Macos => format!(
-                ", footprint {}, baseline {}",
+                ", footprint {}, baseline {}{}",
                 shown(r.footprint),
-                shown(r.footprint_baseline)
+                shown(r.footprint_baseline),
+                r.footprint_first
+                    .map_or(String::new(), |f| format!(", first run's footprint {f}"))
             ),
             Host::Linux | Host::Other => String::new(),
         };

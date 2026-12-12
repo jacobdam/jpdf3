@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::doc_state::{Event, Key};
 use crate::encrypted::Decryptor;
 use crate::objstm::{ENCRYPTED, FILTERED, WIDE};
 use crate::xref::retained_cost;
@@ -403,8 +404,9 @@ fn the_table_is_cached_within_the_retained_limit() {
     assert!(doc.lexed().saturating_sub(lexed) <= slot);
 
     // At the limit everything is cached; one byte under, the object is not; one byte under the
-    // stream and the table, neither is: the object's entry, whose record holds the table's read,
-    // costs more than the table (specs/core/resolve-cache.md item 2).
+    // stream and the table, the table is not and the object is: the object's record names the
+    // table by one value-read event, so its entry costs less than the table's
+    // (specs/core/resolve-cache.md items 1 and 2).
     let at = |limit: u64| {
         let l = Limits {
             max_retained_bytes_per_document: limit,
@@ -421,8 +423,9 @@ fn the_table_is_cached_within_the_retained_limit() {
         (true, before.saturating_add(table))
     );
     let small = before.saturating_add(table).saturating_sub(1);
-    assert!(all - before - table > table);
-    assert_eq!(at(small), (false, before));
+    let four_cost = all - before - table;
+    assert!(four_cost < table);
+    assert_eq!(at(small), (false, before + four_cost));
 
     // Not cached: each resolve reads the table again.
     let l = Limits {
@@ -436,16 +439,23 @@ fn the_table_is_cached_within_the_retained_limit() {
     doc.resolve(obj(5)).unwrap();
     assert!(doc.lexed().saturating_sub(lexed) > slot);
 
-    // The table this resolve cached is taken back when the object fails.
+    // The table a resolve read stays cached when the object fails, as the value it is, but its
+    // admission is taken back: the next compressed resolve replays its record.
     let (dict, body) = objstm(&USUAL);
     let mismatch = file(&dict, &body, "null", &[(7, 1, 0), (4, 1, 0)]);
     let doc = parse(&mismatch);
     doc.resolve(obj(1)).unwrap();
     let before = doc.retained_bytes();
     assert!(doc.resolve(obj(7)).is_err());
-    assert_eq!((doc.objstm_cost(1), doc.retained_bytes()), (None, before));
+    assert_eq!(
+        (doc.objstm_cost(1), doc.retained_bytes()),
+        (Some(table), before + table)
+    );
+    assert!(!doc.state().is_admitted(Key::Table(1)));
+    let lexed = doc.lexed();
     assert!(doc.resolve(obj(4)).is_ok());
-    assert!(doc.objstm_cost(1).is_some());
+    assert!(doc.lexed().saturating_sub(lexed) > slot);
+    assert!(doc.state().is_admitted(Key::Table(1)));
 }
 
 #[derive(Debug)]
@@ -579,8 +589,10 @@ fn an_object_streams_own_length_is_refused_in_any_order() {
     assert_eq!(doc.resolve(obj(4)).map(|v| (*v).clone()), own);
 }
 
-/// R1.2 of PR #1036: a failed compressed resolve takes back what it noted and caches nothing,
-/// so the next resolve that reads the object stream notes its tolerances again.
+/// R1.2 of PR #1036: a failed compressed resolve takes back what it noted, records no span and
+/// admits nothing, so the next resolve that reads the object stream notes its tolerances again.
+/// The table it read stays cached as the value it is (specs/core/resolve-cache.md item 1), and
+/// that next resolve replays its record.
 #[test]
 fn a_failed_compressed_resolve_keeps_no_state() {
     let (dict, body) = objstm(&USUAL);
@@ -597,25 +609,104 @@ fn a_failed_compressed_resolve_keeps_no_state() {
     let doc = parse(&data);
     assert!(doc.resolve(obj(7)).is_err());
     assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
-    assert_eq!((doc.retained_bytes(), doc.read_state().1), (0, 1));
+    let table = doc.objstm_cost(1).expect("the table is cached");
+    assert_eq!((doc.retained_bytes(), doc.read_state().1), (table, 1));
+    assert!(!doc.state().is_admitted(Key::Table(1)) && doc.state().admitted_total() == 0);
+    // Object 4's resolve then charges what it charges on a fresh document: the table's replay.
+    let lexed = doc.lexed();
     doc.resolve(obj(4)).unwrap();
     assert_eq!(doc.recovery().tolerances(), noted);
+    let opened = parse(&data).lexed();
+    assert_eq!(doc.lexed() - lexed, fresh.lexed() - opened);
 }
 
-/// R1.5 of PR #1036: reading a compressed `/Length` caches neither the length nor its object
-/// stream's table, so the stream's resolve is the only thing cached.
+/// R1.5 of PR #1036: reading a compressed `/Length` doesn't cache the length (until #1449
+/// reads it through `read(key)`); its object stream's table is read through
+/// `read(key)`, so it is cached and admitted as the value it is, and the stream's record names
+/// it by a value-read event (specs/core/resolve-cache.md item 1).
 #[test]
-fn a_length_read_caches_no_table() {
+fn a_length_read_caches_its_table_only() {
     let (dict, data) = objstm(&[(4, "3")]);
     let stream = "<< /Length 4 0 R >>\nstream\nabc\nendstream";
     let data = file(&dict, &data, stream, &[(4, 1, 0)]);
     let doc = parse(&data);
     let two = doc.resolve(obj(2)).unwrap();
-    assert_eq!(doc.objstm_cost(1), None);
+    let table = doc.objstm_cost(1).expect("the table is cached");
+    assert!(!doc.is_cached(obj(4)));
     assert_eq!(
         doc.retained_bytes(),
-        retained_cost(&two) + doc.entry_extra(obj(2))
+        retained_cost(&two) + doc.entry_extra(obj(2)) + table
     );
+    let record = doc.state().cached(obj(2)).expect("cached").record().clone();
+    assert!(record.events().contains(&Event::Read(Key::Table(1))));
+}
+
+/// A compressed `/Length` appends no span event (ADR 0046 point 6; specs/core/resolve-cache.md
+/// item 5), so stream 9, whose length is in an object stream that object 7 lies inside, reads
+/// the same after 7, with or without stream 2's length read caching the table first, as on a
+/// fresh document: no production checks a span (before #1240 the length read failed as an
+/// overlap once 7 was read, R1.1 of PR #1450). Each stream's data holds an early `endstream`,
+/// so only the length read gives its 12 bytes (a recovered one would end at that keyword).
+#[test]
+fn a_length_read_checks_no_span() {
+    let (dict, body) = objstm(&[(4, "12")]);
+    let two = "<< /Length 4 0 R >>\nstream\nab endstream\nendstream\nendobj\n\
+               9 0 obj\n<< /Length 4 0 R >>\nstream\nab endstream\nendstream";
+    let rows = [(4, 1, 0), (7, IN_USE, 0), (9, IN_USE, 0)];
+    let data = file(
+        &format!("{dict} /Foo (7 0 obj 9 endobj)"),
+        &body,
+        two,
+        &rows,
+    );
+    let read = |first: &[u32]| {
+        let doc = parse(&data);
+        for n in first {
+            doc.resolve(obj(*n)).unwrap();
+        }
+        let got = doc.resolve(obj(9)).map(|v| (*v).clone());
+        let kinds = doc.recovery().tolerances();
+        assert!(
+            !kinds.contains(Tolerance::StreamLengthRecovered),
+            "{first:?}"
+        );
+        got
+    };
+    let fresh = read(&[]);
+    assert!(matches!(&fresh, Ok(Object::Stream(s)) if s.data.len() == 12));
+    assert_eq!(read(&[7]), fresh);
+    assert_eq!(read(&[2, 7]), fresh);
+}
+
+/// R1.1 and S1.1 of PR #1477: an object stream whose offset lies inside a span the job checked
+/// (stream 8, hidden in object 1's data) is refused before it is read, for each compressed
+/// object in it, so each such read lexes nothing (the objects a job parses stay about one pass
+/// over the file) and keeps the missed entry.
+#[test]
+fn an_object_stream_inside_a_checked_span_is_refused_before_its_read() {
+    let (dict, body) = objstm(&[(9, "1"), (10, "2")]);
+    let hidden = format!(
+        "8 0 obj\n<< {dict} /Length {} >>\nstream\n{}\nendstream\nendobj\n",
+        body.len(),
+        String::from_utf8(body).unwrap()
+    );
+    let rows = [(8, IN_USE, 0), (9, 8, 0), (10, 8, 1)];
+    let data = file("/Foo 1", hidden.as_bytes(), "null", &rows);
+    let eight = find(&data, "8 0 obj");
+    let control = parse(&data);
+    assert_eq!(*control.resolve(obj(10)).unwrap(), Object::Integer(2));
+    let doc = parse(&data);
+    doc.resolve(obj(1)).unwrap();
+    assert!(!doc.missed_entry());
+    for n in [9, 10, 9] {
+        let before = (doc.lexed(), doc.objects_built());
+        assert_eq!(
+            doc.resolve(obj(n)),
+            Err(bad("indirect objects overlap", eight))
+        );
+        assert_eq!((doc.lexed(), doc.objects_built()), before, "{n}");
+    }
+    assert!(doc.missed_entry());
 }
 
 /// R2.1 of PR #1036: once a compressed resolve reads its object stream, the stream's span is
@@ -645,6 +736,13 @@ fn an_object_inside_the_object_stream_overlaps_it_in_either_order() {
         "8 is not the table's number at 0"
     );
     assert_eq!(*doc.resolve(obj(7)).unwrap(), Object::Integer(9));
+    // 8's failed resolve left the table cached (#1238) but not the object stream's span, so a
+    // compressed resolve that reads the cached table checks that span before recording it.
+    assert!(doc.objstm_cost(1).is_some());
+    assert_eq!(
+        doc.resolve(obj(5)),
+        Err(bad("indirect objects overlap", AT))
+    );
     let doc = parse(&data);
     assert_eq!(*doc.resolve(obj(4)).unwrap(), string("four"));
     assert_eq!(

@@ -98,8 +98,13 @@ ops/tick/worker.md step 2 and ops/tick/review.md).
   again. Unhandled comments older than 14 days carry `"stale": true` and a stderr warning. Owner
   comments from before 2026-11-23 need no replies (the script's `FLOOR`; change both together)
   and are shown for 14 days after their last update, handled or not.
-- **Work in a git worktree** on a branch `t/<issue>-<slug>`, never on main:
-  `git worktree add .claude/worktrees/<slug> -b t/<issue>-<slug> origin/main`.
+- **Work in a git worktree** on a branch `t/<issue>-<slug>`, never on main: from the main
+  checkout, after §1's `git fetch`, call the EnterWorktree tool with name `<issue>-<slug>` (it
+  makes `.claude/worktrees/<issue>-<slug>` on a branch `worktree-<issue>-<slug>` and moves the
+  session into it), then run `git switch -c t/<issue>-<slug> --no-track origin/main` there. Not
+  `git worktree add`, `git branch -m` or a branch tracking `origin/main`: under the sandbox
+  `.git/worktrees` and `.git/config` are read-only, and each of those writes one of them
+  (ops/proposals/sandbox-reads.md §3, run K).
 - **Push WIP early and often** to a draft PR, so a usage limit or crash loses nothing.
 - **Leave nothing running.** `claude -p` (and the driver) waits while a ScheduleWakeup timer or
   background task is pending. Never use ScheduleWakeup or CronCreate: background agents and Bash
@@ -121,8 +126,11 @@ ops/tick/worker.md step 2 and ops/tick/review.md).
   **1100** lines (**2200** light lane) is split up front into numbered parts (`<area> 1/N`), each
   estimated under it, and you claim part 1 (file the later parts without `ready`: the Planner
   adds it, ops/tick/planner.md). A new tool goes apart from its first use (#662's runner, then
-  its gate checks and the tests it moves) only when the estimate needs a split. Write
-  table-driven test inputs as one space-split string to keep rustfmt's arrays short.
+  its gate checks and the tests it moves) only when the estimate needs a split. Count each
+  test case list, test host and fixture set the issue or ADR task names as code, and give each
+  mechanism a reviewer must check on its own (records, eviction, a CLI flag) its own part
+  (retro 0014: #984, #1106, #1138, #1181, #1384). Write table-driven test inputs as one
+  space-split string to keep rustfmt's arrays short.
 - **A part is a GitHub sub-issue of its parent** (owner, #398): file it with
   `gh issue create --parent <parent> ...` or link it with `gh issue edit <part> --parent
   <parent>`, each its own CLI write. Parts: a sizing split's parts (above, and
@@ -227,9 +235,15 @@ or from an owner interactive session, use `cargo xtask status` or `--from`. It p
   Failure).
 
 **Claim** (every session that works an issue: a Worker, and the audit, retro and design sessions
-on their own issues): `gh issue edit N --add-label in-progress --add-assignee @me` + comment
-`claimed by session <time>` (for an owner issue, the §0 "picked up" reply). Re-read the issue to
-confirm nobody else claimed it.
+on their own issues): first check that the pick still holds (`git fetch`, `cargo xtask status`)
+and that what the issue waits for is on main (`git log origin/main -- <files it names>`; no open
+design PR replaces an ADR it names). If the issue waits, add `Depends on: #<it>` on its own line
+to its body when the body is agent-filed with no owner comment on it, otherwise post the comment
+only, and comment why; if it waits or the pick is gone, re-run `cargo xtask next-session` once
+and name both picks in the journal's `Picked:` line (retro 0014: #657, #1057, #1058, journal
+2026-12-08/0101-planner). Then `gh issue edit N --add-label in-progress --add-assignee @me` +
+comment `claimed by session <time>` (for an owner issue, the §0 "picked up" reply). Re-read the
+issue to confirm nobody else claimed it.
 
 a. **Owner instructions:** any untagged owner issue or comment you haven't handled (in the
    `owner-issues.sh` output with no "done:" reply linking it, §0), with or without `human`. They

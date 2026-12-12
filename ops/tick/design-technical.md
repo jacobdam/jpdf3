@@ -54,6 +54,13 @@ specs/tooling/design-technical.md.
       scheduler's v1 term reads the ones without `ready`), with `Designed in: #<escalated
       issue>` and `Depends on: #<design issue>`, so it waits for the ADR, starts its own review
       count, and step 5 skips it. The tasks are filed when the design is accepted (step 5).
+      Before round 1, an invariant over a set (the inputs a job reads, the channels into a
+      process, the state a failed or rerun operation keeps, the ways a cache hit can differ from
+      its miss, the error returns of a parser, the values a tolerance reads) gets one table of
+      every member read from the code, each row with its rule and its test or fixture, and each
+      fact the ADR states about a tool, target or engine is checked on the real thing (retro
+      0014: reviews found one row per round in PRs #795, #929, #994, #1002, #1049, #1059, #1069;
+      facts in PRs #382, #444, #465).
    3. **ruling:** post `🤖 jpdf-agent **Design ruling**` on the PR, one line per open finding,
       `<ID>: out of scope by <PRINCIPLES.md entry or ADR §>: <why>`, and a last line
       `Next review: one design final check (ops/tick/design-technical.md)`. No ruling may cover a blocker, a

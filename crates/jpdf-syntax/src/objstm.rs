@@ -34,16 +34,19 @@ pub(crate) struct Table {
     pairs: Vec<(u32, u32)>,
     /// The end of the stream's data in the file.
     end: usize,
+    /// Where the object stream object ends in the file (after its body), for its span.
+    object_end: usize,
 }
 
 impl Table {
-    /// Reads the table of `stream`, the object stream object at `at` in `data`, the file: its
+    /// Reads the table of `stream`, the object stream object at `at` (ending at `object_end`) in
+    /// `data`, the file: its
     /// dictionary (`/Type /ObjStm`, no filter, `/N` and `/First`), then its `/N` pairs of
     /// integers. Every byte lexed is checked against the lexing budget before any answer.
     pub(crate) fn read(
         data: Input<'_>,
         stream: &Stream,
-        at: usize,
+        (at, object_end): (usize, usize),
         limits: &Limits,
         budget: &LexBudget,
     ) -> Result<Self, SyntaxError> {
@@ -84,7 +87,13 @@ impl Table {
             at,
             pairs,
             end: stream.data.end,
+            object_end,
         })
+    }
+
+    /// The object stream object's span in the file: where it starts and where it ends.
+    pub(crate) fn span(&self) -> (usize, usize) {
+        (self.at, self.object_end)
     }
 
     /// The bytes of the object at `index`, which must be object `num`: from its offset to the

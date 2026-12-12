@@ -1,7 +1,7 @@
 //! `Input` and the reader on a chunk store (specs/core/reader-input.md).
 
 use super::*;
-use crate::lexer::{LexBudget, ParseError, Parser, Token};
+use crate::lexer::{LexBudget, ParseError, Parser, Search, Token};
 use crate::{Limits, ObjRef, Object, XrefDocument};
 
 /// A store for `data` holding only the chunks in `held`.
@@ -358,4 +358,102 @@ fn from_vec_holds_every_chunk() {
         FileBytes::whole(&[0; 11], &small).map(|_| ()),
         Err(SyntaxError::LimitExceeded("file size"))
     );
+}
+
+/// A search split at stops (the rebuild scan's batches, `Lexer::find_first_of_before`) finds
+/// what one search finds and charges, in all, what it charges, at every stop step: on a needle
+/// before the end, one that starts right before a stop and ends after it, none at all, and a
+/// budget that runs out inside the search (one byte past it charged, as one search does).
+#[test]
+fn a_search_split_at_stops_charges_as_one() {
+    let found = b"xx%xxxxobjtrailerx".to_vec();
+    let none = b"xxxxxxxxxxxxxxx".to_vec();
+    let cases = [
+        (&found, 64),
+        (&none, 64),
+        (&none, 9),
+        (&found, 9),
+        (&found, 8),
+    ];
+    for (data, slack) in cases {
+        let limits = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: slack,
+            ..Limits::default()
+        };
+        let needles: [&[u8]; 2] = [b"obj", b"trailer"];
+        let whole = {
+            let budget = LexBudget::new(data.len(), &limits);
+            let mut p = Parser::new(Input::from(data), 1, &limits, &budget);
+            let got = p.lexer.find_first_of(&needles);
+            (got, budget.used())
+        };
+        // `obj` is at 7 to 10, nine bytes from the start at 1: a budget of 9 finds it, one of 8
+        // runs out inside it (one byte past it charged).
+        if data == &found && slack == 9 {
+            assert_eq!(whole, (Ok(Some((7, 0))), 9));
+        }
+        if data == &found && slack == 8 {
+            let spent = SyntaxError::LimitExceeded("bytes lexed per job");
+            assert_eq!(whole, (Err(spent), 9));
+        }
+        for step in 1..=data.len() {
+            let budget = LexBudget::new(data.len(), &limits);
+            let mut p = Parser::new(Input::from(data), 1, &limits, &budget);
+            let mut stops = 0;
+            let got = loop {
+                let stop = p.lexer.pos() + step;
+                match p.lexer.find_first_of_before(&needles, stop) {
+                    Ok(Search::Stopped) => {
+                        assert_eq!(p.lexer.pos(), stop);
+                        stops += 1;
+                    }
+                    Ok(Search::Found(at, which)) => break Ok(Some((at, which))),
+                    Ok(Search::End) => break Ok(None),
+                    Err(e) => break Err(e),
+                }
+            };
+            assert_eq!((got, budget.used()), whole, "{data:?} {slack} {step}");
+            // The search starts at offset 1, where no needle starts, so a step of one byte
+            // (a stop at 2) stops before any answer.
+            assert!(step > 1 || stops > 0, "{data:?} {slack}");
+        }
+    }
+}
+
+/// The scan's batch (ADR 0045 point 8): every chunk the read named, and the chunks not held
+/// among the 16 from its first on, below the chunk count; nothing held is named.
+#[test]
+fn the_batch_names_the_chunks_forward() {
+    let data = vec![b'x'; 40 * CHUNK - 7];
+    let ask = |held: &[usize], range: Range<usize>| {
+        let bytes = partial(&data, held);
+        let Err(SyntaxError::NeedData(need)) = Input::from(&bytes).read(range) else {
+            panic!("a NeedData");
+        };
+        Input::from(&bytes)
+            .forward(&need, 16)
+            .map(|set| set.as_slice().to_vec())
+    };
+    let span = |a: usize, b: usize| a * CHUNK..b * CHUNK;
+    let list = |r: Range<usize>| r.collect::<Vec<_>>();
+    // From chunk 0, sixteen; one held among them is left out, and none is added in its place.
+    assert_eq!(ask(&[], span(0, 1)), Ok(list(0..16)));
+    assert_eq!(
+        ask(&[3, 16], span(0, 1)),
+        Ok([&[0, 1, 2][..], &list(4..16)].concat())
+    );
+    // At the file's end, fewer: 37, 38 and 39 (the short last chunk).
+    assert_eq!(ask(&[], 37 * CHUNK..data.len()), Ok(list(37..40)));
+    // A read over more than sixteen chunks names them all, and nothing past them.
+    assert_eq!(ask(&[], span(2, 22)), Ok(list(2..22)));
+    // A read whose chunks are apart (chunk 6 held): both, then forward from the first.
+    assert_eq!(ask(&[6], span(5, 8)), Ok([&[5][..], &list(7..21)].concat()));
+    // A slice holds every byte: it adds nothing to what it is given.
+    let bytes = partial(&data, &[]);
+    let Err(SyntaxError::NeedData(need)) = Input::from(&bytes).read(span(0, 1)) else {
+        panic!("a NeedData");
+    };
+    let got = Input::from(&data).forward(&need, 16);
+    assert_eq!(got.map(|s| s.as_slice().to_vec()), Ok(vec![0]));
 }

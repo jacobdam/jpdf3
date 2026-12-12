@@ -1,13 +1,12 @@
 //! `DocState`: every value a read of an `XrefDocument` can write, behind an undo log with commit
 //! points (ADR 0045 points 3 to 5; docs/PRINCIPLES.md P30; specs/core/doc-state.md). This module
-//! holds every `Cell` and `RefCell` of the reader: the lexing budget's counters, the spans, the
-//! object cache, the object-stream tables, `retained`, the missed-entry flag and the
-//! object-stream load flag, and the decode budget's counter (ADR 0049 point 2), a public type
-//! that jpdf-filters charges through `DecodeBudget::charge`, held in the lexing budget and
-//! restored with the other counters. Their fields are private here, and every write that a
+//! holds every `Cell` and `RefCell` of the reader but the value cache's
+//! ([`crate::value_cache`], outside the undo log, ADR 0046 point 9 (c)) and `FileBytes`': the
+//! lexing budget's counters, the spans, the non-evictable retained charges, the missed-entry
+//! flag and the object-stream load flag. Their fields are private here, and every write that a
 //! restore must undo goes through a method of this module that logs it first.
 
-use std::cell::{Cell, Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -17,7 +16,10 @@ use crate::error::SyntaxError;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::objstm::Table;
+use crate::page_walk::PageWalk;
 use crate::recovery::{Tolerance, Tolerances};
+use crate::scan::ScanState;
+use crate::value_cache::ValueCache;
 
 /// Bytes lexed so far in one job (ADR 0046 point 2), against `Limits::lex_budget`. Every byte the lexer
 /// steps over is charged, including look-ahead that is later re-read, so lexing fails while
@@ -56,6 +58,12 @@ pub(crate) struct LexBudget {
     /// the tally or of `DocState`'s undo: every frame is popped by the read that pushed it,
     /// whatever its result, so none is left when a restore runs.
     frames: RefCell<Vec<Frame>>,
+    /// The span events the outer read in progress appended so far, in order, its dependencies'
+    /// and its replays' included (ADR 0046 point 6; specs/core/resolve-cache.md item 5): the
+    /// outer read checks them against the sections and the tally's spans when it ends. A read
+    /// that fails takes back the ones it appended, so the list is empty outside every outer
+    /// read. Not part of the tally or of `DocState`'s undo, for the same reason as `frames`.
+    unchecked: RefCell<Vec<(usize, usize)>>,
 }
 
 /// One event of a job's trace that a production appends to its record (ADR 0046 point 3), as a
@@ -76,13 +84,36 @@ pub(crate) enum Event {
     Mark,
     /// The kinds put back to the mark of this number ([`LexBudget::take_back`]).
     TakeBack(u32),
-    /// An object's byte span, `start..end`. Recorded, not replayed: overlap is checked as
-    /// before ADR 0046 (task 2 part 4 checks it on outer reads).
+    /// An object's byte span, `start..end`. Checked by no production: the outer read that
+    /// appended it checks it when it ends (ADR 0046 point 6; [`LexBudget::span`]).
     Span(usize, usize),
-    /// A value read through `read(key)` ([`crate::XrefDocument`]'s object path).
-    Read(ObjRef),
+    /// A value read through `read(key)` ([`crate::XrefDocument`]'s value path): an object or an
+    /// object stream's table.
+    Read(Key),
     /// An in-use entry found not holding its object (the rebuild trigger).
     Missed,
+}
+
+/// What `read(key)` reads (ADR 0046 point 4): an object, or the offset table of the object
+/// stream with this object number (specs/core/resolve-cache.md item 1). Both kinds share one
+/// cache, one admitted set and one retained total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Key {
+    Object(ObjRef),
+    Table(u32),
+}
+
+impl From<ObjRef> for Key {
+    fn from(r: ObjRef) -> Self {
+        Self::Object(r)
+    }
+}
+
+/// A value `read(key)` gives: an object for [`Key::Object`], a table for [`Key::Table`].
+#[derive(Debug, Clone)]
+pub(crate) enum Value {
+    Object(Arc<Object>),
+    Table(Arc<Table>),
 }
 
 /// The events of one production, in order (ADR 0046 point 4). Built only by
@@ -189,16 +220,19 @@ impl Frame {
     }
 }
 
-/// The tolerance kinds at a mark ([`LexBudget::mark`]) and its number in its record.
+/// The tolerance kinds and the number of admissions at a mark ([`LexBudget::mark`]), and its
+/// number in its record.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Mark {
     kinds: Tolerances,
+    admissions: usize,
     number: u32,
 }
 
 /// The per-job counters and tolerance kinds of the job in progress (ADR 0046 points 3 and 9
 /// (b); specs/core/job-tally.md), and the values it admitted (point 5;
-/// specs/core/resolve-cache.md item 3). Zero when the budget is built, at the start of the read
+/// specs/core/resolve-cache.md item 3), and the spans its outer reads checked (point 6; item
+/// 5). Zero when the budget is built, at the start of the read
 /// that opens the document (its first job's start), and at every later [`DocState::begin`] of
 /// another job; commit points don't reset it. Outside any job (no operation begun since the
 /// last `end`) it keeps counting from where the last job left it, as the per-document budget
@@ -214,9 +248,18 @@ struct Tally {
     /// document's view.
     noted: Cell<Tolerances>,
     /// The values the job admitted: each is cached, and a later read of it in the job is free.
-    admitted: RefCell<BTreeMap<ObjRef, ()>>,
+    admitted: RefCell<BTreeMap<Key, ()>>,
+    /// The same values with their costs, in the order they were admitted, so a take-back puts
+    /// the admissions back to a mark or a read's start ([`LexBudget::take_back_admissions`]).
+    order: RefCell<Vec<(Key, u64)>>,
     /// Their retained costs, added up.
     admitted_total: Cell<u64>,
+    /// Byte spans (start → end) of the objects the job's outer reads parsed or replayed and
+    /// checked (ADR 0046 point 6): objects in a well-formed file never overlap (ISO 32000-2
+    /// §7.3.10, §7.5.3); hostile files overlap them so that many references re-parse the same
+    /// expensive bytes. Rejecting overlap within a job keeps its object parsing to about one
+    /// pass over the file. Logged as `DocState`'s maps are.
+    spans: RefCell<BTreeMap<usize, usize>>,
 }
 
 impl Tally {
@@ -226,7 +269,9 @@ impl Tally {
             objects: Cell::new(0),
             noted: Cell::new(Tolerances::NONE),
             admitted: RefCell::new(BTreeMap::new()),
+            order: RefCell::new(Vec::new()),
             admitted_total: Cell::new(0),
+            spans: RefCell::new(BTreeMap::new()),
         }
     }
 }
@@ -240,10 +285,41 @@ impl LexBudget {
             cancel: Cancel::never(),
             decode: DecodeBudget::new(limits),
             frames: RefCell::new(Vec::new()),
+            unchecked: RefCell::new(Vec::new()),
         }
     }
 
-    /// The signal every later check reads, the decode budget's included.
+    /// Whether a production or a replay is in progress: a `read(key)` made now is not an outer
+    /// read (ADR 0046 point 6).
+    pub(crate) fn in_production(&self) -> bool {
+        !self.frames.borrow().is_empty()
+    }
+
+    /// Appends the span event `start..end` (ADR 0046 point 3): to the innermost production's
+    /// record, and to the spans the outer read in progress checks when it ends
+    /// ([`Self::take_unchecked`]). A refused charge for either is returned.
+    pub(crate) fn span(&self, start: usize, end: usize) -> Result<(), SyntaxError> {
+        self.record(Event::Span(start, end));
+        self.refused()?;
+        mem::push(&mut self.unchecked.borrow_mut(), (start, end))
+    }
+
+    /// Span events appended so far in the outer read in progress.
+    pub(crate) fn unchecked(&self) -> usize {
+        self.unchecked.borrow().len()
+    }
+
+    /// Takes back the span events after the first `since`: a read that fails.
+    pub(crate) fn truncate_unchecked(&self, since: usize) {
+        self.unchecked.borrow_mut().truncate(since);
+    }
+
+    /// The outer read's span events, in order, leaving none.
+    pub(crate) fn take_unchecked(&self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.unchecked.borrow_mut())
+    }
+
+    /// The signal every later check reads.
     pub(crate) fn set_cancel(&mut self, cancel: Cancel) {
         self.decode.set_cancel(cancel.clone());
         self.cancel = cancel;
@@ -365,14 +441,40 @@ impl LexBudget {
         self.refused()?;
         Ok(Mark {
             kinds: self.noted(),
+            admissions: self.admissions(),
             number,
         })
     }
 
-    /// Puts the noted kinds back to `mark`, recorded as [`Event::TakeBack`].
-    pub(crate) fn take_back(&self, mark: Mark) {
+    /// Puts the noted kinds and the job's admissions back to `mark`, recorded as
+    /// [`Event::TakeBack`]: a value the taken-back read admitted is read again in full by a
+    /// later read of the job, which notes its kinds again.
+    pub(crate) fn take_back(&self, mark: Mark, release: impl FnMut(Key)) {
         self.tally.noted.set(mark.kinds);
+        self.take_back_admissions(mark.admissions, release);
         self.record(Event::TakeBack(mark.number));
+    }
+
+    /// Values the job admitted so far.
+    pub(crate) fn admissions(&self) -> usize {
+        self.tally.order.borrow().len()
+    }
+
+    /// Takes back every admission after the first `since`, with its cost (a take-back to a mark,
+    /// or a read that fails; ADR 0046 point 5): those values stay cached, and a later read of
+    /// one in the job replays its record. Each key was logged when it was admitted, after the
+    /// commit point (no read spans one), so nothing more is logged. `release` gets each key
+    /// taken back, in admission order ([`DocState::take_back_admissions`]).
+    fn take_back_admissions(&self, since: usize, mut release: impl FnMut(Key)) {
+        let mut order = self.tally.order.borrow_mut();
+        let mut admitted = self.tally.admitted.borrow_mut();
+        let since = since.min(order.len());
+        for (key, cost) in order.drain(since..) {
+            admitted.remove(&key);
+            let total = &self.tally.admitted_total;
+            total.set(total.get().saturating_sub(cost));
+            release(key);
+        }
     }
 
     /// Charges one object built, then checks the object count and the cancel signal, in that
@@ -518,9 +620,9 @@ struct Counters {
     used: usize,
     objects: usize,
     noted: Tolerances,
-    retained: u64,
     kept: u64,
     admitted_total: u64,
+    admissions: usize,
     missed: bool,
     loading_objstm: bool,
     /// What the decode budget has left (ADR 0049 point 2).
@@ -532,13 +634,13 @@ struct Counters {
 /// cached without its record.
 #[derive(Debug)]
 pub(crate) struct Cached {
-    value: Arc<Object>,
+    value: Value,
     record: Record,
     cost: u64,
 }
 
 impl Cached {
-    pub(crate) fn new(value: Arc<Object>, record: Record, cost: u64) -> Self {
+    pub(crate) fn new(value: Value, record: Record, cost: u64) -> Self {
         Self {
             value,
             record,
@@ -546,7 +648,7 @@ impl Cached {
         }
     }
 
-    pub(crate) fn value(&self) -> &Arc<Object> {
+    pub(crate) fn value(&self) -> &Value {
         &self.value
     }
 
@@ -565,26 +667,18 @@ impl Cached {
 #[derive(Debug)]
 struct UndoLog {
     spans: BTreeMap<usize, Option<usize>>,
-    cache: BTreeMap<ObjRef, Option<Arc<Cached>>>,
-    tables: BTreeMap<u32, Option<Arc<Table>>>,
-    admitted: BTreeMap<ObjRef, Option<()>>,
+    admitted: BTreeMap<Key, Option<()>>,
 }
 
 impl UndoLog {
     const EMPTY: Self = Self {
         spans: BTreeMap::new(),
-        cache: BTreeMap::new(),
-        tables: BTreeMap::new(),
         admitted: BTreeMap::new(),
     };
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.spans
-            .len()
-            .saturating_add(self.cache.len())
-            .saturating_add(self.tables.len())
-            .saturating_add(self.admitted.len())
+        self.spans.len().saturating_add(self.admitted.len())
     }
 }
 
@@ -595,25 +689,19 @@ impl UndoLog {
 #[derive(Debug)]
 pub(crate) struct DocState {
     budget: LexBudget,
-    /// Byte spans (start → end) of xref sections and indirect objects parsed so far. Objects in a well-formed
-    /// file never overlap (ISO 32000-2 §7.3.10, §7.5.3); hostile files overlap them so that
-    /// many references re-parse the same expensive bytes. Rejecting overlap keeps total object
-    /// parsing to about one pass over the file.
-    spans: RefCell<BTreeMap<usize, usize>>,
-    /// Objects parsed so far, each with its record, so a shared object (a resource dictionary
-    /// every page points to) is parsed once instead of once per reference (specs/core/resolve-cache.md).
-    /// Holds at most `Limits::max_retained_bytes_per_document` by [`Cached::cost`]; an object
-    /// that doesn't fit isn't cached and is re-parsed (and charged to the lexing budget) on
-    /// every resolve.
-    cache: RefCell<BTreeMap<ObjRef, Arc<Cached>>>,
-    /// The offset tables of the object streams read so far, by the stream's object number,
-    /// charged to `retained` as the cache is ([`Table::retained_cost`]); a table that doesn't
-    /// fit is read again on every compressed resolve.
-    tables: RefCell<BTreeMap<u32, Arc<Table>>>,
-    /// Bytes charged to `Limits::max_retained_bytes_per_document`: the cache, the tables and
-    /// what the encrypted open retains.
-    retained: Cell<u64>,
-    /// The part of `retained` no eviction can free (ADR 0046 point 5's non-evictable charges):
+    /// Byte spans (start → end) of the cross-reference sections and trailers `open` read, fixed
+    /// when the view is built (empty for a rebuilt view): every outer read's spans are checked
+    /// against them as against the tally's (ADR 0046 point 6).
+    sections: BTreeMap<usize, usize>,
+    /// Values read so far, objects and object streams' tables, each with its record, so a
+    /// shared object (a resource dictionary every page points to) is parsed once instead of once
+    /// per reference (specs/core/resolve-cache.md). Beside `kept` it holds at most
+    /// `Limits::max_retained_bytes_per_document` by [`Cached::cost`], evicting values the
+    /// running job hasn't admitted, least recently used first. Not in the undo log (ADR 0046
+    /// point 9 (c)): no restore changes what it holds; the values it pins are the tally's
+    /// admitted ones, and a restore releases those it takes back.
+    cache: ValueCache,
+    /// The retained charges no eviction can free (ADR 0046 point 5's non-evictable charges):
     /// what the encrypted open retains ([`crate::XrefDocument`]'s `retain`), until a handler is
     /// attached.
     kept: Cell<u64>,
@@ -629,6 +717,16 @@ pub(crate) struct DocState {
     at: Cell<Counters>,
     /// The map keys written since that commit point, with what each held then.
     log: RefCell<UndoLog>,
+    /// The rebuild scan's continuation while it runs (ADR 0045 point 6): written only at the
+    /// scan's commit points, each right before its [`Self::commit`], so no restore changes it
+    /// and the undo log needs no entry for it ([`crate::scan::ScanState`]).
+    scan: RefCell<Option<ScanState>>,
+    /// The page tree walk's continuation while it runs (ADR 0045 point 6): changed only by
+    /// [`Self::commit_page_walk`], each write followed by its [`Self::commit`], so no restore
+    /// changes it and the undo log needs no entry for it (an answer takes it out that way too);
+    /// taken out with no commit point after a final error ([`Self::drop_page_walk`]), which no
+    /// rerun follows, and when the operation ends ([`Self::end`]).
+    walk: RefCell<Option<PageWalk>>,
 }
 
 /// Records, once per key, what `map` holds at `key` before its first write since the commit
@@ -677,15 +775,13 @@ impl DocState {
     /// view built during one, [`Self::rebuilt`]), whose commit point is this state.
     pub(crate) fn new(
         budget: LexBudget,
-        spans: BTreeMap<usize, usize>,
+        sections: BTreeMap<usize, usize>,
         op: Option<Operation>,
     ) -> Self {
         let state = Self {
             budget,
-            spans: RefCell::new(spans),
-            cache: RefCell::new(BTreeMap::new()),
-            tables: RefCell::new(BTreeMap::new()),
-            retained: Cell::new(0),
+            sections,
+            cache: ValueCache::default(),
             kept: Cell::new(0),
             missed: Cell::new(false),
             loading_objstm: Cell::new(false),
@@ -694,14 +790,16 @@ impl DocState {
                 used: 0,
                 objects: 0,
                 noted: Tolerances::NONE,
-                retained: 0,
                 kept: 0,
                 admitted_total: 0,
+                admissions: 0,
                 missed: false,
                 loading_objstm: false,
                 decode: 0,
             }),
             log: RefCell::new(UndoLog::EMPTY),
+            scan: RefCell::new(None),
+            walk: RefCell::new(None),
         };
         state.at.set(state.counters());
         state
@@ -709,9 +807,12 @@ impl DocState {
 
     /// What a new view built from this state keeps (the rebuild, ADR 0045 point 6): the budget
     /// with every charge made so far and the kinds noted, and the operation in progress.
-    /// Everything else is dropped, the job's admitted values with the cache (ADR 0046 point 5).
+    /// Everything else is dropped, the job's admitted values with the cache and the tally's
+    /// spans (ADR 0046 point 5).
     pub(crate) fn rebuilt(mut self) -> (LexBudget, Option<Operation>) {
+        self.budget.tally.spans.get_mut().clear();
         self.budget.tally.admitted.get_mut().clear();
+        self.budget.tally.order.get_mut().clear();
         self.budget.tally.admitted_total.set(0);
         (self.budget, self.op)
     }
@@ -721,9 +822,9 @@ impl DocState {
             used: self.budget.tally.used.get(),
             objects: self.budget.tally.objects.get(),
             noted: self.budget.tally.noted.get(),
-            retained: self.retained.get(),
             kept: self.kept.get(),
             admitted_total: self.budget.tally.admitted_total.get(),
+            admissions: self.budget.admissions(),
             missed: self.missed.get(),
             loading_objstm: self.loading_objstm.get(),
             decode: self.budget.decode.remaining(),
@@ -735,8 +836,11 @@ impl DocState {
         self.budget.tally.objects.set(c.objects);
         self.budget.tally.noted.set(c.noted);
         self.budget.tally.admitted_total.set(c.admitted_total);
+        // Every admission after the commit point is after it in the order too (no take-back
+        // reaches back past a read's start), and the log puts the set back. Each value taken
+        // out stays cached, evictable again.
+        self.release_since(c.admissions);
         self.kept.set(c.kept);
-        self.retained.set(c.retained);
         self.missed.set(c.missed);
         self.loading_objstm.set(c.loading_objstm);
         self.budget.decode.set_remaining(c.decode);
@@ -751,6 +855,7 @@ impl DocState {
             return Ok(());
         }
         let cancelled = self.cancel();
+        self.release_since(0);
         self.budget.tally = Tally::zero();
         self.op = Some(op);
         self.commit();
@@ -762,6 +867,7 @@ impl DocState {
     pub(crate) fn end(&mut self) {
         self.op = None;
         *self.log.get_mut() = UndoLog::EMPTY;
+        *self.walk.get_mut() = None;
     }
 
     /// Puts the state back to the last commit point of the operation in progress and ends it
@@ -791,11 +897,41 @@ impl DocState {
         }
         self.set_counters(self.at.get());
         let log = std::mem::replace(&mut *self.log.borrow_mut(), UndoLog::EMPTY);
-        let spans = undo(&mut self.spans.borrow_mut(), log.spans);
-        let cache = undo(&mut self.cache.borrow_mut(), log.cache);
-        let tables = undo(&mut self.tables.borrow_mut(), log.tables);
+        let spans = undo(&mut self.budget.tally.spans.borrow_mut(), log.spans);
         let admitted = undo(&mut self.budget.tally.admitted.borrow_mut(), log.admitted);
-        spans.and(cache).and(tables).and(admitted)
+        spans.and(admitted)
+    }
+
+    /// The rebuild scan's continuation: `None` before the scan starts
+    /// and after it ends.
+    pub(crate) fn scan_state(&self) -> RefMut<'_, Option<ScanState>> {
+        self.scan.borrow_mut()
+    }
+
+    /// What `read` answers from the page tree walk's continuation: `None` when no walk is in
+    /// progress.
+    pub(crate) fn page_walk<R>(&self, read: impl FnOnce(Option<&PageWalk>) -> R) -> R {
+        read(self.walk.borrow().as_ref())
+    }
+
+    /// A commit point of the page tree walk (ADR 0045 point 6): `write` changes the
+    /// continuation, then the state commits ([`Self::commit`]), so the continuation and every
+    /// counter agree. A `write` that fails commits nothing; nothing here puts back what it
+    /// changed, so it must leave the continuation as it found it (the walk's does: its only
+    /// fallible step, the insert into `seen`, comes before its other changes).
+    pub(crate) fn commit_page_walk<E>(
+        &self,
+        write: impl FnOnce(&mut Option<PageWalk>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        write(&mut self.walk.borrow_mut())?;
+        self.commit();
+        Ok(())
+    }
+
+    /// Takes the page tree walk's continuation out, with no commit point: the walk answered
+    /// something final, so no rerun resumes it.
+    pub(crate) fn drop_page_walk(&self) {
+        *self.walk.borrow_mut() = None;
     }
 
     pub(crate) fn budget(&self) -> &LexBudget {
@@ -807,17 +943,23 @@ impl DocState {
         self.budget.set_cancel(cancel);
     }
 
+    /// The tally's spans: the objects the job's outer reads checked (ADR 0046 point 6).
     pub(crate) fn spans(&self) -> Ref<'_, BTreeMap<usize, usize>> {
-        self.spans.borrow()
+        self.budget.tally.spans.borrow()
     }
 
-    /// Records the span `start..end`, logged; the span the key held before, if any.
+    /// The spans of the sections and trailers `open` read.
+    pub(crate) fn sections(&self) -> &BTreeMap<usize, usize> {
+        &self.sections
+    }
+
+    /// Records the span `start..end` in the tally, logged; the span the key held before, if any.
     pub(crate) fn insert_span(
         &self,
         start: usize,
         end: usize,
     ) -> Result<Option<usize>, SyntaxError> {
-        let mut spans = self.spans.borrow_mut();
+        let mut spans = self.budget.tally.spans.borrow_mut();
         if self.op.is_some() {
             log_first(&mut self.log.borrow_mut().spans, &spans, start)?;
         }
@@ -827,29 +969,46 @@ impl DocState {
     /// Takes back the span at `start` that the same call's [`Self::insert_span`] added to an
     /// absent key, which logged the key first: nothing more is logged.
     pub(crate) fn take_back_span(&self, start: usize) {
-        self.spans.borrow_mut().remove(&start);
+        self.budget.tally.spans.borrow_mut().remove(&start);
     }
 
-    pub(crate) fn cached(&self, r: ObjRef) -> Option<Arc<Cached>> {
-        self.cache.borrow().get(&r).map(Arc::clone)
+    /// The entry cached as `key`, with no change of recency (a peek).
+    #[cfg(test)]
+    pub(crate) fn cached(&self, key: impl Into<Key>) -> Option<Arc<Cached>> {
+        self.cache.get(key.into())
     }
 
-    pub(crate) fn is_cached(&self, r: ObjRef) -> bool {
-        self.cache.borrow().contains_key(&r)
+    /// The entry cached as `key` for a read of it: an evictable one becomes the most recently
+    /// used.
+    pub(crate) fn lookup(&self, key: Key) -> Option<Arc<Cached>> {
+        self.cache.lookup(key)
     }
 
-    /// Caches `entry` as `r`, logged.
-    pub(crate) fn cache_object(&self, r: ObjRef, entry: &Arc<Cached>) -> Result<(), SyntaxError> {
-        let mut cache = self.cache.borrow_mut();
-        if self.op.is_some() {
-            log_first(&mut self.log.borrow_mut().cache, &cache, r)?;
-        }
-        mem::btree_insert(&mut cache, r, Arc::clone(entry)).map(|_| ())
+    #[cfg(test)]
+    pub(crate) fn is_cached(&self, key: impl Into<Key>) -> bool {
+        self.cache.contains(key.into())
     }
 
-    /// Whether the job admitted `r` (ADR 0046 point 5).
-    pub(crate) fn is_admitted(&self, r: ObjRef) -> bool {
-        self.budget.tally.admitted.borrow().contains_key(&r)
+    /// Caches `entry` as `key`, which the job admitted ([`Self::admit`]), evicting values it
+    /// hasn't admitted, least recently used first, until the cache's costs with it fit in
+    /// `max` beside the non-evictable charges ([`ValueCache::insert_pinned`]). Not logged.
+    pub(crate) fn cache_admitted(
+        &self,
+        key: Key,
+        entry: &Arc<Cached>,
+        max: u64,
+    ) -> Result<bool, SyntaxError> {
+        self.cache
+            .insert_pinned(key, entry, max.saturating_sub(self.kept.get()))
+    }
+
+    /// Whether the job admitted `key` (ADR 0046 point 5).
+    pub(crate) fn is_admitted(&self, key: impl Into<Key>) -> bool {
+        self.budget
+            .tally
+            .admitted
+            .borrow()
+            .contains_key(&key.into())
     }
 
     /// The retained costs of the values the job admitted, added up.
@@ -857,78 +1016,82 @@ impl DocState {
         self.budget.tally.admitted_total.get()
     }
 
-    /// Admits `r`, whose retained cost is `cost`, in the job: logged, and added to the total.
-    pub(crate) fn admit(&self, r: ObjRef, cost: u64) -> Result<(), SyntaxError> {
+    /// Admits `key`, whose retained cost is `cost`, in the job: logged, added to the order and
+    /// to the total. A refused charge admits nothing.
+    pub(crate) fn admit(&self, key: impl Into<Key>, cost: u64) -> Result<(), SyntaxError> {
+        let r = key.into();
         let tally = &self.budget.tally;
+        let mut order = tally.order.borrow_mut();
+        mem::push(&mut order, (r, cost))?;
         let mut admitted = tally.admitted.borrow_mut();
-        if self.op.is_some() {
-            log_first(&mut self.log.borrow_mut().admitted, &admitted, r)?;
+        let logged = match self.op {
+            Some(_) => log_first(&mut self.log.borrow_mut().admitted, &admitted, r),
+            None => Ok(()),
+        };
+        if let Err(e) = logged.and_then(|()| mem::btree_insert(&mut admitted, r, ()).map(drop)) {
+            order.pop();
+            return Err(e);
         }
-        mem::btree_insert(&mut admitted, r, ())?;
         tally
             .admitted_total
             .set(tally.admitted_total.get().saturating_add(cost));
+        self.cache.pin(r);
         Ok(())
     }
 
-    /// Takes back the admission of `r` that the same call's [`Self::admit`] made, with its
-    /// cost: nothing more is logged.
-    pub(crate) fn take_back_admission(&self, r: ObjRef, cost: u64) {
-        let tally = &self.budget.tally;
-        tally.admitted.borrow_mut().remove(&r);
-        tally
-            .admitted_total
-            .set(tally.admitted_total.get().saturating_sub(cost));
+    /// Takes back every admission after the first `since` ([`LexBudget::take_back_admissions`]);
+    /// each value stays cached, evictable again.
+    pub(crate) fn take_back_admissions(&self, since: usize) {
+        self.budget
+            .take_back_admissions(since, |key| self.cache.release(key));
     }
 
-    pub(crate) fn table(&self, stream: u32) -> Option<Arc<Table>> {
-        self.tables.borrow().get(&stream).map(Arc::clone)
+    /// Puts the noted kinds and the job's admissions back to `mark` ([`LexBudget::take_back`]);
+    /// each value taken back stays cached, evictable again.
+    pub(crate) fn take_back(&self, mark: Mark) {
+        self.budget.take_back(mark, |key| self.cache.release(key));
     }
 
-    /// Caches `table` as the offset table of object stream `stream`, logged.
-    pub(crate) fn cache_table(&self, stream: u32, table: &Arc<Table>) -> Result<(), SyntaxError> {
-        let mut tables = self.tables.borrow_mut();
-        if self.op.is_some() {
-            log_first(&mut self.log.borrow_mut().tables, &tables, stream)?;
+    /// Takes the admission order back to its first `since` entries outside a read (a restore,
+    /// the next job's `begin`), releasing each value taken out, in admission order.
+    fn release_since(&self, since: usize) {
+        let mut order = self.budget.tally.order.borrow_mut();
+        let since = since.min(order.len());
+        for (key, _) in order.drain(since..) {
+            self.cache.release(key);
         }
-        mem::btree_insert(&mut tables, stream, Arc::clone(table)).map(|_| ())
     }
 
-    /// Takes back the table of `stream` that the same call's [`Self::cache_table`] added to an
-    /// absent key, which logged the key first: nothing more is logged.
-    pub(crate) fn take_back_table(&self, stream: u32) {
-        self.tables.borrow_mut().remove(&stream);
-    }
-
-    /// Empties the cache, the tables and the job's admitted values and sets `retained` and its
+    /// Empties the cache (objects and tables) and the job's admitted values and sets `retained` and its
     /// kept part to 0 (a handler attached, ADR 0022 point 7). An operation in progress is ended
     /// first ([`Self::end`]), so the clear is never logged and no restore can reach back past
     /// it; the encrypted open, its one caller, has none in progress (an `EncryptedDocument`
     /// begins none).
     pub(crate) fn clear_caches(&mut self) {
         self.end();
-        self.cache.get_mut().clear();
-        self.tables.get_mut().clear();
+        self.cache.clear();
         self.budget.tally.admitted.get_mut().clear();
+        self.budget.tally.order.get_mut().clear();
         self.budget.tally.admitted_total.set(0);
-        self.retained.set(0);
         self.kept.set(0);
     }
 
+    /// Bytes charged to `Limits::max_retained_bytes_per_document`: the cache's costs and the
+    /// non-evictable charges.
     pub(crate) fn retained(&self) -> u64 {
-        self.retained.get()
+        self.cache.total().saturating_add(self.kept.get())
     }
 
     pub(crate) fn kept(&self) -> u64 {
         self.kept.get()
     }
 
-    pub(crate) fn set_kept(&self, bytes: u64) {
-        self.kept.set(bytes);
-    }
-
-    pub(crate) fn set_retained(&self, bytes: u64) {
-        self.retained.set(bytes);
+    /// Adds `cost` to the non-evictable charges, then evicts values the job hasn't admitted,
+    /// least recently used first, until the cache fits beside them under `max`.
+    pub(crate) fn keep(&self, cost: u64, max: u64) {
+        let kept = self.kept.get().saturating_add(cost);
+        self.kept.set(kept);
+        self.cache.evict_to(max.saturating_sub(kept));
     }
 
     pub(crate) fn missed(&self) -> bool {
@@ -951,7 +1114,13 @@ impl DocState {
     /// Objects cached (tests).
     #[cfg(test)]
     pub(crate) fn cache_len(&self) -> usize {
-        self.cache.borrow().len()
+        self.cache.len()
+    }
+
+    /// The values the job hasn't admitted, least recently used first (tests).
+    #[cfg(test)]
+    pub(crate) fn evictable(&self) -> Vec<Key> {
+        self.cache.evictable()
     }
 
     /// Log entries held (tests: one per distinct key).

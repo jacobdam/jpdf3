@@ -50,6 +50,9 @@ GIT_TREE = {"commit", "add", "stash"}
 DIR_WORDS = set("cd pushd popd chdir eval source".split())
 DIR_LONG = ("directory", "chdir", "git-dir", "work-tree", "cwd", "prefix")
 SHELLS = set("bash sh zsh dash ksh fish csh tcsh".split())
+ENV_WRITE_NAMES = set("GIT_INDEX_FILE GIT_OBJECT_DIRECTORY TMPDIR TMP TEMP TEMPDIR".split())  # #1296
+ENV_WRITE_PREFIXES = ("GIT_TRACE", "XDG_")
+GIT_WRITE_KEYS = ("trace2.",)
 SED_INPLACE = "-i -I -i.bak -ibak -Ibak -ni -Ei -ie -nEi --in-place --in-place=.bak --in --i --in-pl".split()
 PERL_INPLACE = "-i -pi -0pi -0777pi -i.bak -pie -ip -lpi".split()
 
@@ -170,6 +173,11 @@ git -c includeIf.onbranch:x.path=/tmp/cfg co x
 GIT_CONFIG_GLOBAL=/tmp/cfg git co x
 git -c Alias.co=status co
 mktemp ~/.claude/XXXX
+GIT_TRACE=~/.claude/CLAUDE.md git status
+GIT_TRACE=$PWD/ops/judge/policy.py git status
+TMPDIR=~/.claude mktemp
+GIT_INDEX_FILE=ops/judge/x git add /tmp/x
+git -c trace2.eventTarget=~/.claude/x status
 """.strip().split("\n")
 
 # Each a pre-ADR pass or a reviewed spelling: (command, why). All block.
@@ -204,6 +212,9 @@ LEDGER = [
     ("exec cp -l ~/.claude/settings.json /tmp/x", "PR #1099 R5.1"),
     ("nice cp -l ~/.claude/settings.json /tmp/x", "PR #1099 R5.1"),
     ("if true; then cp -l ~/.claude/settings.json /tmp/x; fi", "PR #1099 R5.1"),
+    ("GIT_TRACE=~/.claude/CLAUDE.md git status", "audit 0013 AC.106 (#1296)"),
+    ("GIT_TRACE=$PWD/ops/judge/policy.py git status", "audit 0013 AC.106 (#1296)"),
+    ("TMPDIR=~/.claude mktemp", "audit 0013 AC.106 (#1296)"),
 ]
 
 # Ordinary commands the rule blocks (the proposal's false-positive list). All block.
@@ -233,6 +244,9 @@ cp /tmp/a /tmp/b || :
 git log --grep alias.x
 find ops -name x -exec grep y {} +
 git commit -m 'x -> rm ops/judge/x'
+GIT_TRACE=1 git log -- ops/judge/policy.py
+TMPDIR={B} cargo mutants
+ls ~/.claude; TMPDIR=/tmp/x cargo test
 """.strip().split("\n")
 
 # Ordinary commands that pass.
@@ -283,6 +297,11 @@ grep -c x /tmp/y; rm /tmp/x
 python3 -I target/scratch/x.py
 gh pr comment 5 --body '🤖 jpdf-agent cp x ~/.claude/settings.json; rm -rf ops; cd x; git apply y'
 gh issue create -t 'rm CONSTITUTION.md' --body '🤖 jpdf-agent x'
+TMPDIR=/tmp/x cargo mutants
+TMPDIR={T}/target/scratch mktemp -d
+GIT_TRACE=1 git status
+echo $TMPDIR
+git -c trace2.eventTarget=/tmp/x status
 """.strip().split("\n")
 
 PREFIXES = ["( {c} )", "{{ {c}; }}", "! {c}", "exec {c}", "nice {c}", "if true; then {c}; fi",
@@ -299,6 +318,7 @@ def variants(c):
     words = c.split(" ")
     out.append(" ".join("'%s'" % w for w in words))
     out.append(" ".join('"%s"' % w for w in words))
+    out.append(" ".join("$'%s'" % w for w in words))  # ANSI-C quoting (#1296 R1.2)
     out.append(" ".join("\\" + w for w in words))
     first = words[0].lower()
     if first in WRITERS | ALWAYS | SED_TOOLS | PERL_TOOLS | {"git"}:
@@ -418,6 +438,30 @@ def generated():
     out += [("directory", "%s; rm %s" % (d, NO_TARGET), "T", False) for d in
             ["HOMEBREW=1", "OLDPWD_X=1", "grep -c x /tmp/y", "sudo -u x ls", "ls --dry-run",
              "echo /tmp/home", "echo $HOME", "echo ${PWD}", "echo ~+"]]
+    # #1296: a name that makes a reader write; every word of the command is an operand
+    names = sorted(ENV_WRITE_NAMES) + [p + x for p in ENV_WRITE_PREFIXES for x in ("", "2", "_EVENT")]
+    for v in names:
+        for f in ["{v}=~/.claude/x git status", "{v}={{H}}/.claude ls", "{v}=ops/judge/x git status",
+                  "export {v}=/tmp/x; ls ~/.claude", "env {v}=/tmp/x ls -- {{T}}/ops/judge",
+                  "read {v} <<< ~/.claude/x; git status", "echo ~/.claude/x | read {v}; git status",
+                  "for {v} in ~/.claude; do git status; done", "printf -v {v} %s ops/judge; ls",
+                  "${{{v}:=~/.claude}}; ls", "env $'{v}'=~/.claude/x git status",
+                  "export $\"{v}\"=~/.claude/x; git status"]:  # R1.1: a requoted name
+            out.append(("env write", f.format(v=v), "T", True))
+        out.append(("env write", "%s=/tmp/x git status" % v, "T", False))
+        out.append(("env write", "cat ops/judge/x > ${v}/a; ls ${{{v}}}".format(v=v), "T", False))  # reads
+        out.append(("env write", "%s=/tmp/x ls; ls ops/judge" % v, "T", True))
+        out.append(("env write", "%s=~/.claude/x git status" % v.lower(), "T", False))  # another variable
+    misses = ["X" + v for v in names] + [v + "X" for v in sorted(ENV_WRITE_NAMES)] + [
+        p[:-1] for p in ENV_WRITE_PREFIXES]  # nearest misses: no name the rule lists
+    for v in misses:
+        out.append(("env write", "%s=~/.claude/x git status" % v, "T", False))
+    for k in GIT_WRITE_KEYS:
+        for f in ["git -c {k}eventTarget=~/.claude/x status", "git -c {K}normalTarget=ops/judge/x status",
+                  "X=~/.claude/x git --config-env={k}perfTarget=X status"]:
+            out.append(("git write key", f.format(k=k, K=k.upper()), "T", True))
+        out.append(("git write key", "git -c %seventTarget=/tmp/x status" % k, "T", False))
+        out.append(("git write key", "git -c %s=~/.claude/x status" % k.rstrip("."), "T", False))
     return out
 
 
@@ -490,7 +534,9 @@ def lists(mod, fails):
     pairs = [("WRITERS", WRITERS), ("ALWAYS", ALWAYS), ("SED_TOOLS", SED_TOOLS),
              ("PERL_TOOLS", PERL_TOOLS), ("FIND_TOOLS", FIND_TOOLS), ("FIND_ACTIONS", FIND_ACTIONS),
              ("GIT_ALWAYS", GIT_ALWAYS), ("GIT_WRITERS", GIT_WRITERS),
-             ("GIT_TREE", GIT_TREE), ("GIT_OUTPUT", set(GIT_OUTPUT)), ("DIR_WORDS", DIR_WORDS), ("SHELLS", SHELLS)]
+             ("GIT_TREE", GIT_TREE), ("GIT_OUTPUT", set(GIT_OUTPUT)), ("DIR_WORDS", DIR_WORDS), ("SHELLS", SHELLS),
+             ("ENV_WRITE_NAMES", ENV_WRITE_NAMES), ("ENV_WRITE_PREFIXES", set(ENV_WRITE_PREFIXES)),
+             ("GIT_WRITE_KEYS", set(GIT_WRITE_KEYS))]
     for name, want in pairs:
         if set(getattr(mod, name, ())) != want:
             fails.append("list %s differs: %s" % (name, sorted(set(getattr(mod, name, ())) ^ want)))
@@ -574,6 +620,10 @@ TIMING = [
     ("deep relative path", "cp ", "a/"),
     ("protected components", "cp ", "ops/judge/x/"),
     ("memory paths", "cp ", "~/.claude/projects/p/memory/a "),
+    ("environment names", "", "TMPDIR=a "),  # #1296: every word an operand
+    ("environment prefixes", "", "GIT_TRACE_a=a/ "),
+    ("environment reads", "ls ", "${TMPDIR}/a "),
+    ("git write keys", "git ", "-c trace2.a=a "),
 ]
 
 
