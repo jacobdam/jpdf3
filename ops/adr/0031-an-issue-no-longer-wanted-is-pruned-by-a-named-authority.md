@@ -13,7 +13,9 @@ prune closes, reframes and questions) and its Retro row, ADR 0012's `Ops` conseq
 or removes no label and edits no body, as P7 keeps). Touches no protected
 path. Its exceptions restate which issues carry owner text (ADR 0011 §7, ops/TICK.md §2 rule
 a) and change none of it, so a review of it and of its task runs in the strict lane
-(ops/tick/review.md Lanes). A design ADR merges 24 hours after the latest of: its PR marked
+(ops/tick/review.md Lanes). Enforcement 3's search form fails in `gh` (`Invalid search
+query`: it re-quotes the phrase; probed 2026-12-12, #909); ops/tick/retro.md step 5 gives the
+form that works. A design ADR merges 24 hours after the latest of: its PR marked
 ready, its last `ai-review` success, the owner's last `/release`, unless the owner comments
 `/hold` (ADR 0011 §7; ops/tick/design-technical.md step 5).
 

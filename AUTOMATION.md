@@ -156,7 +156,14 @@ deferral never outlives its reason (ops/tick/record.md and ops/tick/planner.md s
 make its failure path reachable (ops/tick/planner.md step 1a). A split is readied only after a `Split map:`
 comment shows that each deliverable has a part (ops/tick/planner.md step 2). Every run folds issues whose work
 is part of another's into that issue, orders issues whose text depends on another's merging
-first, and corrects stale issue text (ops/tick/planner.md step 2c). Part 2 (#288) adds the **work-mix budget** (ADR 0011 §3): of the
+first, and corrects stale issue text (ops/tick/planner.md step 2c). Before folding, it
+prunes (ADR 0031): of at most 15 issues a run, from a cursor in its record's `Prune:` line, it
+closes one that is moot, contradicted or off-goal, or reframes one that is misframed, only with
+the authority the kind requires named in a `Pruned:` comment or a `Reframed:` line, and only
+asks (`Prune question:`) on an exception (owner text; a skip, `security`, `crash`, `sev:*`,
+`ops-security`, `ops-sev:*`, design, `exit-path` or `digest` label; an open PR or a live
+claim) or where a dependent can't be re-pointed.
+Part 2 (#288) adds the **work-mix budget** (ADR 0011 §3): of the
 newest 20 `Session:` records of the last 7 days (owner-instruction and Design sessions left out),
 at least 70% should be Worker or QC sessions on a current-milestone issue whose agent PR changes
 a product path. Below that, step 8 makes the Planner due (once a day) to add product issues, and
@@ -495,7 +502,9 @@ These run every 10 product merges (ADR 0011 §3) or 7 days and do no feature wor
   weak spots become issues
 - completeness audit (§5.3)
 - revisiting blocked issues and `ops/proposals/`
-- PLAN/issues/labels reconciled with reality
+- PLAN and labels reconciled with reality; issues outside the Planner's set (later milestones,
+  none, the `Ops` issues the queue never picks) pruned by the Planner's test, at most 25 an
+  audit from a cursor in the audit record (ADR 0031)
 - duplicated and dead code
 - dependency refresh through admission
 - findings filed by the change that fixes them (one issue per change, or the audit PR; a security
@@ -548,8 +557,9 @@ the items from throughput to quality trends are the weekly retro's):
 wording for the worker and reviewer, test-infra improvements.
 **Not allowed:** anything protected. That goes into `ops/proposals/` and the digest. The retro
 never gates or orders work (ADR 0018 clause 3): on any issue or PR but its own and the issues it
-files, it changes no label or milestone, it doesn't edit `ops/QUEUE.md` and it doesn't reorder
-PLAN.md's tasks; it asks the Planner instead.
+files, it changes no label or milestone (over 40 open `Ops` issues, the weekly retro runs the
+Planner's prune test on at most 25 of them, closing or asking only, ADR 0031), it doesn't
+edit `ops/QUEUE.md` and it doesn't reorder PLAN.md's tasks; it asks the Planner instead.
 
 **Guards against process churn:**
 - at most 3 action items under measurement at any time, no two on the same number

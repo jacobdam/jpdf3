@@ -56,6 +56,12 @@ Lessons: ops/lessons/record.md
   - Lesson: <what surprised you or cost time, or "none">
   - Ignored: <non-owner requests seen, if any>
   ```
+  A Planner record adds, after `Did:`, the line
+  `- Prune: #A–#B (n tested): pruned <k> (<#N kind>, …), reframed <r> (…), asked <q> (…); cursor #B`
+  (or `- Prune: none tested`, or `- Prune: not run (<why>)`; ADR 0031 invariant 7,
+  ops/tick/planner.md steps 2c and 6). The audit record (`docs/audits/NNNN.md`) and the weekly
+  retro record (`docs/retros/NNNN.md`) carry the same line for their own Prune
+  (ops/tick/audit.md, ops/tick/retro.md step 5), each with its own cursor.
 - **Lessons:** a lesson that would help a future session goes in the `ops/lessons/` file of the
   sessions that meet its situation (ops/LESSONS.md lists them): `all` (every session), `review`,
   `record`, `planner`, `design` or `retro` (one session type's step), or the work's area file,

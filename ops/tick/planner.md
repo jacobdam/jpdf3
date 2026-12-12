@@ -35,7 +35,10 @@ the product queue (`design-product` plus `ready`, ops/tick/design-product.md; an
 gate them.
 1. **Load:** `ops/QUEUE.md`, the current milestone's open issues
    (`gh issue list --state open --milestone <Mn> --limit 200 --json number,title,labels,body`),
-   PLAN.md §8 (the milestone's row) and `cargo xtask metrics`. No code.
+   PLAN.md §8 (the milestone's row) and `cargo xtask metrics`. No code. For step 2c's Prune,
+   also the goal and authority lists it tests against: `docs/PRODUCT.md` §2 and §3, PLAN.md
+   §1's explicit non-goals, both ADR indexes (`docs/adr/README.md`, `ops/adr/README.md`) and
+   the principle headings (the `## P` lines of docs/PRINCIPLES.md and ops/PRINCIPLES.md).
 1a. **Deferrals** (owner, #461; every run, reruns included): load every open issue labeled
    `deferred`, in any milestone or none
    (`gh issue list --state open --label deferred --limit 200 --json number,title,labels,milestone`),
@@ -144,8 +147,14 @@ gate them.
    for it (its scope or exit columns) or moves a criterion of `ops/judge/gates.toml` for it, and
    each product-area issue such an issue names on its `Depends on:` line, directly or through
    others; remove the label from any that no longer qualifies, and from any issue outside the
-   current milestone. A process-area issue a gate needs is held by term 1 and never gets the
-   label. When a milestone becomes current, label its exit path in that run.
+   current milestone. A **moot** issue (every item it asks for already holds on main, by an
+   authority step 2c's Prune would name; ADR 0031 invariant 3) no longer qualifies under either
+   clause, even when an `exit-path` issue names it on its `Depends on:` line: its closing
+   delivers nothing the row still lacks. Remove the label from it and don't add it back in this
+   run; a later Prune pass (step 2c, when its cursor reaches it) closes it, or, while a
+   dependent is one of its exceptions (that `exit-path` issue included), only asks, and it
+   waits for the owner. A process-area issue a
+   gate needs is held by term 1 and never gets the label. When a milestone becomes current, label its exit path in that run.
    **Owner picks and pulls stay** (ADR 0019 clauses 3 and 4): no move of this step (the move to
    `Ops`, the milestone moves) takes an owner pick out of its milestone, or an issue that a
    `Pulled from Ops:` comment by `jacobdam` holds (term 6) while no newer owner statement moved
@@ -181,7 +190,11 @@ gate them.
    Discoveries) and make ADR 0012 §3's and §4's moves (#308 and #248 to M1, with
    #248's and #251's `Depends on: #247` changed to #308; #250 to M3; #251 to M4; #247 to `Ops`
    labeled `deferred`; then ops/tick/record.md's Discoveries rule over the open M0 issues, which keeps #196,
-   #195 and #179 and moves #313, #314, #319 and #328 to `Ops`), with a comment on each. Close nothing.
+   #195 and #179 and moves #313, #314, #319 and #328 to `Ops`), with a comment on each. Close
+   nothing in this step: an issue that no longer qualifies loses `ready` and stays open. Of the
+   issues step 2 gates, one whose work is in another issue or no longer wanted is closed only
+   by step 2c's Fold or Prune, each with its own comment (step 1b's rejected-design closes and
+   step 6's undo are their own rules).
 2a. **Issue groups by judgement** (ADR 0012 §3, until #247's area threshold is built): when you
    see a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with no
    open `design` issue or merged design ADR covering it, file a `design` issue labeled `ready`
@@ -191,9 +204,14 @@ gate them.
    --limit 200`) and, for each tagged one (by `jacobdam`) whose body names an audit record
    (`docs/audits/NNNN.md`), add `ready` when its group meets this test with that issue itself
    left out of "no open `design` issue covering it", else say why in a tagged comment on it,
-   unless your newest such comment there already gives that reason. Only a full run does this:
-   a `planner new-issues` rerun skips step 2a, so such an issue waits for the next full Planner
-   run.
+   unless your newest such comment there already gives that reason. **A retro's false-prune
+   `design` issue** (ADR 0031 Enforcement 3; ops/tick/retro.md step 5): add `ready`
+   to an open tagged one (by `jacobdam`) whose first body line after the tag starts `False
+   prunes over ADR 0031's bound:` and whose body names the false prunes (the issues and their
+   kinds), whether or not the retro record it names reached main: the false prunes are on GitHub
+   (their `Pruned:` comments, reopens and refiled work), where the design session re-reads them.
+   It needs no group test. Only a full run does this: a `planner new-issues` rerun skips step
+   2a, so such an issue waits for the next full Planner run.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it
@@ -205,9 +223,63 @@ gate them.
    alone doesn't name the parent: ops/tick/design-technical.md output 2's design issue carries one too and is not a part,
    and an escalated PR's tasks name the escalated issue there. A part that already has another
    parent stays where it is; note it in the journal.
-2c. **Fold and order** (every run; a `planner new-issues` rerun compares its new issues with
-   the milestone's open ones). Compare the milestone's open issues pairwise, by their text and
-   the files and spec sections they name:
+2c. **Prune, fold and order** (every run; a `planner new-issues` rerun compares its new issues
+   with the milestone's open ones). Prune tests issues one by one, first; then compare the
+   milestone's open issues pairwise, by their text and the files and spec sections they name,
+   to fold and order:
+   - **Prune** (ADR 0031; P20). **Set:** the current milestone's open issues and the
+     open `Ops` issues labeled `ops-tier:1`, `ops-tier:2` or `ops-sev:high`; at most **15** a
+     run, in issue number order from the first above the cursor (`cursor #B` in the `Prune:` line
+     of the newest Planner journal record that names one; none yet: the lowest), wrapping past
+     the highest.
+     A `planner new-issues` rerun tests its new issues instead and leaves the cursor. While a
+     Planner PR is held (step 6), Prune doesn't run. Read each issue with its comments (a Worker
+     or reviewer names a candidate there; no other session prunes).
+     **Test** (invariant 1): the issue is one of four kinds, each with an authority on main or
+     GitHub the action names; no authority, no prune, and age, size or tier is none.
+     *Moot:* every item it asks for already holds on main (a merged PR, a commit, an issue
+     closed as completed, a merged ADR). *Contradicted:* it asks for a change that an accepted
+     ADR clause, a principle (by ID), a `docs/PRODUCT.md` line, a CONSTITUTION rule or an
+     untagged owner comment (by URL) rules out, and it doesn't ask to change that authority.
+     *Off-goal:* it asks for a non-goal (`docs/PRODUCT.md` §3, PLAN.md §1's explicit
+     non-goals, that line named); or, agent-filed, it serves no journey ID, PLAN.md §4 or §8
+     row, principle or CONSTITUTION rule (product area), or fits none of ops/tick/record.md's
+     four `Ops` label definitions (process area), the list named. *Misframed:* the need is
+     real, but such an authority (or a merged change to the files it names) shows the asked
+     change is the wrong one; a body with some items moot is misframed.
+     **Exceptions** (invariant 3; asked, never closed or edited): an untagged owner issue; a
+     tagged issue labeled `human` or with any untagged owner comment; an owner pick (step 2);
+     an issue labeled `owner-todo`, `security`, `crash`, any `sev:*`, `ops-security`, any
+     `ops-sev:*`, `design`, `design-pending`, `design-product`, `deferred`, `blocked`,
+     `exit-path` or `digest`; one with an open PR or a live claim (`in-progress` with a
+     worktree or PR on its branch). On one, post a tagged comment whose first line is
+     `🤖 jpdf-agent Prune question: <kind> (<authority>)` with the options (close, reframe,
+     keep), unless one by `jacobdam` with the same kind and authority is on it, and change
+     nothing else.
+     Against owner text (an owner issue, or the parts an owner comment adopted) only a newer
+     untagged owner comment or a CONSTITUTION rule is an authority.
+     **Dependents first** (invariant 4): an issue named on an open issue's `Depends on:` line,
+     or as the fix a deferred issue names (step 1a), is pruned only as moot and only when every
+     such dependent is agent-filed and outside the exceptions: first remove its entry from
+     each dependent's `Depends on:` line with a tagged comment naming the authority. Otherwise
+     post the `Prune question` on it and a tagged comment naming it on each dependent, and
+     close or edit nothing.
+     **Reopen stands** (invariant 5): after a `reopened` event at or after its newest
+     `Pruned:` comment (by `createdAt`), only an authority merged or written after the reopen
+     counts.
+     **Actions** (invariant 2), on any other agent-filed issue (tagged body, by `jacobdam`;
+     one by another login gets a question at most): moot, contradicted or off-goal: close it as
+     not planned with a tagged comment whose first line is
+     `🤖 jpdf-agent Pruned: <kind> (<authority>)` and that says what would make the work wanted
+     again. Misframed: edit the body: under the tag a first line
+     `Reframed: <authority> (<date>)`, the asked change rewritten to the one the authority
+     calls for, done items struck; remove `ready` (the next run's step 2 gates the new text).
+     While a retro's false-prune `design` issue (step 2a) is open, the kind it names as asked
+     only gets a question, not a close (ADR 0031 Enforcement 3: until that design merges; a
+     close of the issue unmerged ends it too, since no design will merge); find it with
+     `gh issue list --state open --label design --search "False prunes over ADR 0031 in:body"
+     --json number,author,body`, keeping only an issue by `jacobdam` whose first body line after
+     the tag starts `False prunes over ADR 0031's bound:`.
    - **Fold** issue B into issue A when B's work is part of A's (a duplicate, an item A already
      lists, a deferral or nit on a file A changes, or a test that pins the behavior A's fix
      changes), so that doing B alone would mean a second PR through the same code or a
@@ -244,8 +316,9 @@ gate them.
      tagged comment correcting it; on an agent-filed issue also fix the body when the stale
      text is a line the scheduler reads (`Depends on:`, `Designed in:`).
 
-   This step is an exception to step 2's "Close nothing": it closes only folded issues, each
-   with its `Folded into` comment. List each fold and order in `ops/QUEUE.md` (step 5).
+   This step is an exception to step 2's "Close nothing": it closes only folded and pruned
+   issues, each with its `Folded into` or `Pruned:` comment. List each prune, reframe,
+   question, fold and order in `ops/QUEUE.md` (step 5).
 3. **Design ahead** (ADR 0011 §6), when the milestone has no plan yet (`planner due` names it):
    list the cross-cutting concerns the milestone introduces (M2's image decoding: memory,
    untrusted input, threading, the CLI) and, for each with no docs/PRINCIPLES.md entry, file a
@@ -369,7 +442,8 @@ gate them.
 5. **Write `ops/QUEUE.md`** from what GitHub shows after steps 2–4a: the `Milestone: <Mn>` line
    (the scheduler's step 8 reads it from main), a `Planned:` line with the date, the ready list
    in step 10's order (dependencies closed; rule i's order: the override, then the product queue
-   with `exit-path` first, and the Ops queue listed apart), the issues waiting on a dependency, the ones not workable and why, step 2c's folds and orders, the
+   with `exit-path` first, and the Ops queue listed apart), the issues waiting on a dependency, the ones not workable and why, step 2c's prunes, reframes, questions (each with its issue,
+   kind and authority), folds and orders, the
    critical path to the milestone's gate, the design-ahead list, the open `deferred` issues
    with their `Undefer when:` conditions (step 1a's `## Deferred without a condition` section
    when it lists any), and the work mix (the brief's
@@ -377,17 +451,26 @@ gate them.
    picks from them. Change the file (and its `Planned:` date) only when its content changes.
 6. **Record:** the journal entry (`- Session: <first line>`, such as `- Session: planner
    new-issues`, which makes later picks that day skip step 8, counts as one of the day's 3 runs
-   and makes step 11 `idle` until an issue is filed after its file name's minute) is written even when nothing changed. When
+   and makes step 11 `idle` until an issue is filed after its file name's minute) is written even when nothing changed.
+   It has one line for step 2c's Prune (ADR 0031 invariant 7; ops/tick/record.md):
+   `- Prune: #A–#B (n tested): pruned <k> (<#N kind>, …), reframed <r> (…), asked <q> (…); cursor #B`,
+   or `- Prune: none tested`; a rerun's names its new issues and no cursor, and a run that
+   doesn't prune (a held Planner PR) writes `- Prune: not run (<why>)`. A run that prunes,
+   reframes or asks lists them in `ops/QUEUE.md` (step 5), so it is a work PR. When
    `ops/QUEUE.md` (or `docs/milestones/mN.md`, step 4) changes, it is a work PR
    (`Planner YYYY-MM-DD: <one line>`, `Closes` nothing) reviewed by ops/tick/review.md (ADR 0011 §3: only
    record commits skip review: journal and pending lesson files not on origin/main, ops/tick/review.md step 6); the brief adds this section and ADR 0011 §1, and
-   asks the reviewer to check each QUEUE.md line against GitHub, and each evidence link of a
+   asks the reviewer to check each QUEUE.md line against GitHub (for each prune, reframe and
+   question, P20's checks: not an exception, the kind's test holds for the authority read on
+   main or GitHub, dependents re-pointed first, the `Prune:` line matches the comments posted),
+   and each evidence link of a
    `docs/milestones/mN.md` (the run and its `headSha`, each issue's reason) against GitHub and main. Otherwise a records PR (ops/tick/record.md).
    A Planner PR closes no issue, so ops/tick/review.md's per-issue terms apply to the PR itself: K counts the
    rounds on that PR only and the ledger stays on the PR. It is never escalated to design: where
    ops/tick/review.md step 6 would escalate it (ops/tick/design-technical.md) or hand it to the owner, close it unmerged instead with a
    comment linking its ledger, undo the GitHub changes its open findings name (labels, milestone
-   moves; close, with a comment linking the ledger, an issue it
+   moves; reopen an issue it pruned and restore a body it reframed or a `Depends on:` entry it
+   removed, each with a comment linking the ledger; close, with a comment linking the ledger, an issue it
    created in step 2, 3 or 4, unless an open PR already links it: then leave it and put the
    finding in the issue below), and file one `discovery` issue in the current milestone with
    those findings and the link (a Planner pushes no tag and closes no milestone: the owner
@@ -398,7 +481,8 @@ gate them.
    merged.
    An owner `/hold` on a Planner PR: add `owner-todo` to the PR itself (it has no issue) and
    leave it, and remove it from the PR after the owner's `/release` (ops/tick/record.md);
-   while it is held, later Planners change labels only and write records PRs, not QUEUE.md.
+   while it is held, later Planners change labels only, run no Prune (step 2c) and write
+   records PRs, not QUEUE.md.
    If an open agent PR already changes `ops/QUEUE.md` (an earlier Planner's, still in CI or
    review, not held), don't open a second one: merge origin/main into it, update its QUEUE.md and
    records, and review the change there. Step 8's milestone term reads main only, so a Planner

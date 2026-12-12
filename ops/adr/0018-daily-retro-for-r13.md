@@ -10,6 +10,9 @@ AUTOMATION.md §11. A design ADR merges
 last `/release`, unless the owner comments `/hold` (ADR 0011 §7; ops/TICK.md §8 step 5).
 Amended by ADR 0027 (#800): clauses 3 and 4 file `stall` issues in `Ops` with `ops-tier:1`, not
 in the current milestone.
+Amended by ADR 0031 (#864): under clause 3, the weekly retro's over-40 `Ops` close is ADR 0031's
+prune test, and its actions are `Pruned:` closes and comments (`Prune question`, and a note on
+each dependent) only: it still adds or removes no label and edits no body.
 
 ## The problem class
 PLAN.md's goal is a product built by agents, with people "stepping in only at milestone
