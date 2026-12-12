@@ -13,7 +13,9 @@ journal links are relative to `ops/`, as they were there.
   [journal](journal/2026-12-11/0047-1341-selftest-timing.md)); a hosted macOS limits timeout after an engine merge
   → run `cargo xtask limits --mib 64` on the mini at main and at `<merge>~1`'s `crates/` and compare each case's `ms`
   and `counted_peak` (run 48873028208 matched to 3 % while hosted cases ran 25 to 50 % slower, #1456,
-  [journal](journal/2026-12-11/2114-main-red-re-resolve.md)); a `passing test count dropped` from tests deleted on
+  [journal](journal/2026-12-11/2114-main-red-re-resolve.md)), and one that keeps timing out with no regression behind it
+  is profiled, not retried (`jpdf-cli info` on its file under `/usr/bin/time -l`, `sample <pid> 5`: `re-resolve`
+  spent nearly all of its 12.8 s in the lexer's per-byte budget bookkeeping, PR #1458); a `passing test count dropped` from tests deleted on
   purpose → list them in a tagged comment and ask the owner for `/allow-test-drop N`, never filler tests (PR #1291, #520).
 - Reading or mirroring judge and CI data → match the judge's Python regex semantics (`\s` crosses newlines and includes
   U+001C–U+001F) and Actions' case-folding `startsWith`/`contains` (PR #27, PR #296 R1.1), and read the writer for every
