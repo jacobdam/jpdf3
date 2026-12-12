@@ -116,8 +116,8 @@ Self-check before review:
   | the kinds so far are kept | an untyped first page, stopped at the second, reports `UntypedPage` | three typed pages report none |
   | the report resumes after the loop | an indirect `/Count` in a later chunk: stops at 0, 1, 2 and 3 | a direct `/Count`: stops at 0, 1 and 2 |
   | an answer takes it out | after `Ok`, none | after `NeedData`, one |
-  | the answer is a commit point | a restore after `Ok` changes neither the recovery report nor the retained bytes (an indirect `/Count`) | — |
-  | no commit inside a kid | two stops in one kid (an indirect `/Type` in a later chunk) hold the same retained bytes | — |
+  | the answer is a commit point | a restore after `Ok` changes neither the recovery report nor the admitted bytes (an indirect `/Count`) | — |
+  | no commit inside a kid | two stops in one kid (an indirect `/Type` in a later chunk) hold the same admitted bytes (not the retained bytes: a restore leaves the cache, #1239) | — |
   | a rerun checks `max_pages` | 3 kids rerun at 2: `LimitExceeded("pages")` | at 3: answers |
   | a final error takes it out | `Malformed` in the loop: none | `NeedData`: one |
   | `end`, `cancel`, another `begin` take it out | none after each | a restore keeps it |
@@ -147,9 +147,10 @@ same on both, and `dense-kids` (the page tree case) took 1,568 ms against 1,567 
   rerun, gives the answer, recovery report and retained bytes of the walk with every chunk
   held, and stops with the continuation at each kid in turn (and at the report for an indirect
   `/Count`); no `NeedData` names a held chunk or none; two stops with the same kids finished
-  hold the same retained bytes (no commit inside a kid); an answer leaves no continuation, and
+  hold the same admitted bytes (`XrefDocument::admitted_bytes`, the job's admitted total; no
+  commit inside a kid); an answer leaves no continuation, and
   after it a restore under the
-  operation changes neither the recovery report nor the retained bytes (the answer is a commit
+  operation changes neither the recovery report nor the admitted bytes (the answer is a commit
   point).
 - `a_rerun_goes_on_from_the_continuation`, `a_rerun_skips_the_first_segment`,
   `a_rerun_checks_the_page_limit_of_its_call`, `a_kid_finished_before_a_stop_is_still_seen`,

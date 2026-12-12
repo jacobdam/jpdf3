@@ -47,9 +47,10 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
 5. **After `Cancelled`, the caller cancels the job** (ADR 0045 point 5): `XrefDocument::cancel`
    puts `DocState` back to the operation's last commit point (the tally included) and ends it.
    The same call again is a new job: `begin` of the operation (no longer in progress) sets the
-   tally to zero, and it gives the uncancelled result. Under ADR 0045 the cancel also takes the
-   job's cache writes back; ADR 0046 point 9 (c) keeps them, with task 3 of #1106 (#1239), which
-   moves the caches out of the undo log.
+   tally to zero, and it gives the uncancelled result. The values the job cached stay cached
+   (ADR 0046 point 9 (c); the caches are out of the undo log since #1239,
+   specs/core/resolve-cache.md item 8): the cancel takes back the job's admissions, so they are
+   evictable, and a later job's read of one replays its record.
 6. **The checkpoints in `jpdf-filters`.** `DecodeBudget` holds the job's signal:
    `DecodeBudget::new(&limits)` has none, `DecodeBudget::with_cancel(&limits, cancel)` checks
    `cancel`. Every stage's budget checkpoint, where the stage reads its cap from the budget

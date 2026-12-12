@@ -24,9 +24,10 @@ pub const SCOPE: [(&str, bool); 3] = [
 ];
 
 /// The modules that may hold a `Cell` or `RefCell` (spec item 5).
-pub const CELL_MODULES: [&str; 2] = [
+pub const CELL_MODULES: [&str; 3] = [
     "crates/jpdf-syntax/src/doc_state.rs",
     "crates/jpdf-syntax/src/file_bytes.rs",
+    "crates/jpdf-syntax/src/value_cache.rs",
 ];
 
 /// Larger source files are an error (the largest on main is under 200 KiB).

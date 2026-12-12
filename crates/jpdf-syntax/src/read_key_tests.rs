@@ -281,7 +281,7 @@ fn a_record_merges_only_what_no_check_tells_apart() {
     budget.charge(4);
     budget.charge_object().unwrap();
     let mark = budget.mark().unwrap();
-    budget.take_back(mark);
+    budget.take_back(mark, |_| {});
     budget.charge(1);
     let record = budget.end_frame().unwrap();
     let kinds = Tolerances::NONE
@@ -414,7 +414,7 @@ fn a_kind_noted_after_a_take_back_is_recorded_again() {
     let mark = budget.mark().unwrap();
     budget.note(Tolerance::NameEscape);
     budget.note(Tolerance::NameEscape);
-    budget.take_back(mark);
+    budget.take_back(mark, |_| {});
     budget.note(Tolerance::NameEscape);
     let record = budget.end_frame().unwrap();
     let kind = Tolerances::NONE.with(Tolerance::NameEscape);
@@ -466,7 +466,7 @@ fn a_restore_keeps_the_admissions_before_its_commit_point() {
 
 /// The object stream of `objects` with `extra` added to its dictionary, as object 1, object 2
 /// `two`, and a type 2 entry for each object (#1238's cases).
-fn compressed_file(objects: &[(u32, &str)], extra: &str, two: &str) -> Vec<u8> {
+pub(super) fn compressed_file(objects: &[(u32, &str)], extra: &str, two: &str) -> Vec<u8> {
     let (dict, body) = crate::objstm_tests::objstm(objects);
     let rows: Vec<(u32, u32, u32)> = (0u32..)
         .zip(objects)

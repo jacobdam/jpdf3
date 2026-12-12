@@ -82,8 +82,8 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    limit the refused attempt helped spend, or after parsing as an overlap when its bytes run
    past the start of a later span recorded by then (since the refused attempt, or before it
    when that attempt was refused before its own post-parse overlap check), and it is cached
-   only when it fits what is left of the retained budget
-   (specs/core/resolve-cache.md). A refused open returns no document.
+   only when the job admits it, evicting values the job hasn't admitted to make room
+   (specs/core/resolve-cache.md items 3 and 8). A refused open returns no document.
 6. **The per-call limits stay** (ADR 0017 §2): `max_string_bytes_per_parse`,
    `max_objects_per_parse`, the lexing budget, the retained budget charged by `alloc_bytes`,
    and every other `Limits` field are checked as before; the memory charge is an extra check.
