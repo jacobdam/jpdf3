@@ -116,8 +116,27 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
      bytes grew more than 25% past its row in ops/metrics/instruction-baseline.md, *After the
      split*, is a finding of this retro (ADR 0028, Enforcement 3);
    - report the `Ops` milestone's open count, the part of it whose subject is on the strict
-     list (ops/tick/review.md Lanes; ADR 0019), and the change of each since the last weekly retro; over 40
-     open, close the issues that are no longer true, with a comment. Count the issue groups the
+     list (ops/tick/review.md Lanes; ADR 0019), and the change of each since the last weekly retro. Over 40
+     open, run ops/tick/planner.md step 2c's Prune test (ADR 0031 invariant 6; P20; no other
+     close) over at most **25** `Ops` issues, in issue number order from the first above the
+     cursor (`cursor #B` in the `Prune:` line of the newest weekly retro record that names one;
+     none yet: the lowest), wrapping past the highest. Its actions are the `Pruned:` closes and
+     the `Prune question` comments only: a misframed issue, or a moot one with a dependent, gets
+     a question, since the retro adds or removes no label and edits no body (step 3; ADR 0018
+     clause 3). The record has the `Prune:` line (ops/tick/record.md), or `- Prune: not run
+     (<n> open)` at 40 or fewer;
+   - **false prunes** (ADR 0031 Enforcement 3): from the `Pruned:` comments of the last 30 days
+     (`gh search issues --repo jacobdam/jpdf3 --match comments Pruned --limit 200`, then keep
+     the issues with a comment whose first line starts with `🤖 jpdf-agent Pruned:`; `gh`
+     re-quotes a quoted phrase, so `'"🤖 jpdf-agent Pruned:" in:comments'` fails as invalid),
+     report the prunes per Planner run and per audit, and the false prunes by kind: a pruned
+     issue with a `reopened` event after its `Pruned:` comment, or whose work was filed again
+     (a new issue asking for the same change, by judgement, named). Bound: at most 10% of the
+     30 days' prunes, or at most 1 when they are fewer than 10. Over it, file a `design` issue
+     (without `ready`, which a retro never adds: ADR 0018 clause 3) to reopen ADR 0031 (ADR
+     0011 §6), naming the false prunes and their kinds, and say in the record and on that issue that the kind with the most false prunes is asked,
+     not closed, until that design merges;
+   - Count the issue groups the
      Planner missed (a chain of 3 or more follow-ups, or 5 or more open issues on one subsystem,
      with no `design` issue within 7 days of forming): one or more means #247's area threshold
      is due, so ask the Planner to move it into the current milestone (ADR 0012 §3);

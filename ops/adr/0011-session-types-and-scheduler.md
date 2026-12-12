@@ -22,6 +22,10 @@ Amended by ADR 0030 (#863): §1's Audit row (an audit files each finding by the 
 fixes it, one issue per change or the audit PR, and a security finding in an issue that is not a
 `security` issue of its grade also keeps its own; its record's Main findings name the root-cause groups, and a
 group gets a `design` issue only by ops/tick/planner.md step 2a's group test).
+Amended by ADR 0031 (#864): §1's Planner and Audit rows gain prune closes, reframes and
+questions (the Planner over the issues its step 2 gates, at most 15 a run; the audit over every
+other open issue, at most 25, replacing its "reconcile issues with reality"), and the Retro
+row's over-40 `Ops` close runs the same test, closes and questions only, at most 25.
 
 ## Context
 The loop discovers and fixes, one issue per session, and each session picks its own work from

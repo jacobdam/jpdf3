@@ -48,9 +48,19 @@ g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 
   `Lane: light` against the strict list (ops/tick/review.md Lanes, read from origin/main's `ops/areas.toml` at
   its merge); one that should have been strict is a finding.
 - **Housekeeping:** revisit `blocked` issues and `ops/proposals/`; check every `owner-todo` label
-  against §0 (add or remove it); reconcile PLAN/issues/labels
-  with reality; remove dead or duplicated code; refresh deps through admission; update
-  `rust-toolchain.toml` to the latest stable.
+  against §0 (add or remove it); reconcile PLAN and labels with reality; remove dead or
+  duplicated code; refresh deps through admission; update `rust-toolchain.toml` to the latest
+  stable.
+- **Prune** (ADR 0031 invariant 6; P20): run ops/tick/planner.md step 2c's Prune (its test,
+  exceptions, dependents rule, reopen rule and actions) over every other open issue: those in
+  later milestones, in no milestone, and the `Ops` issues the queue never picks (not
+  `ops-tier:1`, `ops-tier:2` or `ops-sev:high`). At most **25** an audit, in issue number order
+  from the first above the cursor (`cursor #B` in the `Prune:` line of the newest audit record
+  that names one; none yet: the lowest), wrapping past the highest. This is the audit's only
+  test for closing an issue as no longer wanted. Record it in the audit record as one line
+  (ops/tick/record.md): `- Prune: #A–#B (n tested): pruned <k> (<#N kind>, …), reframed <r>
+  (…), asked <q> (…); cursor #B`, or `- Prune: none tested`, listing each prune, reframe and
+  question with its issue; the audit PR's reviewer checks each as P20 says.
 - **`Ops`, owner picks and pulls** (ADR 0019; P9): list in the audit record every open `Ops`
   issue whose subject is on the strict list (ops/tick/review.md Lanes), with its age in days. Ask the Planner
   for at most one of them, by a tagged comment on it

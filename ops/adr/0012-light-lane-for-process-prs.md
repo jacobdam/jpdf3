@@ -12,6 +12,9 @@ weekly retro, whatever its number.
 ops-security minors too.
 Amended by ADR 0027 (#800): §2's terms are now ADR 0019's terms 1, 3, 4 and 6 (an audit's or a
 retro's ask only), and `Ops` has its own share of step 10.
+Amended by ADR 0031 (#864): the Consequences' over-40 retro close runs ADR 0031's prune test
+(moot, contradicted, off-goal, each with its authority named), closes and questions only, at
+most 25 issues a weekly retro from a cursor.
 
 ## Context
 M0 started 2026-11-19. Its judge gate passes (nightly 45179218903, 2026-11-23), but its open
