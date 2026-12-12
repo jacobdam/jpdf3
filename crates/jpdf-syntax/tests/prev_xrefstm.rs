@@ -290,6 +290,25 @@ fn a_prev_from_another_trailer_reads_the_stream_again() {
         assert_eq!(open(&data, 9, 5), Err(ENTRIES), "{repeat}");
         assert_eq!(open(&data, 10, 4), Err(SECTIONS), "{repeat}");
     }
+    // S4.3 of PR #1503: the older trailer's repeated `/XRefStm S` is not read there, so it
+    // costs exactly its key's bytes of the lexing budget and one object, one under failing.
+    let (plain, repeat) = (other_trailer(false), other_trailer(true));
+    let key = repeat.len().saturating_sub(plain.len());
+    let lex = |n| Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: n,
+        ..Limits::default()
+    };
+    let objects = |n| Limits {
+        max_objects_per_job: n,
+        ..Limits::default()
+    };
+    let (r, p) = (least(&repeat, lex), least(&plain, lex));
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
+    assert_eq!(r, (p.0.saturating_add(key), spent), "key {key}");
+    let (r, p) = (least(&repeat, objects), least(&plain, objects));
+    let made = Err(SyntaxError::LimitExceeded("objects per job"));
+    assert_eq!(r, (p.0.saturating_add(1), made));
 }
 
 /// The file of `a_prev_from_another_trailer_reads_the_stream_again`; with `repeat`, the older
@@ -391,6 +410,13 @@ fn the_shared_stream_is_lexed_once() {
         );
         let (b, t) = (least(&both, objects), least(&stm, objects));
         assert_eq!(b, (t.0.saturating_add(1), made.clone()), "{dict}");
+    }
+    // S4.2 of PR #1503: where the stream's own `/Prev` is followed no twin reads S alone, so
+    // the minima are pinned (main's read again needed 497 and 521 bytes, 36 and 38 objects).
+    for (dict, bytes, count) in [("prev", 389, 22), ("both", 401, 23)] {
+        let both = build("both", dict);
+        assert_eq!(least(&both, lex), (bytes, spent.clone()), "{dict}");
+        assert_eq!(least(&both, objects), (count, made.clone()), "{dict}");
     }
 }
 

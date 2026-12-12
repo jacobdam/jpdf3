@@ -246,9 +246,12 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   read at constant work per record. Test: `the_stream_read_is_inside_the_lexing_budget` (one
   row per exit: no end-of-line, no `endstream`, bad `/W`, filtered, opens; each at `n − 1` and
   `n`), and the look-ahead's rows in `section_offset_look_ahead_is_inside_the_lexing_budget`.
-  A stream that `/XRefStm S /Prev S` names is lexed once, its bytes against the budget and its
-  objects against `max_objects_per_job` (#1028): `the_shared_stream_is_lexed_once`
-  (crates/jpdf-syntax/tests/prev_xrefstm.rs; each at `n − 1` and `n`, against the `prev` and `stm` twins).
+  A stream that the trailer whose `/XRefStm` read it also names as `/Prev` is lexed once, its
+  bytes against the budget and its objects against `max_objects_per_job` (#1028):
+  `the_shared_stream_is_lexed_once` (crates/jpdf-syntax/tests/prev_xrefstm.rs; each at `n − 1`
+  and `n`: against the `prev` twin, the `stm` twin for `-` and `root`, and pinned minima for
+  `prev` and `both`). A `/Prev` from another trailer lexes it again (#1504), and an older
+  trailer's repeated `/XRefStm S` costs only its key: `a_prev_from_another_trailer_reads_the_stream_again`.
 - Field widths: 8 bytes at most (the `[8 8 8]` row reads, each 9 fails).
 - Memory: records are pushed through `jpdf-mem` as a table's are (`mem::push`); no buffer is
   allocated for the data (it is a slice of the file). Test:
