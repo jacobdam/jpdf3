@@ -73,6 +73,12 @@
 4. **PR:** `gh pr create --draft -t "..." -b "🤖 jpdf-agent ..."` early. The final description says `Closes #<issue>`, links the spec and ADRs,
    and **explains any change to an existing test assertion**. Mark it ready when local checks pass.
 
+**A prune candidate** (ADR 0031 invariant 6; P20): an open issue that you or a reviewer see is
+no longer wanted (moot, contradicted, off-goal or misframed, ops/tick/planner.md step 2c) gets
+a tagged comment on it naming the kind and the authority, which the Planner, the audit or the
+retro reads when its Prune reaches the issue. Don't close or edit it: only the Planner, the
+audit and the weekly retro prune.
+
 **M0 bootstrap.** While the milestone is M0, the backlog itself is the work (rule i; a–h
 still come first). Do these in order, one per session:
 1. Create the labels (`human, halt, owner-todo, ready, in-progress, blocked, deferred, bug, crash,

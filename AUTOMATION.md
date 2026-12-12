@@ -160,8 +160,10 @@ first, and corrects stale issue text (ops/tick/planner.md step 2c). Before foldi
 prunes (ADR 0031): of at most 15 issues a run, from a cursor in its record's `Prune:` line, it
 closes one that is moot, contradicted or off-goal, or reframes one that is misframed, only with
 the authority the kind requires named in a `Pruned:` comment or a `Reframed:` line, and only
-asks (`Prune question:`) on owner text, a skip, security or design label, a live claim or a
-dependent it can't re-point. Part 2 (#288) adds the **work-mix budget** (ADR 0011 §3): of the
+asks (`Prune question:`) on an exception (owner text; a skip, `security`, `crash`, `sev:*`,
+`ops-security`, `ops-sev:*`, design, `exit-path` or `digest` label; an open PR or a live
+claim) or where a dependent can't be re-pointed.
+Part 2 (#288) adds the **work-mix budget** (ADR 0011 §3): of the
 newest 20 `Session:` records of the last 7 days (owner-instruction and Design sessions left out),
 at least 70% should be Worker or QC sessions on a current-milestone issue whose agent PR changes
 a product path. Below that, step 8 makes the Planner due (once a day) to add product issues, and

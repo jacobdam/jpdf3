@@ -151,8 +151,9 @@ gate them.
    authority step 2c's Prune would name; ADR 0031 invariant 3) no longer qualifies under either
    clause, even when an `exit-path` issue names it on its `Depends on:` line: its closing
    delivers nothing the row still lacks. Remove the label from it and don't add it back in this
-   run; step 2c's Prune then closes it, or, while a dependent is one of its exceptions (that
-   `exit-path` issue included), only asks, and it waits for the owner. A process-area issue a
+   run; a later Prune pass (step 2c, when its cursor reaches it) closes it, or, while a
+   dependent is one of its exceptions (that `exit-path` issue included), only asks, and it
+   waits for the owner. A process-area issue a
    gate needs is held by term 1 and never gets the label. When a milestone becomes current, label its exit path in that run.
    **Owner picks and pulls stay** (ADR 0019 clauses 3 and 4): no move of this step (the move to
    `Ops`, the milestone moves) takes an owner pick out of its milestone, or an issue that a
@@ -190,8 +191,9 @@ gate them.
    #248's and #251's `Depends on: #247` changed to #308; #250 to M3; #251 to M4; #247 to `Ops`
    labeled `deferred`; then ops/tick/record.md's Discoveries rule over the open M0 issues, which keeps #196,
    #195 and #179 and moves #313, #314, #319 and #328 to `Ops`), with a comment on each. Close
-   nothing: an issue that no longer qualifies loses `ready` and stays open. The only exceptions
-   are step 2c's Fold and Prune, each close with its own comment.
+   nothing in this step: an issue that no longer qualifies loses `ready` and stays open. An
+   issue whose work is in another issue or no longer wanted is closed only by step 2c's Fold or
+   Prune, each with its own comment.
 2a. **Issue groups by judgement** (ADR 0012 §3, until #247's area threshold is built): when you
    see a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with no
    open `design` issue or merged design ADR covering it, file a `design` issue labeled `ready`
@@ -201,9 +203,12 @@ gate them.
    --limit 200`) and, for each tagged one (by `jacobdam`) whose body names an audit record
    (`docs/audits/NNNN.md`), add `ready` when its group meets this test with that issue itself
    left out of "no open `design` issue covering it", else say why in a tagged comment on it,
-   unless your newest such comment there already gives that reason. Only a full run does this:
-   a `planner new-issues` rerun skips step 2a, so such an issue waits for the next full Planner
-   run.
+   unless your newest such comment there already gives that reason. **A retro's false-prune
+   `design` issue** (ADR 0031 Enforcement 3; ops/tick/retro.md step 5): add `ready` to an open
+   tagged one (by `jacobdam`) whose first body line after the tag starts `False prunes over ADR
+   0031's bound:` and that names a weekly retro record (`docs/retros/NNNN.md`) on main; it
+   needs no group test. Only a full run does this: a `planner new-issues` rerun skips step 2a,
+   so such an issue waits for the next full Planner run.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it
@@ -246,27 +251,30 @@ gate them.
      `exit-path` or `digest`; one with an open PR or a live claim (`in-progress` with a
      worktree or PR on its branch). On one, post a tagged comment whose first line is
      `🤖 jpdf-agent Prune question: <kind> (<authority>)` with the options (close, reframe,
-     keep), unless one with the same kind and authority is on it, and change nothing else.
+     keep), unless one by `jacobdam` with the same kind and authority is on it, and change
+     nothing else.
      Against owner text (an owner issue, or the parts an owner comment adopted) only a newer
      untagged owner comment or a CONSTITUTION rule is an authority.
      **Dependents first** (invariant 4): an issue named on an open issue's `Depends on:` line,
      or as the fix a deferred issue names (step 1a), is pruned only as moot and only when every
-     such dependent is outside the exceptions: first remove its entry from each dependent's
-     `Depends on:` line with a tagged comment naming the authority. Otherwise post the `Prune
-     question` on it and a tagged comment naming it on each dependent, and close or edit
-     nothing.
+     such dependent is agent-filed and outside the exceptions: first remove its entry from
+     each dependent's `Depends on:` line with a tagged comment naming the authority. Otherwise
+     post the `Prune question` on it and a tagged comment naming it on each dependent, and
+     close or edit nothing.
      **Reopen stands** (invariant 5): after a `reopened` event at or after its newest
      `Pruned:` comment (by `createdAt`), only an authority merged or written after the reopen
      counts.
-     **Actions** (invariant 2), on any other issue: moot, contradicted or off-goal: close it as
+     **Actions** (invariant 2), on any other agent-filed issue (tagged body, by `jacobdam`;
+     one by another login gets a question at most): moot, contradicted or off-goal: close it as
      not planned with a tagged comment whose first line is
      `🤖 jpdf-agent Pruned: <kind> (<authority>)` and that says what would make the work wanted
      again. Misframed: edit the body: under the tag a first line
      `Reframed: <authority> (<date>)`, the asked change rewritten to the one the authority
      calls for, done items struck; remove `ready` (the next run's step 2 gates the new text).
-     While an open `design` issue a weekly retro filed over the false-prune bound names a kind
-     as asked only (ops/tick/retro.md; ADR 0031 Enforcement 3), that kind gets a question, not
-     a close.
+     While a retro's false-prune `design` issue (step 2a) is open, the kind it names as asked
+     only gets a question, not a close (ADR 0031 Enforcement 3: until that design merges; a
+     close of the issue unmerged ends it too, since no design will merge); find it with
+     `gh issue list --state open --label design --search "False prunes over ADR 0031 in:body"`.
    - **Fold** issue B into issue A when B's work is part of A's (a duplicate, an item A already
      lists, a deferral or nit on a file A changes, or a test that pins the behavior A's fix
      changes), so that doing B alone would mean a second PR through the same code or a
