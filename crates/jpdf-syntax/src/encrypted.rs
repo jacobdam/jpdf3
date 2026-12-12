@@ -113,8 +113,9 @@ impl EncryptedDocument {
                 offset,
             ));
         }
-        // Kept until `attach` (ADR 0017 requirement 5): the dictionary unless the cache already
-        // holds and charges it, the `/ID` string and the exempt set.
+        // Kept until `attach` (ADR 0017 requirement 5): the dictionary unless the job admitted
+        // it (the cache holds and charges it and evicts it only once released, which nothing
+        // does while the document is locked), the `/ID` string and the exempt set.
         let dict_cost = match dict_ref {
             Some(r) if doc.is_admitted(r) => 0,
             _ => retained_cost(&dict),

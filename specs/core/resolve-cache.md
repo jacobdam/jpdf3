@@ -114,7 +114,11 @@ charges the work of its miss.
      takes spans back and leaves the cache (item 8), so a rerun that finds a value cached must
      record its span as the first run did, and fail where a fresh run's later read overlaps it.
      A span already recorded at that start (an earlier job read the value) is allowed and adds
-     nothing; a read that then fails takes back the spans its replay added.
+     nothing; a read that then fails takes back the spans its replay added. Exception: a
+     compressed `/Length`'s object-stream overlap check records no event (its stream's
+     production records no span for it, item 1), so a replay doesn't repeat it; a replay after
+     a restore or a cancel can then keep a length a fresh read would find overlapping and read
+     as unusable. Part 4 (#1240) moves the overlap check to outer reads.
 6. `XrefDocument::retained_bytes()` reports the cache's costs (objects and tables) and the
    encrypted open's charges; `XrefDocument::admitted_bytes()` reports the job's admitted
    total (a tally value, restored with it).
@@ -258,7 +262,10 @@ unadmitted hit walks its record; an admitted hit is a lookup.
   (item 5, and the lookup's move after a failed replay), `a_kept_charge_evicts_least_recently_used_first`,
   `the_recency_list_evicts_from_its_head_and_never_a_pinned_value`,
   `every_admission_taken_back_is_evictable_again` (a take-back to a mark, a restore, the next
-  job's `begin`), `a_slots_links_are_part_of_its_cost` (item 2).
+  job's `begin`), `a_slots_links_are_part_of_its_cost` (item 2),
+  `a_failed_read_releases_the_dependency_it_admitted` and
+  `a_take_back_to_a_mark_releases_in_a_production_and_a_replay` (each kills the mutant that
+  drops the release at its call site, R1.1 of PR #1476).
 - `crates/jpdf-syntax/src/objstm_tests.rs`: `the_table_is_cached_within_the_retained_limit`,
   `a_failed_compressed_resolve_keeps_no_state` (the table stays cached, unadmitted, and the next
   resolve charges what a fresh one does), `a_length_read_caches_its_table_only`,

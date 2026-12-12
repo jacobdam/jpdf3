@@ -149,10 +149,13 @@ impl ValueCache {
                 return;
             };
             self.unlink(slots, victim);
-            if let Some(gone) = slots.remove(&victim) {
-                self.total
-                    .set(self.total.get().saturating_sub(gone.entry.cost()));
-            }
+            // A head the map doesn't hold would never move: stop rather than spin (no write
+            // makes the list and the map disagree).
+            let Some(gone) = slots.remove(&victim) else {
+                return;
+            };
+            self.total
+                .set(self.total.get().saturating_sub(gone.entry.cost()));
         }
     }
 

@@ -765,7 +765,8 @@ impl XrefDocument {
         Ok(())
     }
 
-    /// Whether `r`, a parsed object, is cached (so its `Arc` is already charged).
+    /// Whether the job admitted `r` (ADR 0046 point 5): cached, charged, and not evicted until
+    /// the job releases it.
     pub(crate) fn is_admitted(&self, r: ObjRef) -> bool {
         self.state.is_admitted(r)
     }

@@ -77,8 +77,9 @@ fn keys(nums: &[u32]) -> Vec<Key> {
 /// the non-evictable charges, 3's cost and 4's, 4 is admitted and every value the job hasn't
 /// admitted is evicted; with room for one more of them, only the least recently used (2, read
 /// first, not the lowest key) goes; one byte less than the first row and 4 is not admitted and
-/// nothing is evicted; a cap that holds every value evicts nothing. Each row, with no kept bytes
-/// and with some, gives the job the tally and values of a fresh replica.
+/// nothing is evicted; a cap that holds every value evicts nothing, and one byte less evicts
+/// only the least recently used (2). Each row, with no kept bytes and with some, gives the job
+/// the tally and values of a fresh replica.
 #[test]
 fn the_retained_cap_admits_at_its_boundary_and_evicts_least_recently_used_first() {
     let data = four();
@@ -87,7 +88,8 @@ fn the_retained_cap_admits_at_its_boundary_and_evicts_least_recently_used_first(
     for kept in [0, 100] {
         let at = kept + c[2] + c[3];
         // (cap, admitted 4, cached afterwards, evictable afterwards)
-        let rows: [(u64, bool, &[u32], &[u32]); 4] = [
+        let all = kept + c[0] + c[1] + c[2] + c[3];
+        let rows: [(u64, bool, &[u32], &[u32]); 5] = [
             (at, true, &[3, 4], &[]),
             (at + c[0], true, &[1, 3, 4], &[1]),
             (at - 1, false, &[1, 2, 3], &[2, 1]),
@@ -97,6 +99,7 @@ fn the_retained_cap_admits_at_its_boundary_and_evicts_least_recently_used_first(
                 &[1, 2, 3, 4],
                 &[2, 1],
             ),
+            (all - 1, true, &[1, 3, 4], &[1]),
         ];
         for (max, admitted, cached, evictable) in rows {
             let mut doc = warmed(&data, max, kept, &[2, 1, 3]);
@@ -336,4 +339,40 @@ fn a_slots_links_are_part_of_its_cost() {
         entry.cost(),
         super::value_cost(entry.value()) + arc + crate::value_cache::slot_links_cost() + record
     );
+}
+
+/// R1.1 of PR #1476: a read that fails after admitting a dependency releases it. Object 7's
+/// slot in object stream 1 holds object 4, so its compressed read admits the table and then
+/// fails: the table stays cached and is evictable.
+#[test]
+fn a_failed_read_releases_the_dependency_it_admitted() {
+    let (dict, body) = crate::objstm_tests::objstm(&crate::objstm_tests::USUAL);
+    let data = crate::objstm_tests::file(&dict, &body, "null", &[(7, 1, 0), (4, 1, 0)]);
+    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    doc.begin(JOB).unwrap();
+    assert!(doc.resolve(obj(7)).is_err());
+    assert!(!doc.state.is_admitted(Key::Table(1)));
+    assert_eq!(doc.state.evictable(), [Key::Table(1)]);
+}
+
+/// R1.1 of PR #1476: a take-back to a mark releases what it takes back, in a production and in
+/// a replay. Object 2's compressed `/Length` (object 4) is `/Foo`, so the length's read takes
+/// back its table's admission (R2.1 of PR #1069): after object 2's read in a job, the table is
+/// cached and evictable, on a fresh replica (the production's take-back) and on one where an
+/// earlier job read object 2 (the replay's).
+#[test]
+fn a_take_back_to_a_mark_releases_in_a_production_and_a_replay() {
+    let data = compressed_file(
+        &[(4, "/Foo"), (5, "(x)")],
+        "",
+        "<< /Length 4 0 R >>\nstream\nabc\nendstream",
+    );
+    let max = Limits::default().max_retained_bytes_per_document;
+    for warm in [&[][..], &[2]] {
+        let mut doc = warmed(&data, max, 0, warm);
+        job(&mut doc, &[2]);
+        assert!(doc.state.is_admitted(obj(2)), "{warm:?}");
+        assert!(!doc.state.is_admitted(Key::Table(1)), "{warm:?}");
+        assert_eq!(doc.state.evictable(), [Key::Table(1)], "{warm:?}");
+    }
 }
