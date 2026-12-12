@@ -327,7 +327,8 @@ reviewers check.
      for any document (a malformed older `/Prev` fails the open, where `parse` has already
      refused).
    - *Only the newest trailer's.* When the newest trailer decides nothing (no value, and its
-     `/Root`, as `Dict::get` reads it, is not a reference), an older trailer's value is
+     `/Root`, as `Dict::get` reads it, is not a reference to an object numbered above 0), an
+     older trailer's value is
      `Unsupported("/Encrypt only in an older trailer")` at the newest older trailer with an
      `/Encrypt` value; a null (last) entry there is no entry. For most such `/Root` shapes the
      engines split (qpdf and mutool find no `/Root`, pdfinfo reads the older `/Encrypt`), and a
@@ -412,7 +413,7 @@ Not applicable.
 ## Errors
 | Error | When | Exit (CLI, #581) |
 |---|---|---|
-| `SyntaxError::Unsupported("/Encrypt only in an older trailer")` | item 8: the newest trailer decides nothing (no `/Encrypt` value, its `/Root` not a reference as `Dict::get` reads it) and an older trailer has a value (#869) | 3 |
+| `SyntaxError::Unsupported("/Encrypt only in an older trailer")` | item 8: the newest trailer decides nothing (no `/Encrypt` value, its `/Root` not a reference to an object numbered above 0 as `Dict::get` reads it) and an older trailer has a value (#869) | 3 |
 | `SyntaxError::Unsupported("encrypted document without a first /ID string")` | item 8: the `/Encrypt` trailer has no first `/ID` string (#948) | 3 |
 | `SyntaxError::Malformed("/Encrypt is not a dictionary")` | item 8: the selected value is not a dictionary, a stream, or a reference to neither | 2 |
 | `SyntaxError::LimitExceeded("retained bytes")` | item 8: the dictionary, `/ID` and exempt set pass `max_retained_bytes_per_document` | 2 |
