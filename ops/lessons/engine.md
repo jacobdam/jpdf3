@@ -38,20 +38,22 @@ journal links are relative to `ops/`, as they were there.
   [journal](journal/2026-12-10/0852-802-cli-messages.md)); refuse a small input that claims `isize::MAX`, use a
   mode-0200 file for "rejected before reading", a hang timeout for FIFOs, and a schedule paused in a callback for
   atomicity (PR #104, [journal](journal/2026-11-21.md); PR #551, [journal](journal/2026-11-28/2052-510-jpdf-mem.md)).
-- Scanning or lexing hostile input → test the early stop of an over-long token (PR #140, [journal](journal/2026-11-21.md)),
-  check the lexing budget before every answer on all exit paths (PR #540, [journal](journal/2026-11-28/1448-78-lenient-read.md)),
-  reject overlapping objects by byte span (PR #24, [journal](journal/2026-11-20.md)); a byte scanner charges each
-  look-back, resumes past the parser's look-aheads, reads keywords in context and never probes a later value per
-  object (PR #1000, [journal](journal/2026-12-07/0255-577-repair-scan.md)); a fix that trusts less adds a should-reject
-  fixture for what the dropped check hid ([journal](journal/2026-12-07/0331-577-own-pr.md)); a resync steps back over
-  the failing token from its start, never a fixed width ([journal](journal/2026-12-07/0356-577-own-pr.md)); compare
-  sections by token start, not by the offset that reached them (PR #1219, [journal](journal/2026-12-09/0638-1141-xref-count.md));
-  a slow per-byte loop copies plain runs as spans bounded by the buffer's spare capacity, and the byte that finds it
-  full takes the charge-then-push path (a span that grew the buffer put capacities off the doubling sequence, so 4
-  limits cases went `over_baseline` by 20 to 33 MiB, and left a refused growth uncharged, PR #1458 S1.1, [journal](journal/2026-12-11/2218-1456-string-lex.md)); a check moved from a
-  parse to after it keeps an early check where both answer alike, for every location kind (an in-use offset, a
-  compressed object's stream), since the early refusal was also the re-parse bound; pin it with "lexes nothing" on
-  each repeated read (PR #1477 R1.1, S1.1, [journal](journal/2026-12-12/0320-1240-overlap-check.md)).
+- Scanning or lexing hostile input → test the early stop of an over-long token (PR #140,
+  [journal](journal/2026-11-21.md)), check the lexing budget before every answer on all exit paths (PR #540,
+  [journal](journal/2026-11-28/1448-78-lenient-read.md)), reject overlapping objects by byte span (PR #24,
+  [journal](journal/2026-11-20.md)); a byte scanner charges each look-back, resumes past the parser's look-aheads,
+  reads keywords in context and never probes a later value per object (PR #1000,
+  [journal](journal/2026-12-07/0255-577-repair-scan.md)); a fix that trusts less adds a should-reject fixture for what
+  the dropped check hid ([journal](journal/2026-12-07/0331-577-own-pr.md)); a resync steps back over the failing token
+  from its start, never a fixed width ([journal](journal/2026-12-07/0356-577-own-pr.md)); compare sections by token
+  start, not by the offset that reached them (PR #1219, [journal](journal/2026-12-09/0638-1141-xref-count.md)); a slow
+  per-byte loop copies plain runs as spans bounded by the buffer's spare capacity, and the byte that finds it full
+  takes the charge-then-push path (a span that grew the buffer put capacities off the doubling sequence, so 4 limits
+  cases went `over_baseline` by 20 to 33 MiB, and left a refused growth uncharged, PR #1458 S1.1,
+  [journal](journal/2026-12-11/2218-1456-string-lex.md)); a check moved from a parse to after it keeps an early check
+  where both answer alike, for every location kind (an in-use offset, a compressed object's stream), since the early
+  refusal was also the re-parse bound; pin it with "lexes nothing" on each repeated read (PR #1477 R1.1, S1.1,
+  [journal](journal/2026-12-12/0320-1240-overlap-check.md)).
 - State a failed, refused or cached read leaves → run every rejection path twice: the second call fails the same way
   and caches nothing (PR #139, [journal](journal/2026-11-21.md)); write a retry as "a new call on the same path" with
   its checks in code order (PR #726, [journal](journal/2026-11-30/0409-513-syntax-mem.md)); a best-effort read keeps a
