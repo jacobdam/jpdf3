@@ -101,3 +101,4 @@ journal links are relative to `ops/`, as they were there.
   at each restore rebuild the store without the chunks wholly before the byte ahead of the continuation's floor and
   assert no later ask names one, and run the "starts over on every call" mutant
   ([journal](journal/2026-12-12/0050-1161-scan-resume.md)).
+- A claim that a read happens once, or happens again (a section, a dictionary, a stream) → before round 1, give every fixture the claim covers its absolute minima of the lexing budget (`lex_budget_factor: 0`) and `max_objects_per_job`, each at `n` and `n − 1` with the limit's error, besides the record and section counts and any twin deltas: a delta between twins lets a reread common to both pass, and the second reviewer found one such mutant per round from round 2 to the final check, which escalated the PR (PR #1503 S2.2, S3.1, S4.2, S4.3, S5.1) ([journal](journal/2026-12-12/1022-1028-prev-xrefstm.md)).
