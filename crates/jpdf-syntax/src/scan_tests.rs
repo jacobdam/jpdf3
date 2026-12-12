@@ -3,6 +3,9 @@
 //! bound. crates/jpdf-engine/tests/rebuild.rs opens the same inputs through the engine (#1032),
 //! with item 2, 4 and 5's fixtures.
 
+use std::collections::BTreeMap;
+
+use crate::doc_state::DocState;
 use crate::lexer::LexBudget;
 use crate::scan::scan;
 use crate::xref::chain_charges;
@@ -15,8 +18,8 @@ use crate::{
 type Outcome = Option<(Vec<(u32, u32, u16)>, (u32, u16), Tolerances)>;
 
 fn scan_with(data: &[u8], limits: &Limits) -> (Result<Outcome, SyntaxError>, usize) {
-    let budget = LexBudget::new(data.len(), limits);
-    let out = scan(data.into(), limits, &budget).map(|r| {
+    let state = DocState::new(LexBudget::new(data.len(), limits), BTreeMap::new(), None);
+    let out = scan(data.into(), limits, &state).map(|r| {
         r.map(|r| {
             let entries = r
                 .entries
@@ -30,7 +33,7 @@ fn scan_with(data: &[u8], limits: &Limits) -> (Result<Outcome, SyntaxError>, usi
             (entries, root, r.tolerances)
         })
     });
-    (out, budget.used())
+    (out, state.budget().used())
 }
 
 fn outcome(data: &[u8]) -> Result<Outcome, SyntaxError> {

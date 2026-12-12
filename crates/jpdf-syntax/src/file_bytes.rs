@@ -185,6 +185,39 @@ impl FileBytes {
         self.chunks.contains_key(&index)
     }
 
+    /// The chunks a `NeedData` of the rebuild scan names (ADR 0045 point 8, its batch, without
+    /// the cap term ADR 0052 task 2 adds): every chunk of `need`, and every chunk not held
+    /// among the `count` chunks from `need`'s first on, below the chunk count; ascending, each
+    /// once, none held (point 9). `count` bounds the chunks added, not those `need` names: a
+    /// read over more chunks names them all.
+    pub(crate) fn forward(&self, need: &ChunkSet, count: usize) -> Result<ChunkSet, SyntaxError> {
+        let Some(&first) = need.as_slice().first() else {
+            return Ok(need.clone());
+        };
+        let end = first.saturating_add(count).min(self.count);
+        let ahead = (first..end).filter(|i| !self.is_held(*i));
+        let mut names = mem::with_capacity(need.as_slice().len().saturating_add(count))?;
+        // Both lists are ascending, so a merge keeps the order and drops repeats.
+        let mut asked = need.as_slice().iter().copied().peekable();
+        let mut ahead = ahead.peekable();
+        loop {
+            let next = match (asked.peek().copied(), ahead.peek().copied()) {
+                (Some(a), Some(b)) if a == b => {
+                    ahead.next();
+                    asked.next()
+                }
+                (Some(a), Some(b)) if a < b => asked.next(),
+                (Some(_) | None, Some(_)) => ahead.next(),
+                (Some(_), None) => asked.next(),
+                (None, None) => break,
+            };
+            if let Some(index) = next {
+                mem::push(&mut names, index)?;
+            }
+        }
+        Ok(ChunkSet(mem::arc(names)?))
+    }
+
     /// The byte range of chunk `index`, or `None` at or past the chunk count. The index is
     /// compared with the count before any offset is formed, so no `index × CHUNK` overflows.
     pub fn chunk_span(&self, index: usize) -> Option<Range<usize>> {

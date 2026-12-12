@@ -242,6 +242,18 @@ impl From<ParseError> for SyntaxError {
 
 pub(crate) use crate::doc_state::LexBudget;
 
+/// What [`Lexer::find_first_of_before`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Search {
+    /// A needle starts at this offset; the second value is its index.
+    Found(usize, usize),
+    /// No needle starts before the stop, which the position moved to.
+    Stopped,
+    /// No needle starts before the end of the input, or of the budget's window (then the check
+    /// failed); the position is unchanged.
+    End,
+}
+
 pub(crate) struct Lexer<'a, 'b> {
     input: Input<'a>,
     /// The bytes of `input` from `run_start` that one borrow gave (a held chunk, or the whole
@@ -597,13 +609,31 @@ impl<'a, 'b> Lexer<'a, 'b> {
         &mut self,
         needles: &[&[u8]],
     ) -> Result<Option<(usize, usize)>, SyntaxError> {
+        Ok(match self.find_first_of_before(needles, usize::MAX)? {
+            Search::Found(at, which) => Some((at, which)),
+            Search::Stopped | Search::End => None,
+        })
+    }
+
+    /// [`Lexer::find_first_of`] that tries no start at or past `stop`: when no needle starts
+    /// before it and `stop` is before the end of what [`Lexer::find_first_of`] would search, the
+    /// bytes from the position to `stop` are charged and checked, the position moves to `stop`
+    /// and the answer is [`Search::Stopped`]. A needle that starts before `stop` may end after
+    /// it. A search split at any stops charges, in all, what one search charges, and finds what
+    /// it finds (the rebuild scan's batches, ADR 0052 Requirements on future callers point 1).
+    pub(crate) fn find_first_of_before(
+        &mut self,
+        needles: &[&[u8]],
+        stop: usize,
+    ) -> Result<Search, SyntaxError> {
         let rest = self.input.len().saturating_sub(self.pos);
         let window = rest.min(self.budget.remaining());
         // `pos ≤ input.len()`, so the window's end is at most the input's length.
         let end = self.pos.saturating_add(window);
+        let last = end.min(stop);
         let mut found = None;
         let mut at = self.pos;
-        while found.is_none() && at < end {
+        while found.is_none() && at < last {
             found = self.needle_at(at, end, needles)?.map(|which| (at, which));
             at = at.saturating_add(1);
         }
@@ -613,7 +643,14 @@ impl<'a, 'b> Lexer<'a, 'b> {
             self.budget.charge(scanned);
             self.pos = self.pos.saturating_add(scanned);
             self.check()?;
-            return Ok(Some((start, which)));
+            return Ok(Search::Found(start, which));
+        }
+        if stop < end {
+            // Every start before `stop` was tried, all within the budget's window.
+            self.budget.charge(stop.saturating_sub(self.pos));
+            self.pos = stop.max(self.pos);
+            self.check()?;
+            return Ok(Search::Stopped);
         }
         if window < rest {
             // The budget ran out before the end of input: one byte past it is spent, so the
@@ -623,7 +660,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             self.budget.charge(window);
         }
         self.check()?;
-        Ok(None)
+        Ok(Search::End)
     }
 
     /// The index of the first of `needles` (non-empty) that starts at `at` and ends by `end`.

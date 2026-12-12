@@ -5,7 +5,7 @@
 //! object-stream load flag. Their fields are private here, and every write that a restore must
 //! undo goes through a method of this module that logs it first.
 
-use std::cell::{Cell, Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -16,6 +16,7 @@ use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::objstm::Table;
 use crate::recovery::{Tolerance, Tolerances};
+use crate::scan::ScanState;
 
 /// Bytes lexed so far in one job (ADR 0046 point 2), against `Limits::lex_budget`. Every byte the lexer
 /// steps over is charged, including look-ahead that is later re-read, so lexing fails while
@@ -597,6 +598,10 @@ pub(crate) struct DocState {
     at: Cell<Counters>,
     /// The map keys written since that commit point, with what each held then.
     log: RefCell<UndoLog>,
+    /// The rebuild scan's continuation while it runs (ADR 0045 point 6): written only at the
+    /// scan's commit points, each right before its [`Self::commit`], so no restore changes it
+    /// and the undo log needs no entry for it ([`crate::scan::ScanState`]).
+    scan: RefCell<Option<ScanState>>,
 }
 
 /// Records, once per key, what `map` holds at `key` before its first write since the commit
@@ -669,6 +674,7 @@ impl DocState {
                 loading_objstm: false,
             }),
             log: RefCell::new(UndoLog::EMPTY),
+            scan: RefCell::new(None),
         };
         state.at.set(state.counters());
         state
@@ -765,6 +771,12 @@ impl DocState {
         let cache = undo(&mut self.cache.borrow_mut(), log.cache);
         let admitted = undo(&mut self.budget.tally.admitted.borrow_mut(), log.admitted);
         spans.and(cache).and(admitted)
+    }
+
+    /// The rebuild scan's continuation: `None` before the scan starts
+    /// and after it ends.
+    pub(crate) fn scan_state(&self) -> RefMut<'_, Option<ScanState>> {
+        self.scan.borrow_mut()
     }
 
     pub(crate) fn budget(&self) -> &LexBudget {

@@ -104,7 +104,11 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
      one `catch-all` (`walk => Ok((xref, walk))`, after it); `run`, `need-data-arm`
      (`Opening::run` asks for the chunks); `run_once`, `need-data-arm` (`Step::NeedData`
      becomes `EngineError::NeedData`); and `open_store`'s other `catch-all`,
-     `walk => (first, walk)`, whose `NeedData` `walk` took out.
+     `walk => (first, walk)`, whose `NeedData` `walk` took out;
+   - the rebuild scan's batch (ADR 0045 point 8; #1161), in `scan.rs` `scan`: one
+     `need-data-arm` (the `NeedData` goes on naming every chunk it named plus the chunks not
+     held forward from its read, specs/core/rebuild.md item 7) and one `catch-all` (`Err(e)`,
+     after that arm).
 7. **No known findings.** Every entry has a reason. Before #1159 merged, this lint's draft
    held `From<SyntaxError> for EngineError`, which mapped `NeedData` to `Unsupported`, as a
    known finding naming #1159 (#1158's note from PR #1221 R1.4); PR #1261 replaced that arm with
