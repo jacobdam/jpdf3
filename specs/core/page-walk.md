@@ -109,7 +109,7 @@ Self-check before review:
   | Rule | Shown by | Near miss |
   |---|---|---|
   | a rerun goes on from the continuation | a continuation past a kid that is not a dictionary answers | the same file with no continuation is `Malformed` |
-  | a rerun skips the first segment | a continuation at kid 0 of a file whose catalog is not a dictionary answers | the same file with no continuation is `Malformed` |
+  | a rerun skips the first segment | a continuation at kid 0 of a file whose catalog is not a dictionary answers, holding the retained bytes of a reader that read only the kid | the same file with no continuation is `Malformed` |
   | a stop keeps the last commit point | after the first-segment stop no continuation; after the kid stop `next` = 0 | — |
   | the kids finished stay seen | `/Kids [4 6 4]`, stopped at 6, is `appears twice` | the whole walk gives the same |
   | the kinds so far are kept | an untyped first page, stopped at the second, reports `UntypedPage` | three typed pages report none |
@@ -146,7 +146,8 @@ same on both, and `dense-kids` (the page tree case) took 1,568 ms against 1,567 
   rerun, gives the answer, recovery report and retained bytes of the walk with every chunk
   held, and stops with the continuation at each kid in turn (and at the report for an indirect
   `/Count`); no `NeedData` names a held chunk or none; two stops with the same kids finished
-  hold the same retained bytes (no commit inside a kid); after an answer, a restore under the
+  hold the same retained bytes (no commit inside a kid); an answer leaves no continuation, and
+  after it a restore under the
   operation changes neither the recovery report nor the retained bytes (the answer is a commit
   point).
 - `a_rerun_goes_on_from_the_continuation`, `a_rerun_skips_the_first_segment`,
