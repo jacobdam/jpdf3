@@ -8821,13 +8821,14 @@ fn links_every_closes_line() {
     };
     assert_eq!(with_route(second(52, "OPEN", "Closes #", GREEN)), "planner");
     // Failing, it is the route's PR, picked as the route; its brief loads the route issue and
-    // its item after the PR's own list (R1.1, R1.3).
+    // its item after the PR's own list (R1.1, R1.3); a line naming #53, no route, adds no view
+    // of #53 (R2.1).
     assert_eq!(
         with_route(second(52, "OPEN", "Closes #", "[]")),
         "worker owner-routed #340"
     );
     let mut c = route().to_vec();
-    c.push(second(52, "OPEN", "Closes #", "[]"));
+    c.push(second(52, "OPEN", "Closes #53\nCloses #", "[]"));
     let out = brief(&c);
     assert!(
         out.contains(&format!(
@@ -8835,6 +8836,7 @@ fn links_every_closes_line() {
         )),
         "{out}"
     );
+    assert!(!out.contains("gh issue view 53"), "{out}");
     // An unrouted owner comment on route #52 sits on it: the owner feed goes first, at once
     // though the comment is fresh (it suspends the route, R1.2).
     let on52 = format!("{ISSUES}52#issuecomment-77");
