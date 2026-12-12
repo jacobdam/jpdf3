@@ -333,12 +333,14 @@ reviewers check.
      engines split (qpdf and mutool find no `/Root`, pdfinfo reads the older `/Encrypt`), and a
      refusal needs no engine table (P14). One shape all three open unencrypted is refused by
      the gate itself: a direct catalog dictionary as `/Root` (not a reference), in those of the
-     table's `dict` rows that read `u u u` with an older value and none in the newest trailer
-     (`/Root null /Root 1 0 R` was the other until #976, which
+     table's rows whose `root` is `dict` that read `u u u` with an older value and none in the
+     newest trailer (`/Root null /Root 1 0 R` was the other until #976, which
      reads it as its last entry, a reference, as the engines do). An older trailer's `/Encrypt`
-     is never the encryption dictionary (#869). In the committed `/Encrypt` engine table, 500
-     of 2899 rows are this refusal (308 before #976; of the 612 rows refused then as a
-     duplicate key, 192 are now this refusal, 182 select object 9 and 238 are plain).
+     is never the encryption dictionary (#869). In the committed `/Encrypt` engine table, 550
+     of 3568 rows are this refusal (`trailer_encrypt_reading_matches_the_engine_table` pins
+     the count). When #976 merged the table had 2899 rows and 500 of them were this refusal
+     (308 before #976; of the 612 rows refused then as a duplicate key, 192 became this
+     refusal, 182 select object 9 and 238 are plain).
    - *Where the dictionary is* (point 5's location checks): a direct dictionary in that trailer
      (`encryption_ref()` is `None`), or a reference whose object resolves, undecrypted, to a
      dictionary that is not a stream's (`encryption_ref()` is the reference). Any other value (a
