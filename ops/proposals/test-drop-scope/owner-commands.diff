@@ -1,0 +1,20 @@
+--- a/.github/workflows/owner-commands.yml
++++ b/.github/workflows/owner-commands.yml
+@@ -93,8 +93,9 @@
+           fi
+ 
+   # The owner's /allow-test-drop N: accept a drop of at most N passing tests on this PR
+-  # (ops/judge/test_drop.py reads the comment inside the verdict). This job only reruns the PR's
+-  # failed CI jobs so the verdict reads it now; it changes nothing else.
++  # (ops/judge/test_drop.py reads the comment inside the verdict; after the merge, main's runs and
++  # other PRs' runs credit this PR only the drop its own run used, #1362). This job only reruns
++  # the PR's failed CI jobs so the verdict reads it now; it changes nothing else.
+   allow-test-drop:
+     if: >-
+       github.event.issue.pull_request &&
+@@ -145,4 +146,4 @@
+           else
+             msg="CI run $id ended $conclusion; nothing to rerun."
+           fi
+-          gh pr comment "$PR" --body "🤖 jpdf-agent /allow-test-drop $n recorded: the judge accepts a drop of at most $n passing tests on this PR (the newest such owner comment counts), and nothing else. $msg"
++          gh pr comment "$PR" --body "🤖 jpdf-agent /allow-test-drop $n recorded: the judge accepts a drop of at most $n passing tests on this PR (the newest such owner comment counts). After the merge, runs on main and on other PRs credit this PR only the drop its own last successful run used, never the rest of $n. $msg"
