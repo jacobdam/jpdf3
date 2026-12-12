@@ -971,7 +971,8 @@ impl XrefDocument {
         self.state.budget().objects()
     }
 
-    /// Bytes charged to the lexing budget so far and object spans recorded (tests). A token read
+    /// Bytes charged to the lexing budget so far, and the spans held: the sections' and the
+    /// tally's (tests). A token read
     /// that charges no byte (such as a lexer error at the first byte) leaves both unchanged.
     #[cfg(test)]
     pub(crate) fn read_state(&self) -> (usize, usize) {
@@ -1458,16 +1459,14 @@ impl XrefDocument {
     /// The object stream's table is a value of its own, read through [`Self::read_table`], so
     /// the production that reads `r` records it as a value-read event and a hit replays the
     /// table's record (or produces the table again when it isn't cached). With `record` set (a
-    /// resolve of `r`), the object stream's span is checked against the spans recorded so far
-    /// and recorded, as a resolve records its object's ([`Self::record_span`]), so an overlap of
-    /// the object stream and a type 1 object is found whichever is read first: the later of the
-    /// two reads is malformed. The span is checked with `record` unset too, so a `/Length` whose
-    /// table is cached is checked as one that reads it. The span is the production's, not the
-    /// table's: a read that then fails takes it back ([`Self::undo_made`]), so a failed resolve
-    /// leaves no span
-    /// (specs/core/syntax-memory.md item 5), while the table it read stays cached as the value
-    /// it is. With `record` unset (a `/Length`, whose stream's resolve may still fail; like an
-    /// in-use `/Length`, it records no span), nothing is recorded.
+    /// resolve of `r`), the object stream's span is appended as a span event, as a resolve
+    /// appends its object's, for the outer read to check ([`Self::check_spans`]), so an overlap
+    /// of the object stream and a type 1 object is found whichever is read first in a job: the
+    /// later of the two reads is malformed. The span event is the production's, not the
+    /// table's: a read that then fails takes it back ([`Self::read_key`]), so a failed resolve
+    /// leaves no span (specs/core/syntax-memory.md item 5), while the table it read stays cached
+    /// as the value it is. With `record` unset (a `/Length`; like an in-use `/Length`, it
+    /// appends no span), nothing is appended.
     fn compressed(
         &self,
         r: ObjRef,
@@ -1526,9 +1525,9 @@ impl XrefDocument {
     /// The object stream `s` at `at` and where it ends, read for its table whether or not a
     /// resolve cached it, so the `/Length` rule holds whatever was resolved before: its header,
     /// its dictionary and its body, with its `/Length` read as any stream's except that one in an
-    /// object stream is malformed (§7.5.7). It is checked against the spans recorded so far, is
-    /// not cached and goes through no handler (a compressed object of an encrypted document is
-    /// refused first); [`Self::compressed`] records its span once the resolve succeeds.
+    /// object stream is malformed (§7.5.7). It checks no span (ADR 0046 point 4), is not cached
+    /// and goes through no handler (a compressed object of an encrypted document is refused
+    /// first); [`Self::compressed`] appends its span event for a resolve.
     fn objstm_body(&self, s: ObjRef, at: usize) -> Result<(Stream, usize), SyntaxError> {
         let not_stream = || malformed("object stream is not a stream", at);
         let mut p = self.open_object(s, at)?;
@@ -2674,9 +2673,9 @@ mod tests {
         assert_eq!(doc.retained_bytes(), 0);
     }
 
-    /// An object rejected by the end-of-object overlap check (it covers an object parsed
-    /// earlier) is not cached: resolving it again fails the same way instead of returning a
-    /// cached value that skipped the check.
+    /// An object rejected by the outer read's overlap check (it covers an object read earlier
+    /// in the job) stays cached and is not admitted (ADR 0046 point 6): resolving it again
+    /// replays its record and fails the same way, never returning it unchecked.
     #[test]
     fn object_rejected_for_overlap_stays_cached_unadmitted() {
         let mut out = b"%PDF-1.7\n".to_vec();
@@ -3701,3 +3700,7 @@ mod read_key_tests;
 #[cfg(test)]
 #[path = "value_cache_tests.rs"]
 mod value_cache_tests;
+
+#[cfg(test)]
+#[path = "overlap_tests.rs"]
+mod overlap_tests;

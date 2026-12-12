@@ -227,7 +227,8 @@ pub(crate) struct Mark {
 
 /// The per-job counters and tolerance kinds of the job in progress (ADR 0046 points 3 and 9
 /// (b); specs/core/job-tally.md), and the values it admitted (point 5;
-/// specs/core/resolve-cache.md item 3). Zero when the budget is built, at the start of the read
+/// specs/core/resolve-cache.md item 3), and the spans its outer reads checked (point 6; item
+/// 5). Zero when the budget is built, at the start of the read
 /// that opens the document (its first job's start), and at every later [`DocState::begin`] of
 /// another job; commit points don't reset it. Outside any job (no operation begun since the
 /// last `end`) it keeps counting from where the last job left it, as the per-document budget

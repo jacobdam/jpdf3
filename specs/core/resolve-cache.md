@@ -3,14 +3,15 @@
 Area: syntax
 ISO 32000-2 clauses: §7.3.10 (indirect objects and references), §7.5.4 (cross-reference table)
 Journeys: none (no UI; protects every journey that opens a file with shared objects)
-Status: implemented (ADR 0046 task 2 part 1 of 4, #1237, the object-stream tables of part 2,
-#1238, and part 3's eviction, #1239; part 2's indirect `/Length` is #1449, part 4 is #1240)
+Status: implemented (ADR 0046 task 2: part 1, #1237, the object-stream tables of part 2,
+#1238, part 3's eviction, #1239, and part 4's overlap check, #1240; part 2's indirect `/Length`
+is #1449)
 
 ## Behavior
 Issue #107, part 3/3 of #79 (audit 0001 item 4), made a shared object parse once per document.
 ADR 0046 (docs/adr/0046-a-job-checks-only-its-trace-runs-on-replicas-and-keeps-edits-in-an-overlay.md,
-points 3 to 5) makes what a job charges independent of what earlier jobs cached: a hit
-charges the work of its miss.
+points 3 to 6) makes what a job charges independent of what earlier jobs cached: a hit
+charges the work of its miss, and a job checks overlap against its own reads only.
 
 1. **`read(key)` is the one path for objects and object-stream tables**
    (`XrefDocument::read_key`). A key is an object (`Key::Object`) or the offset table of the
@@ -25,22 +26,27 @@ charges the work of its miss.
      (item 4), then admits it if it fits, and returns the same `Arc`. The lookup makes it the
      most recently used value (item 8).
    - **otherwise**: produces it, recording its events, then caches and admits it if it fits.
-     An object is parsed (in use or compressed) as before (overlap check, header check, lexing
-     budget). A table is read from its object stream (`objstm_table`: the stream's header,
+     An object is parsed (in use or compressed) as before (header check, lexing budget); its
+     production checks no span (item 5). A table is read from its object stream (`objstm_table`: the stream's header,
      dictionary, `/Length` and body, then the `/N` pairs); it records no span.
    Free, missing and generation-mismatched references (§7.3.10: null) return a fresh
    `Arc::new(Object::Null)`, with no event, and are not cached. A read that fails takes back
    the kinds it noted and the admissions made since it began (its own and its dependencies'),
-   caches and admits nothing for its own key, and takes back the span its production added
+   caches and admits nothing for its own key (but an outer read failing its overlap check, item
+   5, after its value was cached), and takes back the span events it appended
    (specs/core/syntax-memory.md item 5). A dependency it read (a table) stays cached as the
    value it is, unadmitted, so a later read of it in the job replays its record and notes its
    kinds again; so does a cached value whose replay failed. `Arc`, not a clone: a deep clone costs as much as the parse; `Arc` (not `Rc`)
    keeps `XrefDocument` `Send`.
-   A compressed object's production records its object stream's span, after checking it
-   against the spans recorded so far, every time it reads the table (cached or not): the span
-   is the object's production's, so a failed resolve takes it back while the table stays
-   cached, and the check finds an object recorded meanwhile inside the object stream. A
-   compressed `/Length` (item 5) records no span.
+   A compressed object's production appends its object stream's span as a span event every
+   time it reads the table (cached or not): the span is the object's production's, so a failed
+   resolve takes it back while the table stays cached, and the outer read's check (item 5)
+   finds an object the job read inside the object stream. A compressed `/Length` appends no
+   span.
+   Interim, until #1449: an indirect `/Length` is parsed inline in its stream's production,
+   whether or not a resolve cached it, so its events are in the stream's record. A compressed
+   one reads its object stream's table through `read(key)`, so the table is cached and
+   admitted, and a take-back of the length takes the admission back.
 2. **Each cached object keeps its record, charged to
    `Limits::max_retained_bytes_per_document`.** A record is the list of its production's
    events (ADR 0046 point 3): bytes lexed, the lexing checks, objects built, kinds noted, marks
@@ -85,6 +91,8 @@ charges the work of its miss.
    the others always leaves room for one the rule admits. A value that doesn't fit is neither
    admitted nor cached (if it was just parsed), and each later read of it in the job reads it
    in full again, as on a fresh replica. An admitted value is free on later reads in the job.
+   This replaces #107's admit-until-full rule across jobs (each job admits from zero) and
+   keeps it within one (ADR 0046 point 5).
    `XrefDocument::retain` is checked by the same rule (its cost beside the non-evictable charges
    and the admitted total, else `LimitExceeded("retained bytes")`) and evicts the same way to
    make room. The encrypted open charges an indirect `/Encrypt` dictionary as 0 only when the
@@ -99,28 +107,48 @@ charges the work of its miss.
    a take-back put the kinds back as the production did (R2.1 of PR #1069), and the admissions
    too: a value the taken-back read admitted (a compressed `/Length`'s table) is read in full
    again by a later read of the job, which notes its kinds again. A missed-entry
-   event sets the rebuild trigger as the production did.
-5. **Interim, until the rest of part 2 and parts 3 and 4** (#1449, #1239, #1240):
-   - An indirect `/Length` is parsed inline in its stream's production, whether or not a
-     resolve cached it, so its events are in the stream's record (#1449 reads it through
-     `read(key)`). A compressed one reads its object stream's table through `read(key)`, so
-     the table is cached and admitted, and a take-back of the length takes the admission
-     back.
-   - Overlap is checked as before, and spans stay per document (part 4 checks them on outer
-     reads). A compressed object's read, and a compressed `/Length`'s, checks the object
-     stream's span against the recorded spans on every read, so one that finds its table cached
-     is checked as one that reads it (item 1; R1.1 of PR #1450). A replay checks each span
-     event against the recorded spans and records it, as its production did (#1239): a restore
-     takes spans back and leaves the cache (item 8), so a rerun that finds a value cached must
-     record its span as the first run did, and fail where a fresh run's later read overlaps it.
-     A span already recorded at that start (an earlier job read the value) is allowed and adds
-     nothing; a read that then fails takes back the spans its replay added. Exception: a
-     compressed `/Length`'s object-stream overlap check records no event (its stream's
-     production records no span for it, item 1), so a replay doesn't repeat it: a replay after
-     a restore or a cancel can then return a stream whose fresh read fails as
-     `Malformed("indirect objects overlap")` (the compressed length passes that error through
-     to the stream's read, `a_length_read_checks_its_cached_tables_span`). Part 4 (#1240) moves
-     the overlap check to outer reads.
+   event sets the rebuild trigger as the production did. A span event is appended to the
+   outer read's spans to check, as the production appended it (item 5).
+5. **Overlap is checked on outer reads, within a job** (ADR 0046 point 6; #1240). The spans
+   are the tally's (`Tally::spans`): zero at `begin`, restored with the tally after `NeedData`
+   and a cancel, and emptied with the cache by the rebuild decision (`DocState::rebuilt`). The
+   spans of the cross-reference sections and trailers `open` read are kept apart
+   (`DocState::sections`), fixed when the view is built (none for a rebuilt view). An outer
+   read is a `read(key)` made outside every production and replay (`LexBudget::in_production`):
+   a `resolve`, so every read of the page walk (`resolve_for_report`) and of the encrypted open.
+   No production checks a span: it appends a span event for each object it parses
+   (`LexBudget::span`: an in-use object's span, a compressed object's object stream span; a
+   table and a `/Length`, in use or compressed, append none), and a replay appends its record's
+   span events the same way. Each also goes on the list of the outer read in progress
+   (`LexBudget::unchecked`). When the outer read's production or replay has ended with its
+   value (`XrefDocument::check_spans`), each span on the list, in order, is checked against the
+   sections and the tally's spans: one starting at the start of a span there is the same object
+   again and passes, adding nothing; one starting inside a span or covering a later span's start
+   is `Malformed("indirect objects overlap")` at its start; any other is added to the tally's
+   spans (logged, specs/core/doc-state.md item 5). One starting inside a span also keeps the
+   missed entry (specs/core/rebuild.md item 1), as a header read there did before. A read that
+   fails, there or earlier, puts the tally's spans, kinds and admitted set and total back to
+   what they were when it began and keeps its charges: the check takes back the spans it added,
+   and the read takes back its kinds, its admissions and its span events (item 1). The value it
+   produced stays cached, unadmitted (item 8), so a later outer read of it in the job replays
+   its record and is checked again. A read inside a production checks nothing: its span events
+   wait for the outer read's check.
+   Before its production or replay, an outer read of an in-use object whose offset lies inside
+   a span of the sections or the tally fails at once, the same way (`XrefDocument::check_start`):
+   an in-use object's production appends exactly one span event, starting at that offset, so
+   the check after it would fail there too; checking first keeps a job from parsing those
+   bytes, so the objects a job parses stay about one pass over the file (a file hiding each
+   page inside the previous one's string rebuilds after reading each byte about three times,
+   `objects_nested_in_strings_are_rejected_as_overlapping`). Both checks read only the tally
+   and what `open` fixed, outside every production, so a job's result is the same on every
+   replica and after any earlier job: objects only different jobs read are not checked against
+   each other, and a production's `Malformed`, which a production may catch (an indirect
+   `/Length` read as unusable), comes from the bytes alone (ADR 0046 point 4). Changes from
+   before #1240: an indirect `/Length` inside a span the job read is usable (it appends no
+   span); a compressed `/Length`'s object stream is not checked (the interim exception of
+   #1239, `a_length_read_checks_no_span`); an object a later job reads inside one an earlier
+   job read is no overlap; and an object rejected by the check after its production stays
+   cached, unadmitted (`object_rejected_for_overlap_stays_cached_unadmitted`).
 6. `XrefDocument::retained_bytes()` reports the cache's costs (objects and tables) and the
    encrypted open's charges; `XrefDocument::admitted_bytes()` reports the job's admitted
    total (a tally value, restored with it).
@@ -182,8 +210,14 @@ with the limit error its production would give.
   level of read nesting, each at most `max_retained_bytes_per_document`: two levels today (an
   object's replay, and inside it a table's, item 1's frame stack), and only the outer entry
   can be evicted while it is held, since a table's record reads no value. So a replay holds
-  at most one cap's worth of values beyond the cap. A replayed span also adds one entry to the
-  replay's own list of the spans it added (charged).
+  at most one cap's worth of values beyond the cap.
+- Memory, spans (item 5): each span event a read appends adds one entry to the outer read's
+  list, and the check one entry to its own list of the spans it added and one to the tally's
+  spans (and a log entry in an operation), each charged through `jpdf-mem`; a refused charge
+  fails the read as item 5's failure, with nothing added. The outer read's list holds one span
+  per span event of one outer read (one today, at most the events of its trace), and is empty
+  between outer reads. The tally's spans hold one per object the job read, so at most the
+  job's objects (`max_objects_per_job`).
 - Memory: a record costs 24 bytes per event: about two per value built (a check and an object),
   plus up to three per mark, take-back, span, value read, missed entry and kind noted (the
   event and the check it splits; a kind again after each take-back), so a name noted per
@@ -206,7 +240,20 @@ with the limit error its production would give.
 - Self-check:
   - Arithmetic: costs and totals use `saturating_add`; a saturated cost is over any limit.
     Merged counts saturate.
-  - What broken implementation still passes? A hit that skips its replay (the free hit before
+  - What broken implementation still passes? For #1240's overlap check, hand mutants, each
+    failing at least one test: no check before the production
+    (`an_offset_inside_a_checked_span_is_refused_before_its_parse`,
+    `objects_nested_in_strings_are_rejected_as_overlapping`); no check after it (27 tests);
+    every read treated as outer (`a_read_inside_a_production_checks_no_span`); a failed read
+    that keeps its span events (`a_refused_resolve_leaves_no_span_to_check`); a check that
+    keeps what it added at an overlap, re-adds a span at a start already there, ignores the
+    sections or sets the missed entry for a span that only covers a later start
+    (`the_check_takes_back_what_it_added_at_the_first_overlap`); the pre-check without the
+    sections (`an_offset_inside_a_section_is_refused_before_its_parse`); either check without
+    the missed entry; a rebuild that keeps the spans
+    (`the_rebuild_decision_empties_the_tallys_spans`); a span event left off the list, a
+    replay that drops span events, a compressed resolve with no span event.
+    Before it: a hit that skips its replay (the free hit before
     ADR 0046) failed six of part 1's eight `read_key_tests` (checked by mutation). A merge that
     joins checks across an object (changing which limit fails first) fails
     `a_record_merges_only_what_no_check_tells_apart`. A replay that ignores take-backs fails
@@ -220,8 +267,9 @@ with the limit error its production would give.
     for #1239: eviction from the list's tail fails three `value_cache_tests` (the boundary
     rows among them); a release that does nothing fails eight; a lookup that doesn't move the
     value fails `the_recency_list_evicts_from_its_head_and_never_a_pinned_value` and
-    `a_replayed_span_is_checked_as_its_production_was`; a replayed span left unchecked fails the
-    latter; `retain` without eviction fails `a_kept_charge_evicts_least_recently_used_first`; a
+    `a_replayed_span_is_checked_as_its_production_was`; a replayed span left unchecked failed the
+    latter before #1240 (since then a replay checks nothing, and the replay's span events are
+    pinned by the mutants listed above); `retain` without eviction fails `a_kept_charge_evicts_least_recently_used_first`; a
     `begin` that releases nothing fails five. Charging events outside `jpdf-mem` fails `every_allocation_site_is_a_charge`,
     which pins the record of a small object event by event. Still passing: an event kind that
     a production writes without recording (only a warm-versus-fresh comparison on that value
@@ -261,21 +309,31 @@ unadmitted hit walks its record; an admitted hit is a lookup.
   `a_value_too_large_to_admit_read_twice_charges_twice` (on a fresh and a warm replica),
   `a_hit_whose_table_produced_again_evicts_its_entry` (R4.5: the held entry's `Arc` is the
   value read, and the tally is a fresh replica's), `a_replayed_span_is_checked_as_its_production_was`
-  (item 5, and the lookup's move after a failed replay), `a_kept_charge_evicts_least_recently_used_first`,
+  (item 5, and the lookup's move after a failed read), `a_kept_charge_evicts_least_recently_used_first`,
   `the_recency_list_evicts_from_its_head_and_never_a_pinned_value`,
   `every_admission_taken_back_is_evictable_again` (a take-back to a mark, a restore, the next
   job's `begin`), `a_slots_links_are_part_of_its_cost` (item 2),
   `a_failed_read_releases_the_dependency_it_admitted` and
   `a_take_back_to_a_mark_releases_in_a_production_and_a_replay` (each kills the mutant that
   drops the release at its call site, R1.1 of PR #1476).
+- `crates/jpdf-syntax/src/overlap_tests.rs` (#1240, item 5):
+  `a_length_inside_a_string_reads_the_same_in_every_order_and_on_every_replica` (the R1.1 and
+  R2.2 cases of PR #1069: S alone, 9 then S, and 9, S, 7, on a fresh and two warm replicas),
+  `objects_only_different_jobs_read_are_not_checked_against_each_other`,
+  `a_failed_outer_read_restores_the_tally_and_keeps_its_charges`,
+  `an_offset_inside_a_checked_span_is_refused_before_its_parse`,
+  `an_offset_inside_a_section_is_refused_before_its_parse`,
+  `the_rebuild_decision_empties_the_tallys_spans`,
+  `the_check_takes_back_what_it_added_at_the_first_overlap`,
+  `a_read_inside_a_production_checks_no_span`; `mem_tests::a_refused_resolve_leaves_no_span_to_check`.
 - `crates/jpdf-syntax/src/objstm_tests.rs`: `the_table_is_cached_within_the_retained_limit`,
   `a_failed_compressed_resolve_keeps_no_state` (the table stays cached, unadmitted, and the next
   resolve charges what a fresh one does), `a_length_read_caches_its_table_only`,
   `an_object_inside_the_object_stream_overlaps_it_in_either_order` (the span check on a cached
-  table).
+  table), `a_length_read_checks_no_span`.
 - `crates/jpdf-syntax/src/xref.rs`: the retained-budget tests above,
   `shared_object_resolved_many_times_fits_the_default_budget`,
-  `null_references_and_errors_are_not_cached`, `object_rejected_for_overlap_is_not_cached`,
+  `null_references_and_errors_are_not_cached`, `object_rejected_for_overlap_stays_cached_unadmitted`,
   `retained_cost_counts_every_allocation`, `xref_document_is_send` (compile-time).
 - `crates/jpdf-syntax/src/mem_tests.rs`: every refused charge, the record's included, ends the
   read at that charge.

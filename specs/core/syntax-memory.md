@@ -63,25 +63,26 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    an admission of that bound (ADR 0017 §2, `admit`), which can only refuse it early.
    `Limits` is copied with `clone`, which allocates nothing (every field is a number).
 5. **A refused charge mid-operation** leaves the document as it was, apart from the per-document
-   work it already spent: a refused resolve records no span, caches nothing for its own key
-   and admits nothing (`retained_bytes` is unchanged but for a dependency it read: an object
+   work it already spent: a refused resolve adds no span, caches nothing for its own key
+   (unless the refusal is in its outer read's overlap check, after its entry: the value then
+   stays cached, not admitted) and admits nothing (`retained_bytes` is unchanged but for a dependency it read: an object
    stream's table is a value of its own, read through `read(key)`, and stays cached when its
-   entry was made before the refusal; specs/core/resolve-cache.md item 1). The spans a
-   dependency read adds follow this item: a table records none, and a compressed object's
-   resolve records its object stream's span as its own (taken back with it) until #1240 moves
-   spans into the tally. The `Arc` is charged before the object's span is recorded,
-   and a span the resolve recorded is taken back when its cache entry is refused, so a failed
-   resolve makes no other object overlap. The bytes it lexed and the objects it produced stay
+   entry was made before the refusal; specs/core/resolve-cache.md item 1). The spans
+   are the tally's, and only an outer read's overlap check adds them, after the production or
+   replay (specs/core/resolve-cache.md item 5): a table appends no span event, a compressed
+   object's production appends its object stream's span as its own, and a resolve refused
+   before or in that check takes back its span events and every span the check added, so a
+   failed resolve makes no other object overlap. The bytes it lexed and the objects it produced stay
    charged to the lexing budget and `max_objects_per_job`, as for any re-parse. Resolving
    the object again is a new resolve, on the same path as a first one against what the
    document holds by then. A free or missing object (or one of another generation) is null
    again, without parsing, and its null is never cached. An in-use object that isn't cached
    takes the same checks as a first resolve. If its offset now falls inside a span another
-   resolve recorded since (past that span's start, before its end), it fails as an overlap
+   resolve of the job added since (past that span's start, before its end), it fails as an overlap
    before any parsing. Otherwise it is re-parsed, so the retry can fail with a per-document
    limit the refused attempt helped spend, or after parsing as an overlap when its bytes run
    past the start of a later span recorded by then (since the refused attempt, or before it
-   when that attempt was refused before its own post-parse overlap check), and it is cached
+   when that attempt was refused before its own overlap check), and it is cached
    only when the job admits it, evicting values the job hasn't admitted to make room
    (specs/core/resolve-cache.md items 3 and 8). A refused open returns no document.
 6. **The per-call limits stay** (ADR 0017 §2): `max_string_bytes_per_parse`,
@@ -209,6 +210,9 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `a_refused_resolve_records_no_span`: object 2's entry points inside object 1's string (so
   object 2 overlaps object 1 once object 1 is read, the control); refused at each read of
   object 1's resolve, alone, and lifted, object 2 still resolves to `true`.
+- `a_refused_resolve_leaves_no_span_to_check` (#1240): the same layout, object 1's resolve
+  refused at its admission, after its production appended its span event: lifted, object 2
+  resolves to 3, and object 1 then overlaps it.
 - `a_retry_overlaps_a_span_recorded_before_its_refused_attempt` (item 5, #765): the same
   file; object 2 is resolved first, then object 1 is refused at its first gauge read (the
   memory error, after that one read); lifted, the retry of object 1 is the overlap at object

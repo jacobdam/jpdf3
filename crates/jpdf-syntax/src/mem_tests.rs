@@ -777,6 +777,41 @@ fn a_retry_pays_the_per_document_budgets_again() {
     }
 }
 
+/// A resolve refused at its admission, after its production appended its span event, takes the
+/// event back (specs/core/resolve-cache.md item 5): object 1 is a string holding object 2, so
+/// after 1's refused resolve, 2 reads as on a fresh document, and 1 then overlaps it.
+#[test]
+fn a_refused_resolve_leaves_no_span_to_check() {
+    let gauge = fake();
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let one = data.len();
+    data.extend(b"1 0 obj (x ");
+    let two = data.len();
+    data.extend(b"2 0 obj 3 endobj y)\nendobj\n");
+    let xref_at = data.len();
+    data.extend(b"xref\n0 3\n0000000000 65535 f\r\n");
+    data.extend(format!("{one:010} 00000 n\r\n{two:010} 00000 n\r\n").as_bytes());
+    data.extend(format!("trailer\n<< /Size 3 >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    gauge.set_room(usize::MAX);
+    let twin = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    gauge.set_room(usize::MAX);
+    twin.resolve(obj(1)).unwrap();
+    // As in `a_retry_pays_the_per_document_budgets_again`: the admission's read.
+    let admission = gauge.reads().saturating_sub(3);
+    let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    gauge.refuse_only(admission);
+    assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY));
+    gauge.set_room(usize::MAX);
+    assert_eq!(doc.resolve(obj(2)).as_deref(), Ok(&Object::Integer(3)));
+    assert_eq!(
+        doc.resolve(obj(1)).map(|_| ()),
+        Err(SyntaxError::Malformed {
+            what: "indirect objects overlap",
+            offset: one,
+        })
+    );
+}
+
 /// The refused resolve's lexed bytes count against the lexing budget at its exact boundary
 /// (S4.2): with a budget of `lex_budget_slack` bytes, the open lexes 73 and each resolve of
 /// `1 0 obj true` 12, so the open, the refused resolve and the retry need 97. At 97 the retry

@@ -135,10 +135,10 @@ open.
 1. **The object stream** is the object `S 0 R` at a type 1 entry. It is read for its table on
    a path of its own, whether or not a resolve cached `S` (so item 7's `/Length` rule holds
    whatever was resolved before, R1.1 of PR #1036): its header, dictionary and body as a stream
-   object's, checked against the spans recorded so far and not cached. Its span is recorded
-   once a compressed resolve that read it succeeds (and taken back with it if its cache entry
-   is refused), so an overlap of `S` and a type 1 object is found whichever of the two is read
-   first: the later read is `Malformed("indirect objects overlap")` (R2.1, R3.2 of PR #1036); a failed compressed resolve and a
+   object's, checking no span and not cached. A compressed resolve appends `S`'s span as a
+   span event, which its outer read checks and adds to the tally when it ends
+   (specs/core/resolve-cache.md item 5; taken back with the read if it fails), so an overlap of
+   `S` and a type 1 object is found whichever of the two a job reads first: the later read is `Malformed("indirect objects overlap")` (R2.1, R3.2 of PR #1036); a failed compressed resolve and a
    `/Length` read record nothing, as an in-use `/Length`'s read records nothing
    (specs/core/streams.md item 6). `S` at a type 2 entry, `S` itself included, is
    `Malformed("object stream in an object stream")`; a free or missing `S` is
