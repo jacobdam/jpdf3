@@ -18,13 +18,14 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
    `Meter` per test thread instead (as specs/core/syntax-memory.md item 7 describes), and a
    test-only counter (`mem::charges`, in jpdf-traits and jpdf-cos) counts the calls of the
    charging wrappers. Every charging wrapper is the same in both builds.
-   **jpdf-engine** has no runtime-sized allocation (`Document::open` copies `Limits`, whose
-   fields are all numbers), so it gets no module; it passes a `LimitExceeded` from jpdf-syntax
-   or jpdf-cos through unchanged (`EngineError::LimitExceeded("memory")`). Its one charge of
-   its own is the open's stream decoder box (`open_store`), made through `jpdf_mem::try_box`:
-   0 bytes for `NoDecoder`, so it is refused only when the meter is already over the soft cap,
-   and the refusal is the same `EngineError::LimitExceeded("memory")`
-   (crates/jpdf-engine/tests/global_meter.rs).
+   **jpdf-engine** gets no module; it passes a `LimitExceeded` from jpdf-syntax or jpdf-cos
+   through unchanged (`EngineError::LimitExceeded("memory")`). It makes charges of its own in
+   two places, each calling `jpdf_mem` directly and mapping a refusal to the same
+   `EngineError::LimitExceeded("memory")`: the read log of an open whose run ends in `NeedData`
+   (`ReadLog::note`: `try_filled` and `try_with_capacity`, sized by the file's chunk count,
+   then `try_push` within that capacity), and the open's stream decoder box (`open_store`),
+   made through `jpdf_mem::try_box`: 0 bytes for `NoDecoder`, so it is refused only when the
+   meter is already over the soft cap (crates/jpdf-engine/tests/global_meter.rs).
 2. **jpdf-cos** (`flat_page_count`). Each refused charge is `CosError::LimitExceeded("memory")`.
 
    | Site | Charge |
