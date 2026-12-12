@@ -3,8 +3,8 @@
 Area: syntax
 ISO 32000-2 clauses: §7.3.10 (indirect objects and references), §7.5.4 (cross-reference table)
 Journeys: none (no UI; protects every journey that opens a file with shared objects)
-Status: implemented (ADR 0046 task 2 part 1 of 4, #1237, and the object-stream tables of part 2,
-#1238; part 2's indirect `/Length` is #1449, parts 3 and 4 are #1239 and #1240)
+Status: implemented (ADR 0046 task 2 part 1 of 4, #1237, the object-stream tables of part 2,
+#1238, and part 3's eviction, #1239; part 2's indirect `/Length` is #1449, part 4 is #1240)
 
 ## Behavior
 Issue #107, part 3/3 of #79 (audit 0001 item 4), made a shared object parse once per document.
@@ -21,8 +21,9 @@ charges the work of its miss.
    one value-read event and keeps none of the table's own events. It appends the value-read
    event to the production that reads the value, if any, then:
    - **admitted in the job** (item 3): returns the cached value; nothing more is charged.
-   - **cached** (by an earlier job): replays the value's record (item 4), then admits it if it
-     fits, and returns the same `Arc`.
+   - **cached** (by an earlier job, or taken back in this one): replays the value's record
+     (item 4), then admits it if it fits, and returns the same `Arc`. The lookup makes it the
+     most recently used value (item 8).
    - **otherwise**: produces it, recording its events, then caches and admits it if it fits.
      An object is parsed (in use or compressed) as before (overlap check, header check, lexing
      budget). A table is read from its object stream (`objstm_table`: the stream's header,
@@ -33,7 +34,7 @@ charges the work of its miss.
    caches and admits nothing for its own key, and takes back the span its production added
    (specs/core/syntax-memory.md item 5). A dependency it read (a table) stays cached as the
    value it is, unadmitted, so a later read of it in the job replays its record and notes its
-   kinds again. `Arc`, not a clone: a deep clone costs as much as the parse; `Arc` (not `Rc`)
+   kinds again; so does a cached value whose replay failed. `Arc`, not a clone: a deep clone costs as much as the parse; `Arc` (not `Rc`)
    keeps `XrefDocument` `Send`.
    A compressed object's production records its object stream's span, after checking it
    against the spans recorded so far, every time it reads the table (cached or not): the span
@@ -62,6 +63,10 @@ charges the work of its miss.
    - for a table, `Table::retained_cost` instead (the same overhead and `Arc`, and the pairs by
      capacity);
    - the entry's own `Arc`: two counters and a `Cached`;
+   - the recency links of its map slot (item 8): the slot's bytes beyond the entry's pointer
+     (two `Option<Key>` and a flag, 32 bytes on a 64-bit layout), times 11/5 for a B-tree node
+     at least 5/11 full, so 70 (`slot_links_cost`; `CACHE_ENTRY_OVERHEAD` counts the key and
+     the pointer);
    - the record's buffer: 24 bytes per event (one for each check and each object of an array,
      so about 48 bytes per array element), none when empty.
    Every allocation is charged as a glibc chunk (`alloc_bytes`, #109). A record's buffer is
@@ -74,14 +79,18 @@ charges the work of its miss.
    start. A value is admitted when its cost fits beside
    the non-evictable charges (`XrefDocument::retain`'s, until a handler is attached) and the
    job's admitted total, under `max_retained_bytes_per_document`; that reads the tally, not the
-   cache. Until eviction (part 3) a hit always fits: its cost is already in `retained`, beside
-   the non-evictable charges and every admitted value (each cached), so
-   `kept + admitted + cost <= retained <= max`; the rule decides for a hit only once part 3
-   evicts, and part 3 tests it there. An admitted value is free on later reads in the job. A
-   just-parsed value is cached
-   only if it is admitted and the cache's room (`retained`) also holds it: no eviction yet
-   (part 3, #1239), so a value that fits the job's rule but not the cache's room is neither
-   cached nor admitted, and each read of it in the job reads it in full again.
+   cache. Admitting a value caches it if it isn't (a miss), evicting values the job hasn't
+   admitted, least recently used first, until the cache's costs with it fit under the cap
+   beside the non-evictable charges (item 8). Every admitted value is cached, so evicting all
+   the others always leaves room for one the rule admits. A value that doesn't fit is neither
+   admitted nor cached (if it was just parsed), and each later read of it in the job reads it
+   in full again, as on a fresh replica. An admitted value is free on later reads in the job.
+   `XrefDocument::retain` is checked by the same rule (its cost beside the non-evictable charges
+   and the admitted total, else `LimitExceeded("retained bytes")`) and evicts the same way to
+   make room. The encrypted open charges an indirect `/Encrypt` dictionary as 0 only when the
+   job admitted it (`EncryptedDocument`): an admitted value is evicted only after it is
+   released (item 8), and a locked document runs no operation, so nothing restores or begins
+   before `attach` clears the cache (specs/core/doc-state.md item 6).
 4. **A hit replays its record**: each event is applied to the tally in order, each check made
    at its event, so a hit ends the job with the `LimitExceeded` its production would give. The
    replay's events go to no record (the reader of a hit keeps its value-read event only). A
@@ -97,18 +106,37 @@ charges the work of its miss.
      `read(key)`). A compressed one reads its object stream's table through `read(key)`, so
      the table is cached and admitted, and a take-back of the length takes the admission
      back.
-   - Overlap is checked as before: span events are recorded and not replayed, and spans stay
-     per document (part 4 checks them on outer reads). A compressed object's read, and a
-     compressed `/Length`'s, checks the object stream's span against the recorded spans on
-     every read, so one that finds its table cached is checked as one that reads it (item 1;
-     R1.1 of PR #1450).
-   - Values are never evicted (part 3). So the cache's room, which tables, the non-evictable
-     charges and values cached by earlier jobs take, decides whether a just-parsed value is
-     cached and admitted: a job's lexing charge, and its result at a limit, can depend on
-     earlier jobs here (R1.5 of PR #1388).
-6. `XrefDocument::retained_bytes()` reports `retained`: the cache's costs, the tables' and the
-   encrypted open's charges.
+   - Overlap is checked as before, and spans stay per document (part 4 checks them on outer
+     reads). A compressed object's read, and a compressed `/Length`'s, checks the object
+     stream's span against the recorded spans on every read, so one that finds its table cached
+     is checked as one that reads it (item 1; R1.1 of PR #1450). A replay checks each span
+     event against the recorded spans and records it, as its production did (#1239): a restore
+     takes spans back and leaves the cache (item 8), so a rerun that finds a value cached must
+     record its span as the first run did, and fail where a fresh run's later read overlaps it.
+     A span already recorded at that start (an earlier job read the value) is allowed and adds
+     nothing; a read that then fails takes back the spans its replay added.
+6. `XrefDocument::retained_bytes()` reports the cache's costs (objects and tables) and the
+   encrypted open's charges; `XrefDocument::admitted_bytes()` reports the job's admitted
+   total (a tally value, restored with it).
 7. `jpdf_cos::flat_page_count` takes the `Arc` (deref).
+8. **Eviction and recency; the cache out of the undo log** (ADR 0046 points 5 and 9 (c);
+   `crates/jpdf-syntax/src/value_cache.rs`, #1239). `ValueCache` holds each cached value's
+   entry and cost, their total, and a recency list of the evictable values: those cached and
+   not admitted in the running job. An admitted value is pinned: out of the list, never
+   evicted. The list is linked through the map's own slots, so moving a value in it allocates
+   nothing and can't fail; eviction takes the list's head. Recency: a read's lookup moves an
+   evictable value to the tail; a released value joins the tail. Releases are every way an
+   admission ends: a take-back to a mark, a failed read's take-back, a restore (the admissions
+   after its commit point), and the next job's `begin` (the previous job's, in admission order).
+   One objects-and-tables order and one total, as point 5 asks.
+   The cache is not in `DocState` or its undo log: a restore after `NeedData` and a cancel put
+   back the tally and every other `DocState` field (`kept`, the non-evictable charges,
+   included) and leave the cache as it is, removing no cached value and putting back no
+   evicted one. The undo log keeps no cached value, so its bound (specs/core/doc-state.md,
+   Limits) holds with eviction. The read of a hit holds the entry it replays (`read_key`'s
+   `Arc<Cached>`): a dependency produced during the replay may evict it (#1060's R4.5), and
+   the entry stays alive until the read ends; it is admitted (and cached again) only if it
+   fits, like any value.
 
 ## Persistence
 Nothing is persisted. The cache lives as long as the `XrefDocument`.
@@ -122,16 +150,34 @@ an uncached object too often fails with `LimitExceeded("bytes lexed per job")`. 
 with the limit error its production would give.
 
 ## Limits
-- `max_retained_bytes_per_document` (default 128 MiB) bounds what the cache holds, by item 2's
-  cost, and what a job admits. Boundary tests (crates/jpdf-syntax/src/xref.rs):
+- `max_retained_bytes_per_document` (default 128 MiB) bounds what the cache holds beside the
+  non-evictable charges, by item 2's cost, and what a job admits. Boundary rows of ADR 0046's
+  Verification (crates/jpdf-syntax/src/value_cache_tests.rs,
+  `the_retained_cap_admits_at_its_boundary_and_evicts_least_recently_used_first`): a value at
+  the cap minus the non-evictable charges and the admitted total is admitted and evicts least
+  recently used first; one byte more is not admitted and evicts nothing; earlier jobs plus a
+  new value filling the cap exactly evict nothing; each with and without kept bytes, and each
+  with a fresh replica's tally. Earlier boundary tests (crates/jpdf-syntax/src/xref.rs):
   `retained_budget_boundary_for_one_object` (at the entry's cost the second resolve returns the
   same `Arc` and lexes nothing; at cost − 1 it re-parses and nothing is retained),
-  `retained_budget_boundary_at_the_default_cap`, `retained_budget_adds_up_across_objects`.
+  `retained_budget_boundary_at_the_default_cap` (seeded with kept bytes),
+  `retained_budget_adds_up_across_objects`.
 - Lexing budget and object count per job: a hit charges what its miss charges, so each holds
   at the fresh charge with a warm cache and fails one below
   (`each_per_job_limit_holds_at_the_fresh_charge_with_a_warm_cache`).
 - Memory: each admission adds one entry to the admitted set and one `(Key, u64)` to the
-  admission order, both charged through `jpdf-mem`; a refused charge admits nothing.
+  admission order, both charged through `jpdf-mem`; a refused charge admits nothing. Caching
+  a value is one map insert, charged; a refused one caches and evicts nothing (the admission is
+  taken back). Pinning, releasing, moving and evicting allocate nothing.
+- Memory, held values (P8): a read holds the entry it replays for as long as the replay runs.
+  When eviction removes that entry from the cache meanwhile, the entry's allocations, charged
+  through `jpdf-mem` when the production made them, stay counted by the allocator until the
+  read drops its `Arc`; they are no longer in `retained_bytes`. The bound is one held entry per
+  level of read nesting, each at most `max_retained_bytes_per_document`: two levels today (an
+  object's replay, and inside it a table's, item 1's frame stack), and only the outer entry
+  can be evicted while it is held, since a table's record reads no value. So a replay holds
+  at most one cap's worth of values beyond the cap. A replayed span also adds one entry to the
+  replay's own list of the spans it added (charged).
 - Memory: a record costs 24 bytes per event: about two per value built (a check and an object),
   plus up to three per mark, take-back, span, value read, missed entry and kind noted (the
   event and the check it splits; a kind again after each take-back), so a name noted per
@@ -144,7 +190,8 @@ with the limit error its production would give.
   production reads no value through `read(key)`: its object stream's `/Length` is read inline
   and may not be compressed (§7.5.7, the `loading_objstm` check).
 - Worst case: a hit is a B-tree lookup plus a walk of its record (linear in its production's
-  events); an admitted hit is a lookup.
+  events); an admitted hit is a lookup. Each list move is up to three lookups; an admission's
+  eviction removes values from the list's head, each removed once.
 
 ## Security
 - Trust boundary unchanged: objects are parsed from hostile bytes by the same bounded parser.
@@ -163,10 +210,19 @@ with the limit error its production would give.
     `a_taken_back_length_read_takes_back_its_tables_admission`; a failed read that keeps
     them fails `a_failed_compressed_resolve_keeps_no_state`; a cached table's span recorded
     without its overlap check fails
-    `an_object_inside_the_object_stream_overlaps_it_in_either_order`. Charging events outside `jpdf-mem` fails `every_allocation_site_is_a_charge`,
+    `an_object_inside_the_object_stream_overlaps_it_in_either_order`. Checked by hand mutants
+    for #1239: eviction from the list's tail fails three `value_cache_tests` (the boundary
+    rows among them); a release that does nothing fails eight; a lookup that doesn't move the
+    value fails `the_recency_list_evicts_from_its_head_and_never_a_pinned_value` and
+    `a_replayed_span_is_checked_as_its_production_was`; a replayed span left unchecked fails the
+    latter; `retain` without eviction fails `a_kept_charge_evicts_least_recently_used_first`; a
+    `begin` that releases nothing fails five. Charging events outside `jpdf-mem` fails `every_allocation_site_is_a_charge`,
     which pins the record of a small object event by event. Still passing: an event kind that
     a production writes without recording (only a warm-versus-fresh comparison on that value
-    finds it; ADR 0046 task 5's harness runs it over every fixture).
+    finds it; ADR 0046 task 5's harness runs it over every fixture); the encrypted open
+    charging a cached but unadmitted `/Encrypt` dictionary as 0 (no test reaches a locked
+    document whose dictionary is cached and not admitted: the open's job admits it as it
+    reads it).
   - What the tests can't see: fragmentation and other allocators (the chunk model is glibc's).
 
 ## Accessibility
@@ -194,6 +250,15 @@ unadmitted hit walks its record; an admitted hit is a lookup.
   `a_compressed_hit_replays_the_table_another_object_read`,
   `a_compressed_hit_whose_table_is_not_cached_produces_it_again` (the table didn't fit, the
   object's entry did), `a_taken_back_length_read_takes_back_its_tables_admission`.
+- `crates/jpdf-syntax/src/value_cache_tests.rs` (#1239, item 8):
+  `the_retained_cap_admits_at_its_boundary_and_evicts_least_recently_used_first` (Limits),
+  `a_value_too_large_to_admit_read_twice_charges_twice` (on a fresh and a warm replica),
+  `a_hit_whose_table_produced_again_evicts_its_entry` (R4.5: the held entry's `Arc` is the
+  value read, and the tally is a fresh replica's), `a_replayed_span_is_checked_as_its_production_was`
+  (item 5, and the lookup's move after a failed replay), `a_kept_charge_evicts_least_recently_used_first`,
+  `the_recency_list_evicts_from_its_head_and_never_a_pinned_value`,
+  `every_admission_taken_back_is_evictable_again` (a take-back to a mark, a restore, the next
+  job's `begin`), `a_slots_links_are_part_of_its_cost` (item 2).
 - `crates/jpdf-syntax/src/objstm_tests.rs`: `the_table_is_cached_within_the_retained_limit`,
   `a_failed_compressed_resolve_keeps_no_state` (the table stays cached, unadmitted, and the next
   resolve charges what a fresh one does), `a_length_read_caches_its_table_only`,

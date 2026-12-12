@@ -181,7 +181,8 @@ fn a_hit_whose_table_produced_again_evicts_its_entry() {
 /// stopped run read; the replay of its span is checked as its production's check was, so the
 /// rerun's result is a fresh run's. Object 2 lies inside object 1's string: read 2, restore,
 /// then read 1 and 2: 2 replays its span, which overlaps 1's, as the fresh read of 1 then 2
-/// does.
+/// does. The failed read leaves 2 cached and evictable, and its lookup made it the most recently
+/// used: after 3, which the stopped run read after it.
 #[test]
 fn a_replayed_span_is_checked_as_its_production_was() {
     let mut out = b"%PDF-1.7\n".to_vec();
@@ -190,7 +191,9 @@ fn a_replayed_span_is_checked_as_its_production_was() {
     let two = out.len();
     out.extend(b"2 0 obj\n<< /A 1 >>\nendobj\n");
     out.extend(b")\nendobj\n");
-    let data = with_xref(out, &[one, two]);
+    let three = out.len();
+    out.extend(b"3 0 obj\n(c)\nendobj\n");
+    let data = with_xref(out, &[one, two, three]);
     let overlap = Err(SyntaxError::Malformed {
         what: "indirect objects overlap",
         offset: two,
@@ -202,10 +205,13 @@ fn a_replayed_span_is_checked_as_its_production_was() {
     let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
     doc.begin(JOB).unwrap();
     assert!(doc.resolve(obj(2)).is_ok());
+    assert!(doc.resolve(obj(3)).is_ok());
     doc.restore().unwrap();
     assert!(doc.state.is_cached(obj(2)) && !doc.state.is_admitted(obj(2)));
+    assert_eq!(doc.state.evictable(), keys(&[2, 3]));
     assert!(doc.resolve(obj(1)).is_ok());
     assert_eq!(doc.resolve(obj(2)).map(|_| ()), overlap);
+    assert_eq!(doc.state.evictable(), keys(&[3, 2]));
     let spans = |d: &XrefDocument| d.state.spans().clone();
     assert_eq!(spans(&doc), spans(&fresh));
 }
@@ -308,4 +314,26 @@ fn every_admission_taken_back_is_evictable_again() {
     doc.begin(JOB).unwrap();
     assert_eq!(doc.state.evictable(), keys(&[4, 2, 1, 3]), "the next job");
     assert_eq!(doc.state.cache_len(), 4);
+}
+
+/// Item 2: a map slot's recency links and flag are part of each entry's cost: 32 bytes beyond
+/// the entry's pointer on a 64-bit layout, 70 in a B-tree node at least 5/11 full.
+#[test]
+fn a_slots_links_are_part_of_its_cost() {
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(crate::value_cache::slot_links_cost(), 70);
+    }
+    let data = four();
+    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    doc.resolve(obj(1)).unwrap();
+    let entry = doc.state.cached(obj(1)).expect("cached");
+    let record = match entry.record().heap_len() {
+        0 => 0,
+        n => super::alloc_bytes(super::size_u64(n)),
+    };
+    let arc = super::alloc_bytes(super::size_u64(size_of::<Cached>()) + 16);
+    assert_eq!(
+        entry.cost(),
+        super::value_cost(entry.value()) + arc + crate::value_cache::slot_links_cost() + record
+    );
 }

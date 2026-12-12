@@ -23,6 +23,15 @@ use std::sync::Arc;
 use crate::doc_state::{Cached, Key};
 use crate::error::SyntaxError;
 use crate::mem;
+use crate::xref::size_u64;
+
+/// What a map slot holds beyond the entry's pointer, which `CACHE_ENTRY_OVERHEAD` counts with
+/// the key: the recency links and the flag, in a B-tree node at least 5/11 full, so 11/5 of
+/// their bytes (specs/core/resolve-cache.md item 2; 32 bytes, so 70, on a 64-bit layout).
+pub(crate) fn slot_links_cost() -> u64 {
+    let links = size_of::<Slot>().saturating_sub(size_of::<Arc<Cached>>());
+    size_u64(links).saturating_mul(11) / 5
+}
 
 /// One cached value: its entry, and its links in the recency list while it is evictable.
 #[derive(Debug)]

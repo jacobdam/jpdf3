@@ -88,3 +88,8 @@ journal links are relative to `ops/`, as they were there.
   engines open the file with another, and compare the whole key (PR #1300, [journal](journal/2026-12-10/1216-881-short-u.md));
   refuse a kind with no engine table as `Unsupported` (PR #947, [journal](journal/2026-12-06/1122-720-encrypted-typestate.md));
   RC4 at other key lengths → Ruby's `OpenSSL::Cipher` (`openssl enc -rc4` zero-pads keys) ([journal](journal/2026-12-04/2038-570-cipher.md)).
+- Testing that a resumable reader's rerun goes on from its last commit point (ADR 0045 point 7) → equal final results,
+  charges and monotone positions don't show it (a rerun that starts over and catches up passes them, PR #1471 R2.1);
+  at each restore rebuild the store without the chunks wholly before the byte ahead of the continuation's floor and
+  assert no later ask names one, and run the "starts over on every call" mutant
+  ([journal](journal/2026-12-12/0050-1161-scan-resume.md)).

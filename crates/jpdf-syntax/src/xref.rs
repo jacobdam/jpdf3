@@ -1576,9 +1576,11 @@ impl XrefDocument {
 
 /// The retained cost of a cache entry holding `value` and its `record` (ADR 0046 point 5;
 /// specs/core/resolve-cache.md item 2): the value's ([`value_cost`]), the entry's own `Arc`
-/// allocation (two counters and a [`Cached`]), and the record's buffer, none when it is empty.
+/// allocation (two counters and a [`Cached`]), the recency links of its map slot
+/// ([`crate::value_cache::slot_links_cost`]), and the record's buffer, none when it is empty.
 pub(crate) fn entry_cost(value: &Value, record: &Record) -> u64 {
-    let entry = alloc_bytes(size_u64(size_of::<Cached>()).saturating_add(16));
+    let entry = alloc_bytes(size_u64(size_of::<Cached>()).saturating_add(16))
+        .saturating_add(crate::value_cache::slot_links_cost());
     let events = match record.heap_len() {
         0 => 0,
         n => alloc_bytes(size_u64(n)),

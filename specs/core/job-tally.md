@@ -12,7 +12,8 @@ lexing budget's counters per job and names each `Limits` field's kind. The rest 
 (events, records, admission, the overlap check per job: task 2, #1106; file reads and the
 resident cap: task 3, #1107; cancellation: task 4, #1108, specs/core/cancel.md; the decode
 budget in the tally: #1242, after ADR 0049 task 1, #1024)
-comes later, so the cache, the spans and `retained` stay per document here.
+comes later, so the spans stay per document here, and the value cache per replica (out of the
+undo log since #1239, specs/core/resolve-cache.md item 8).
 
 ## Behavior
 1. **The tally.** `LexBudget`'s counters (bytes lexed `used`, objects built `objects`, the
@@ -24,8 +25,9 @@ comes later, so the cache, the spans and `retained` stay per document here.
    job's first commit point. `begin` of the job in progress (its rerun after `NeedData`),
    `commit`, `restore`, `end` and `cancel` don't reset it: a restore goes back to the
    commit point's tally, which is zero for a job with no commit point after `begin`. Every
-   other field of `DocState` (the spans, the cache, the object-stream tables, `retained`, the
-   two flags) is kept by `begin`.
+   other field of `DocState` (the spans, the non-evictable retained charges, the two flags) is
+   kept by `begin`, and so is the value cache, which is not in `DocState`'s undo log: `begin`
+   makes the previous job's admitted values evictable (specs/core/resolve-cache.md item 8).
 3. **No job in progress.** Reads with no job in progress (`XrefDocument::parse`, `open` and
    `resolve` as `jpdf-cos`, the fuzz targets and the tests call them) count on from where the
    tally is: the budget's first value, zero, is set when the reader is built, and nothing
