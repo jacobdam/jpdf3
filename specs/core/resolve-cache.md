@@ -116,9 +116,11 @@ charges the work of its miss.
      A span already recorded at that start (an earlier job read the value) is allowed and adds
      nothing; a read that then fails takes back the spans its replay added. Exception: a
      compressed `/Length`'s object-stream overlap check records no event (its stream's
-     production records no span for it, item 1), so a replay doesn't repeat it; a replay after
-     a restore or a cancel can then keep a length a fresh read would find overlapping and read
-     as unusable. Part 4 (#1240) moves the overlap check to outer reads.
+     production records no span for it, item 1), so a replay doesn't repeat it: a replay after
+     a restore or a cancel can then return a stream whose fresh read fails as
+     `Malformed("indirect objects overlap")` (the compressed length passes that error through
+     to the stream's read, `a_length_read_checks_its_cached_tables_span`). Part 4 (#1240) moves
+     the overlap check to outer reads.
 6. `XrefDocument::retained_bytes()` reports the cache's costs (objects and tables) and the
    encrypted open's charges; `XrefDocument::admitted_bytes()` reports the job's admitted
    total (a tally value, restored with it).
