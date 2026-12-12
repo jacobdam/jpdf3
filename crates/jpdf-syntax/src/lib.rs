@@ -32,6 +32,7 @@ mod object;
 mod objstm;
 #[cfg(test)]
 mod objstm_tests;
+mod page_walk;
 mod recovery;
 #[cfg(test)]
 mod resume_tests;
@@ -53,5 +54,6 @@ pub use error::SyntaxError;
 pub use file_bytes::{CHUNK, ChunkSet, FileBytes, FileSlice, SupplyError};
 pub use jpdf_traits::Limits;
 pub use object::{Dict, ObjRef, Object, Stream};
+pub use page_walk::{Deferred, PageWalk};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 pub use xref::{Opened, ReadFailure, XrefDocument};

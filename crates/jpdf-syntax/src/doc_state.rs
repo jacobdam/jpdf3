@@ -15,6 +15,7 @@ use crate::error::SyntaxError;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::objstm::Table;
+use crate::page_walk::PageWalk;
 use crate::recovery::{Tolerance, Tolerances};
 use crate::scan::ScanState;
 
@@ -602,6 +603,12 @@ pub(crate) struct DocState {
     /// scan's commit points, each right before its [`Self::commit`], so no restore changes it
     /// and the undo log needs no entry for it ([`crate::scan::ScanState`]).
     scan: RefCell<Option<ScanState>>,
+    /// The page tree walk's continuation while it runs (ADR 0045 point 6): changed only by
+    /// [`Self::commit_page_walk`], each write followed by its [`Self::commit`], so no restore
+    /// changes it and the undo log needs no entry for it (an answer takes it out that way too);
+    /// taken out with no commit point after a final error ([`Self::drop_page_walk`]), which no
+    /// rerun follows, and when the operation ends ([`Self::end`]).
+    walk: RefCell<Option<PageWalk>>,
 }
 
 /// Records, once per key, what `map` holds at `key` before its first write since the commit
@@ -675,6 +682,7 @@ impl DocState {
             }),
             log: RefCell::new(UndoLog::EMPTY),
             scan: RefCell::new(None),
+            walk: RefCell::new(None),
         };
         state.at.set(state.counters());
         state
@@ -738,6 +746,7 @@ impl DocState {
     pub(crate) fn end(&mut self) {
         self.op = None;
         *self.log.get_mut() = UndoLog::EMPTY;
+        *self.walk.get_mut() = None;
     }
 
     /// Puts the state back to the last commit point of the operation in progress and ends it
@@ -777,6 +786,32 @@ impl DocState {
     /// and after it ends.
     pub(crate) fn scan_state(&self) -> RefMut<'_, Option<ScanState>> {
         self.scan.borrow_mut()
+    }
+
+    /// What `read` answers from the page tree walk's continuation: `None` when no walk is in
+    /// progress.
+    pub(crate) fn page_walk<R>(&self, read: impl FnOnce(Option<&PageWalk>) -> R) -> R {
+        read(self.walk.borrow().as_ref())
+    }
+
+    /// A commit point of the page tree walk (ADR 0045 point 6): `write` changes the
+    /// continuation, then the state commits ([`Self::commit`]), so the continuation and every
+    /// counter agree. A `write` that fails commits nothing; nothing here puts back what it
+    /// changed, so it must leave the continuation as it found it (the walk's does: its only
+    /// fallible step, the insert into `seen`, comes before its other changes).
+    pub(crate) fn commit_page_walk<E>(
+        &self,
+        write: impl FnOnce(&mut Option<PageWalk>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        write(&mut self.walk.borrow_mut())?;
+        self.commit();
+        Ok(())
+    }
+
+    /// Takes the page tree walk's continuation out, with no commit point: the walk answered
+    /// something final, so no rerun resumes it.
+    pub(crate) fn drop_page_walk(&self) {
+        *self.walk.borrow_mut() = None;
     }
 
     pub(crate) fn budget(&self) -> &LexBudget {

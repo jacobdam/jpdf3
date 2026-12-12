@@ -15,6 +15,7 @@ use crate::lexer::{LexBudget, ParseError, Parser, Token, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object, Stream};
 use crate::objstm;
+use crate::page_walk::PageWalk;
 use crate::recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 use crate::scan;
 use crate::stream;
@@ -821,6 +822,32 @@ impl XrefDocument {
     /// a later [`Self::restore`] goes back to the state now. Without one, nothing happens.
     pub fn commit(&self) {
         self.state.commit();
+    }
+
+    /// What `read` answers from the page tree walk's continuation (ADR 0045 point 6;
+    /// specs/core/page-walk.md): `None` when no walk is in progress. `read` must not call this
+    /// document's other page walk methods.
+    pub fn page_walk<R>(&self, read: impl FnOnce(Option<&PageWalk>) -> R) -> R {
+        self.state.page_walk(read)
+    }
+
+    /// A commit point of the page tree walk: `write` changes its continuation, then the
+    /// document commits ([`Self::commit`]). A `write` that fails must leave the continuation as
+    /// it found it; nothing commits then. This is the continuation's only write but
+    /// [`Self::drop_page_walk`], so a restore never needs to change it. `write` must not call
+    /// this document's other methods.
+    pub fn commit_page_walk<E>(
+        &self,
+        write: impl FnOnce(&mut Option<PageWalk>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.state.commit_page_walk(write)
+    }
+
+    /// Takes the page tree walk's continuation out once the walk answers something final (an
+    /// error other than `NeedData`), with no commit point. [`Self::end`] and [`Self::cancel`]
+    /// take it out too.
+    pub fn drop_page_walk(&self) {
+        self.state.drop_page_walk();
     }
 
     /// Puts the document's state back to the last commit point of the operation in progress,
