@@ -41,7 +41,9 @@ keeping the reader across runs is #1470 (ADR 0045 task 11 part 2), which reuses 
    stores the tolerance kinds so far. After the last kid, the report's three reads; then a
    commit point takes the continuation out, and the walk answers.
 4. **A rerun.** A walk that finds a continuation skips the first segment and goes on at
-   `kids[next]`, or at the report when every kid is finished. With an operation in progress, a
+   `kids[next]`, or at the report when every kid is finished. It first checks the
+   continuation's kids against this call's `max_pages` (the check the skipped `kid_refs` makes):
+   more is `LimitExceeded("pages")`, as from the start. With an operation in progress, a
    run that ended in `NeedData` was restored to the last commit point, so the rerun repeats
    exactly the work since it and charges it once (ADR 0045 point 4).
 5. **Its answer takes it out.** A walk that answers (pages and kinds) takes the continuation out
@@ -75,7 +77,8 @@ commit point or the walk's answer takes it out, so no run returns it (no test re
 
 ## Limits
 - No limit changes. `kids` holds at most `max_pages` references (the check of `kid_refs`, as
-  before), and `seen` is reserved for every kid once, so it never grows in the loop; both are
+  before, and on a rerun the same check of the continuation's kids against the call's limit:
+  3 kids at `max_pages` 3 answer, at 2 are `LimitExceeded("pages")`, rerun and from the start), and `seen` is reserved for every kid once, so it never grows in the loop; both are
   charged to the process's meter as before (P8; specs/core/runtime-memory.md item 2), and they
   move into the continuation, not copied. The per-kid memory checkpoint stays.
 - ADR 0045 point 6 names a `PAGE_WALK_BYTES` charge for `seen`; no such constant exists on main.
@@ -111,6 +114,9 @@ Self-check before review:
   | the kinds so far are kept | an untyped first page, stopped at the second, reports `UntypedPage` | three typed pages report none |
   | the report resumes after the loop | an indirect `/Count` in a later chunk: stops at 0, 1, 2 and 3 | a direct `/Count`: stops at 0, 1 and 2 |
   | an answer takes it out | after `Ok`, none | after `NeedData`, one |
+  | the answer is a commit point | a restore after `Ok` changes neither the recovery report nor the retained bytes (an indirect `/Count`) | — |
+  | no commit inside a kid | two stops in one kid (an indirect `/Type` in a later chunk) hold the same retained bytes | — |
+  | a rerun checks `max_pages` | 3 kids rerun at 2: `LimitExceeded("pages")` | at 3: answers |
   | a final error takes it out | `Malformed` in the loop: none | `NeedData`: one |
   | `end`, `cancel`, another `begin` take it out | none after each | a restore keeps it |
 
@@ -134,12 +140,16 @@ same on both, and `dense-kids` (the page tree case) took 1,568 ms against 1,567 
 `crates/jpdf-cos/tests/page_walk.rs`:
 - `a_starved_walk_answers_as_the_whole_walk`: three typed pages, an untyped first page, a
   `/Count` that doesn't match, an indirect `/Count` in a later chunk that matches and one that
-  doesn't, each page in a chunk of its own and none in the chain read's last 64 KiB: the
+  doesn't, a kid whose indirect `/Type` is in a later chunk, each page in a chunk of its own and none in the chain read's last 64 KiB: the
   walk under an operation on a store supplied only what each `NeedData` names, restored and
   rerun, gives the answer, recovery report and retained bytes of the walk with every chunk
   held, and stops with the continuation at each kid in turn (and at the report for an indirect
-  `/Count`); no `NeedData` names a held chunk or none.
-- `a_rerun_goes_on_from_the_continuation`, `a_kid_finished_before_a_stop_is_still_seen`,
+  `/Count`); no `NeedData` names a held chunk or none; two stops with the same kids finished
+  hold the same retained bytes (no commit inside a kid); after an answer, a restore under the
+  operation changes neither the recovery report nor the retained bytes (the answer is a commit
+  point).
+- `a_rerun_goes_on_from_the_continuation`, `a_rerun_skips_the_first_segment`,
+  `a_rerun_checks_the_page_limit_of_its_call`, `a_kid_finished_before_a_stop_is_still_seen`,
   `the_continuation_stays_only_for_a_rerun`: the table above.
 - The existing walk tests (`repeated_keys`, `xref_stream_long`, `global_meter`, `mem_tests`,
   the engine's `supply` and `cancel` tests) run unchanged.
