@@ -17,6 +17,7 @@ Run from the repository root, with a scratch directory outside the git tree:
 
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -89,10 +90,16 @@ def build(sections):
     return bytes(data)
 
 
+def stdout(cmd):
+    # Stdout only: a diagnostic on stderr names the file's path, which could hold a /MediaBox
+    # text (S4.2 of PR #1043, #1045), while et.run joins the two streams.
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace").stdout
+
+
 def widths(path):
-    q = et.run(["qpdf", "--show-object=3", path])[1]
-    m = et.run([et.MUTOOL, "show", path, "3"])[1]
-    p = et.run(["pdfinfo", "-box", path])[1]
+    q = stdout(["qpdf", "--show-object=3", path])
+    m = stdout([et.MUTOOL, "show", path, "3"])
+    p = stdout(["pdfinfo", "-box", path])
     qw = re.search(r"/MediaBox \[ 0 0 (\d+) 10 \]", q)
     mw = re.search(r"/MediaBox \[ 0 0 (\d+) 10 \]", m)
     pw = re.search(r"^MediaBox:\s+0\.00\s+0\.00\s+(\d+)\.00\s+10\.00$", p, re.M)

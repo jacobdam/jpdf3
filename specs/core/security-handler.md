@@ -332,8 +332,9 @@ reviewers check.
      `/Encrypt` value; a null (last) entry there is no entry. For most such `/Root` shapes the
      engines split (qpdf and mutool find no `/Root`, pdfinfo reads the older `/Encrypt`), and a
      refusal needs no engine table (P14). One shape all three open unencrypted is refused by
-     the gate itself: a direct catalog dictionary as `/Root` (not a reference), in the table's
-     `dict` rows that read `u u u` (`/Root null /Root 1 0 R` was the other until #976, which
+     the gate itself: a direct catalog dictionary as `/Root` (not a reference), in those of the
+     table's `dict` rows that read `u u u` with an older value and none in the newest trailer
+     (`/Root null /Root 1 0 R` was the other until #976, which
      reads it as its last entry, a reference, as the engines do). An older trailer's `/Encrypt`
      is never the encryption dictionary (#869). In the committed `/Encrypt` engine table, 500
      of 2899 rows are this refusal (308 before #976; of the 612 rows refused then as a
