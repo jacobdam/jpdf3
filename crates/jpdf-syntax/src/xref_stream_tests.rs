@@ -484,28 +484,155 @@ fn a_filtered_stream_is_unsupported() {
     }
 }
 
-/// §7.5.8.2 makes the dictionary's values direct; how the engines read an indirect `/Length`
-/// is not measured (#1027), so it is `Unsupported`, whatever the object says (the data's
-/// real length, 18, or one less). A stream section at an offset before its object is too, and
-/// with neither the file opens (R1.3, R1.7 of PR #1026).
+/// #1027 (tests/xref_stream_offsets.rs has the engines' whole neighborhood): an indirect
+/// `/Length` at a `startxref` offset is not resolved but read as no `/Length`, whatever the
+/// object says (the data's real length, 18, or one less), as qpdf, mutool and pdfinfo read it
+/// (a direct `/Length` that isn't an integer, `/L`, reads the same); and an offset at the
+/// white space before the stream's object reads the stream there, noting
+/// `OffsetBeforeToken`, where a comment before it holds no section (mutool repairs, qpdf
+/// reads). Both were `Unsupported` before #1027 (R1.3, R1.7 of PR #1026).
 #[test]
-fn unmeasured_stream_readings_are_unsupported() {
-    let indirect = SyntaxError::Unsupported("indirect /Length of a cross-reference stream");
+fn measured_stream_readings() {
+    let without = usual(&[CATALOG, b"18"], "/Size 4 /W [1 4 1] /Length /L");
+    let recovered = NONE.with(Tolerance::StreamLengthRecovered);
+    assert_eq!(
+        parse(&without).expect("opens").recovery().tolerances(),
+        recovered
+    );
     for length in [&b"18"[..], b"17"] {
         let data = usual(&[CATALOG, length], "/Size 4 /W [1 4 1] /Length 2 0 R");
-        assert_eq!(parse_err(&data), indirect);
+        let doc = parse(&data).expect("opens");
+        assert_eq!(doc.recovery().tolerances(), recovered);
+        assert_eq!(
+            value(&doc, 2),
+            Ok(Object::Integer(18 - i64::from(length == b"17")))
+        );
     }
+    // A byte past the records in data an indirect `/Length` makes the reader find: unmeasured,
+    // so refused as before #1027, not rebuilt from (S1.3 of PR #1498, #1501).
+    let past = stream_file(
+        &[CATALOG, b"25"],
+        "/Size 4 /W [1 4 1] /Length 2 0 R",
+        |o, at| [records(o, at), b"Z".to_vec()].concat(),
+    );
+    let indirect = SyntaxError::Unsupported("indirect /Length of a cross-reference stream");
+    assert_eq!(parse(&past).err(), Some(indirect.clone()));
+    // So is any other `Malformed` of the entries under an indirect `/Length` (a `/W` width
+    // past 8 here), where the same stream with an unusable direct one is `Malformed` (R3.1).
+    let wide = |length: &str| usual(&[CATALOG, b"18"], &format!("/Size 4 /W [1 4 9] {length}"));
+    assert_eq!(parse(&wide("/Length 2 0 R")).err(), Some(indirect));
+    let direct = parse_err(&wide("/Length /L"));
+    assert!(
+        matches!(direct, SyntaxError::Malformed { .. }),
+        "{direct:?}"
+    );
     let data = usual(&[CATALOG, b"18"], "/Size 4 /W [1 4 1]");
     assert!(parse(&data).is_ok());
     let at = stream_at(&data);
-    let early = String::from_utf8_lossy(&data)
-        .replace(
-            &format!("startxref\n{at}\n"),
-            &format!("startxref\n{}\n", at - 1),
-        )
-        .into_bytes();
-    let before = SyntaxError::Unsupported("cross-reference stream offset before its object");
-    assert_eq!(parse_err(&early), before);
+    // Edited as bytes: the records hold 0xFF, which a text round trip would change (the old
+    // test's fixture did, unseen while the offset was refused before the data was read).
+    let tail = format!("startxref\n{at}\n%%EOF\n");
+    assert!(data.ends_with(tail.as_bytes()));
+    let mut early = data[..data.len() - tail.len()].to_vec();
+    early.extend(format!("startxref\n{}\n%%EOF\n", at - 1).bytes());
+    assert_eq!(early[at - 1], b'\n');
+    let doc = parse(&early).expect("opens");
+    let before = NONE.with(Tolerance::OffsetBeforeToken);
+    assert_eq!(doc.recovery().tolerances(), before);
+    assert_eq!(doc.recovery().rebuild(), None);
+    // `%` and a line feed between that LF and the header: no section at the offset.
+    let mut comment = early.clone();
+    comment.splice(at..at, *b"%\n");
+    let at_comment = bad("comment before a cross-reference stream's object", at - 1);
+    assert_eq!(parse_err(&comment), at_comment);
+}
+
+/// The white space before an `/XRefStm` stream's header is charged through the whole open
+/// (S3.4 of PR #1498): with the lexing budget a slack alone, the hybrid file whose `/XRefStm` is
+/// one byte early opens at one unit more than the exact one and, one unit short, fails with
+/// the budget's limit error, never read as an ignored stream.
+#[test]
+fn white_space_at_xrefstm_is_charged_through_the_open() {
+    let at = stream_at(&hybrid("", "", "ok"));
+    let exact = hybrid("", &format!("/XRefStm {at}"), "ok");
+    let early = hybrid("", &format!("/XRefStm {}", at.saturating_sub(1)), "ok");
+    assert_eq!(exact.len(), early.len());
+    let open = |data: &[u8], slack: usize| {
+        let l = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: slack,
+            ..Limits::default()
+        };
+        XrefDocument::parse(data, &l).map(|doc| doc.recovery())
+    };
+    let least = (0..5000).find(|s| open(&exact, *s).is_ok()).unwrap_or(5000);
+    assert!(least < 5000);
+    assert_eq!(open(&exact, least), Ok(Recovery::with_tolerances(NONE)));
+    let before = NONE.with(Tolerance::OffsetBeforeToken);
+    assert_eq!(
+        open(&early, least + 1),
+        Ok(Recovery::with_tolerances(before))
+    );
+    let short = open(&early, least);
+    assert!(
+        matches!(short, Err(SyntaxError::LimitExceeded(_))),
+        "{short:?}"
+    );
+}
+
+/// A comment before a stream's header holds no section (#1027), so a `/Prev 0` that reaches a
+/// stream past the file header is read as no `/Prev` (`PrevZero`), as qpdf and pdfinfo read
+/// it, not as a bad section to rebuild from (S1.4 of PR #1498): the table's object 2 is read,
+/// not the later definition a rebuild would take.
+#[test]
+fn a_prev_zero_at_a_header_before_a_stream_is_no_prev() {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let at = out.len();
+    put_stream(
+        &mut out,
+        9,
+        "/Size 10 /W [1 4 1] /Index [9 1]",
+        &recs(&[(1, at, 0)]),
+    );
+    let one = put(&mut out, 1, CATALOG);
+    let two = put(&mut out, 2, b"(table)");
+    put(&mut out, 2, b"(later)");
+    let table = put_table(
+        &mut out,
+        0,
+        &[one, two],
+        b"",
+        "/Size 10 /Root 1 0 R /Prev 0",
+    );
+    tail(&mut out, table);
+    let doc = parse(&out).expect("opens");
+    let kinds = Tolerances::of(&[Tolerance::PrevZero]);
+    assert_eq!(doc.recovery(), Recovery::with_tolerances(kinds));
+    assert_eq!(value(&doc, 2), string("table"));
+}
+
+/// A stream section read past white space starts at its header (#1027), which a `/Prev 0` is
+/// compared by (R2.1 of PR #1219): a file without a header whose one section is a stream
+/// after two line feeds, read at `startxref 1` (the second), and whose `/Prev 0` (the first)
+/// leads back to it, ends the chain there (`PrevZero`) instead of reading the section again,
+/// which overlaps it.
+#[test]
+fn a_prev_zero_back_to_a_stream_past_white_space_ends_the_chain() {
+    let build = |catalog: usize| {
+        let mut out = b"\n\n".to_vec();
+        let d = recs(&[(0, 0, 255), (1, 2, 0), (1, catalog, 0)]);
+        put_stream(&mut out, 1, "/Size 3 /W [1 4 1] /Root 2 0 R /Prev 0", &d);
+        let at = put(&mut out, 2, CATALOG);
+        tail(&mut out, 1);
+        (out, at)
+    };
+    let (_, catalog) = build(0);
+    let (data, again) = build(catalog);
+    assert_eq!(again, catalog);
+    let doc = parse(&data).expect("opens");
+    let kinds = Tolerances::of(&[Tolerance::OffsetBeforeToken, Tolerance::PrevZero]);
+    assert_eq!(doc.recovery(), Recovery::with_tolerances(kinds));
+    assert!(value(&doc, 2).is_ok_and(|o| o.as_dict().is_some()));
 }
 
 /// `max_xref_entries` counts every `/Index` subsection and every section of a chain, tables
@@ -668,14 +795,15 @@ fn a_hybrid_files_stream_comes_after_its_table() {
         assert_eq!(with_limits(&data, 5, 1), Err(SECTIONS));
     }
     // Each `/XRefStm` that isn't a readable stream: the table alone, the kind set. A stream that
-    // fails after its first record is read (`late`) contributes nothing, that record included. An
-    // offset at the white space before the stream's header is refused until #1027
-    // measures it (qpdf, mutool and pdfinfo read the stream from one LF early).
+    // fails after its first record is read (`late`) contributes nothing, that record included.
+    // An offset at the white space before the stream's header reads the stream, as qpdf, mutool
+    // and pdfinfo read it (#1027; tests/xref_stream_offsets.rs has the whole neighborhood).
     let at = stream_at(&hybrid("", "", "ok"));
     let before = format!("/XRefStm {}", at.saturating_sub(1));
+    let early = NONE.with(Tolerance::OffsetBeforeToken);
+    assert_eq!(read("", &before, "ok"), (string("stream"), early));
     let inside = format!("/XRefStm {}", at.saturating_add(1));
     for (xrefstm, data) in [
-        (before.as_str(), "ok"),
         (inside.as_str(), "ok"),
         ("/XRefStm 9", "ok"),
         ("/XRefStm 999999", "ok"),

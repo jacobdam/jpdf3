@@ -44,3 +44,12 @@ journal links are relative to `ops/`, as they were there.
   session's instruction file in the task table too, with the step that finds the item and the test it applies (ADR
   0030's task 1 named only ops/tick/audit.md, and PR #1378 spent three rounds adding ops/tick/planner.md step 2a's
   side, [journal](journal/2026-12-11/0722-890-audit-filing.md)).
+- An ADR clause that has a retro (or any session that never adds `ready`, ADR 0018 clause 3) file a `design` issue →
+  name who readies it and when (the scheduler picks a design issue only with `ready`), and never let that step close
+  it: an exception label is "asked, never closed" (PR #1496 R1.1, R3.1)
+  ([journal](journal/2026-12-12/0755-909-prune-text.md)).
+- Filing an ADR's tasks for a design issue that other issues name on `Depends on:` lines (an issue escalated to
+  design, like #1160) → add the task that holds what each waits for to every open dependent's line (`gh issue list
+  --state open --search '"#N" in:body'`), since the merge closes the design issue and makes those lines read as met:
+  ADR 0052 moved #1163 and #1164 only, so #1107 was picked before the resident cap existed and #1413, #1427 and #1428
+  named only the closed #1160 ([journal](journal/2026-12-12/0828-1107-waits.md)).

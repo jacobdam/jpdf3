@@ -591,13 +591,19 @@ impl XrefDocument {
             if prev_zero && over_sections(&visited, stm_read) {
                 return Err(SyntaxError::LimitExceeded("cross-reference sections"));
             }
+            // A stream section's span starts at its header, where its own entry points, so a
+            // resolve of the stream's object doesn't overlap it (S1.2 of PR #1498); a table's at
+            // the offset, as before. A stream reached again by another offset before the same
+            // header overlaps it, as a table reached so does.
+            let key = if section.table { offset } else { section.start };
+            let again = !section.table && key != offset && starts.contains_key(&key);
             mem::hash_insert(&mut starts, section.start, ())?;
             let (mut section_trailer, end) = (section.trailer, section.end);
-            if overlaps(&spans, offset, Some(end)) {
+            if again || overlaps(&spans, key, Some(end)) {
                 *cause = RebuildCause::SectionsOverlap;
                 return Err(malformed("cross-reference sections overlap", offset));
             }
-            mem::btree_insert(&mut spans, offset, end)?;
+            mem::btree_insert(&mut spans, key, end)?;
             // ISO 32000-2 §7.5.8.4: a hybrid file's table section leaves out what only readers
             // of cross-reference streams can read (objects in object streams), on purpose; a
             // reader of streams looks in the table, then in the stream at `/XRefStm`, then
@@ -622,6 +628,7 @@ impl XrefDocument {
                                 &mut spans,
                                 &mut entries,
                                 &mut total_entries,
+                                &mut seen,
                             )? {
                                 // Kept only when this trailer's `/Prev` names the same
                                 // offset (#1028): the next step takes it, so at most one is
@@ -1947,19 +1954,21 @@ struct Source<'d, 'b> {
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
 /// A limit, `NeedData` and `Cancelled` are returned as they are. A stream whose chunks aren't
 /// held yet (`NeedData`, ADR 0045 point 2) is not a stream that can't be read, so it is never
-/// `XRefStmIgnored`.
+/// `XRefStmIgnored`. A stream read at an offset before its object adds `OffsetBeforeToken` to
+/// `seen` (#1027); one that can't be read adds nothing.
 fn read_xref_stm(
     src: Source<'_, '_>,
     at: usize,
     spans: &mut BTreeMap<usize, usize>,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
+    seen: &mut Tolerances,
 ) -> Result<Option<Section>, SyntaxError> {
     if at >= src.data.len() || overlaps(spans, at, None) {
         return Ok(None);
     }
     let (kept, noted) = (entries.len(), src.budget.noted());
-    // A stream section notes no layout tolerance (`seen` is for tables).
+    // The one layout tolerance a stream section notes, kept only if it is read.
     let mut here = Tolerances::NONE;
     // An `/XRefStm` that can't be read starts no rebuild (`false` below), so its cause is unused.
     let mut cause = RebuildCause::NoSectionAtOffset;
@@ -1973,7 +1982,10 @@ fn read_xref_stm(
         &mut cause,
     )
     .and_then(|section| {
-        if overlaps(spans, at, Some(section.end)) {
+        // Its span starts at its header, as a stream section's at `/Prev` (S1.2 of PR #1498).
+        let key = section.start;
+        let again = key != at && spans.contains_key(&key);
+        if again || overlaps(spans, key, Some(section.end)) {
             return Err(malformed("cross-reference sections overlap", at));
         }
         Ok(section)
@@ -1993,7 +2005,8 @@ fn read_xref_stm(
             return Ok(None);
         }
     };
-    mem::btree_insert(spans, at, section.end)?;
+    mem::btree_insert(spans, section.start, section.end)?;
+    *seen = seen.union(here);
     Ok(Some(section))
 }
 
@@ -2052,6 +2065,15 @@ fn parse_section(
     *cause = RebuildCause::NoSectionAtOffset;
     let mut start = offset;
     let mut p = Parser::new(data, offset, limits, budget);
+    // Table 1 white space at the offset is stepped over first, each byte charged as
+    // `next_token` would charge it, so that a stream section can tell it from a comment
+    // (#1027): where its token starts, and whether a comment comes first. The byte looked at
+    // there is the one `next_token` lexes next.
+    p.lexer.skip_whitespace()?;
+    let token_at = p.lexer.pos();
+    let first = data.byte(token_at)?;
+    let comment = first == Some(b'%');
+    let signed = matches!(first, Some(b'+' | b'-'));
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
     let first = match p.lexer.next_token() {
@@ -2068,9 +2090,9 @@ fn parse_section(
             }
         }
         not_xref => {
-            let dict = match not_xref {
-                Some(Token::Integer(_)) => xref_stream::stream_dict(&mut p)?,
-                _ => None,
+            let (header, dict) = match not_xref {
+                Some(Token::Integer(n)) => (n, xref_stream::stream_dict(&mut p)?),
+                _ => (0, None),
             };
             // Since #556 `next_token` checks the lexing budget before it returns a token or a
             // malformed error, so every byte read here was checked; this check before any answer
@@ -2086,21 +2108,52 @@ fn parse_section(
                 });
             };
             *cause = RebuildCause::BadSection;
-            // `OffsetBeforeToken` has no engine table for stream sections yet (P14, #1027):
-            // refused, as every stream section was before #575 (R1.3 of PR #1026).
-            if starts_before_token(data, offset)? {
-                return Err(SyntaxError::Unsupported(
-                    "cross-reference stream offset before its object",
+            // An offset before the `N G obj` header (P14, #1027;
+            // tests/engines/xref_stream_offsets.tsv): qpdf, mutool and pdfinfo step over Table 1
+            // white space there at all three offset kinds (`OffsetBeforeToken`), but mutool
+            // repairs the file where a comment comes first, which qpdf steps over: an offset at
+            // a comment holds no stream section (`NoSectionAtOffset`, so a `/Prev 0` at a file
+            // header before a stream is read as no `/Prev`, `PrevZero`, S1.4 of PR #1498; at
+            // `/XRefStm`, `XRefStmIgnored`).
+            if comment {
+                *cause = RebuildCause::NoSectionAtOffset;
+                return Err(malformed(
+                    "comment before a cross-reference stream's object",
+                    offset,
                 ));
             }
+            if token_at > offset {
+                *seen = seen.with(Tolerance::OffsetBeforeToken);
+                start = token_at;
+            }
+            let kept = entries.len();
             let end = xref_stream::read_body_and_entries(
                 &mut p,
                 offset,
+                want == Want::Stream,
                 &dict,
                 limits,
                 entries,
                 total_entries,
             )?;
+            // Every row the engines read past white space is a stream whose own records list
+            // its header's number in use; where the number is another (`  15 0 obj` over a
+            // stream of objects 0 to 5) they split or both repair (R1.1 of PR #1498), so past
+            // white space that number must be listed; and its header has no sign, which they
+            // split on too (` +5 0 obj`, S1.5). At the offset itself the number is read as
+            // before, unchecked (#1499).
+            let listed = || {
+                entries.get(kept..).is_some_and(|new| {
+                    new.iter()
+                        .any(|e| i64::from(e.num) == header && e.kind == Kind::InUse)
+                })
+            };
+            if token_at > offset && (signed || !listed()) {
+                return Err(malformed(
+                    "cross-reference stream past white space without its own unsigned number",
+                    offset,
+                ));
+            }
             return Ok(Section {
                 trailer: dict,
                 end,
@@ -2319,6 +2372,66 @@ mod tests {
                 (Err(bad), RebuildCause::BadSection),
                 "{count}"
             );
+        }
+    }
+
+    /// #1027 (R1.3 of PR #1498): the white space stepped over before a stream section's header
+    /// is charged to the lexing budget, one unit per byte. With a budget of exactly `n` units
+    /// (`lex_budget_factor` 1, no slack), the least that reads the section at its header, `n +
+    /// k` reads it after `k` spaces and `n + k - 1` is the budget's limit error.
+    #[test]
+    fn white_space_before_a_stream_section_is_charged() {
+        let l = Limits {
+            lex_budget_factor: 1,
+            lex_budget_slack: 0,
+            ..Limits::default()
+        };
+        let read = |want: Want, spaces: usize, units: usize| {
+            let lead = " ".repeat(spaces);
+            let at = u8::try_from(spaces).unwrap_or(u8::MAX);
+            let mut data = format!("{lead}1 0 obj\n<< /Type /XRef /Size 2 /W [1 1 0] /Length 4 >>")
+                .into_bytes();
+            data.extend(b"\nstream\n\x00\x00\x01");
+            data.push(at);
+            data.extend(b"\nendstream\nendobj\n");
+            let budget = LexBudget::new(units, &l);
+            let src = Source {
+                data: data.as_slice().into(),
+                limits: &l,
+                budget: &budget,
+            };
+            let (mut entries, mut total) = (Vec::new(), 0);
+            let (mut seen, mut cause) = (Tolerances::NONE, RebuildCause::NoStartxref);
+            parse_section(
+                src,
+                0,
+                want,
+                &mut entries,
+                &mut total,
+                &mut seen,
+                &mut cause,
+            )
+            .map(|_| seen)
+        };
+        // As a `startxref` or `/Prev` section and as a hybrid file's `/XRefStm` stream
+        // (`Want::Stream`; S1.6 of PR #1498). This checks `parse_section` only: that
+        // `read_xref_stm` passes the limit error on rather than ignoring the stream is pinned
+        // through the open by `white_space_at_xrefstm_is_charged_through_the_open` (R2.2, S3.4).
+        for (i, want) in [Want::Section, Want::Stream].into_iter().enumerate() {
+            let least = (0..1000)
+                .find(|u| read(want, 0, *u).is_ok())
+                .unwrap_or(1000);
+            assert!(least < 1000);
+            assert_eq!(read(want, 0, least), Ok(Tolerances::NONE));
+            let early = Tolerances::NONE.with(Tolerance::OffsetBeforeToken);
+            for k in [1, 7] {
+                assert_eq!(read(want, k, least + k), Ok(early), "{i} {k}");
+                let spent = read(want, k, least + k - 1);
+                assert!(
+                    matches!(spent, Err(SyntaxError::LimitExceeded(_))),
+                    "{i} {k}: {spent:?}"
+                );
+            }
         }
     }
 

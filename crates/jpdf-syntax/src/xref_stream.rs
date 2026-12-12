@@ -50,12 +50,17 @@ pub(crate) fn stream_dict(p: &mut Parser<'_, '_>) -> Result<Option<Dict>, Syntax
 }
 
 /// Reads the rest of the cross-reference stream at `offset`, whose dictionary `dict` the parser
-/// stands after: the `stream` keyword, the body (§7.3.8; a `/Length` that is a reference is
-/// `Unsupported`, since §7.5.8.2 makes every value of this dictionary direct), then its entries,
-/// appended to `entries` in file order. Returns the offset just past `endstream`.
+/// stands after: the `stream` keyword, the body (§7.3.8), then its entries, appended to
+/// `entries` in file order. Returns the offset just past `endstream`. §7.5.8.2 makes every value
+/// of this dictionary direct: a `/Length` that is a reference is not resolved but read as an
+/// unusable one, the data running to the first `endstream`, as qpdf, mutool and pdfinfo read it
+/// at a `startxref` or `/Prev` offset. At a hybrid file's `/XRefStm` offset (`hybrid`), where
+/// qpdf repairs the file and mutool reads the stream, it is `Unsupported`
+/// (tests/engines/xref_stream_offsets.tsv, #1027).
 pub(crate) fn read_body_and_entries(
     p: &mut Parser<'_, '_>,
     offset: usize,
+    hybrid: bool,
     dict: &Dict,
     limits: &Limits,
     entries: &mut Vec<Entry>,
@@ -66,8 +71,7 @@ pub(crate) fn read_body_and_entries(
         return Err(malformed("cross-reference stream without data", offset));
     }
     let budget = p.lexer.budget();
-    // §7.5.8.2 makes every value here direct; how the engines read an indirect `/Length` is not
-    // measured yet (#1027), so it is refused, as every stream section was before #575.
+    // An indirect `/Length` is never resolved: the engines read it as no `/Length` (#1027).
     let mut indirect = false;
     let length = || {
         stream::length_of(dict, budget, |_| {
@@ -80,9 +84,21 @@ pub(crate) fn read_body_and_entries(
     // itself is not lexed: it is read below at constant work per entry, and every record read
     // in the document, a failed `/XRefStm`'s included, counts against `max_xref_entries`.
     p.lexer.check_budget()?;
-    if indirect {
+    if indirect && hybrid {
         return Err(SyntaxError::Unsupported(
             "indirect /Length of a cross-reference stream",
+        ));
+    }
+    // At `/XRefStm` qpdf reconstructs the file wherever the data had to be found by its
+    // `endstream` (a `/Length` missing, not an integer, or not spanning the data), while
+    // mutool and pdfinfo read the stream (the table's `absent`, `direct-name` and
+    // `direct-short` rows; S1.1 of PR #1498), so only a direct `/Length` that spans the data
+    // is read there.
+    let spanned = matches!(budget.get(dict, b"Length"),
+        Some(Object::Integer(n)) if usize::try_from(*n).ok() == Some(body.len()));
+    if hybrid && !spanned {
+        return Err(SyntaxError::Unsupported(
+            "cross-reference stream at /XRefStm without a usable /Length",
         ));
     }
     let end = p.lexer.pos();
@@ -92,7 +108,7 @@ pub(crate) fn read_body_and_entries(
         Some(_) => return Err(FILTERED),
     }
     let data = p.lexer.input();
-    read_entries(
+    let read = read_entries(
         (data, body),
         dict,
         offset,
@@ -100,7 +116,18 @@ pub(crate) fn read_body_and_entries(
         budget,
         entries,
         total_entries,
-    )?;
+    );
+    // The table measured an indirect `/Length` only over entries that read; any `Malformed`
+    // of the entries under one (a byte past the records, which the engines read past, but
+    // also a bad `/W`, `/Index` or entry, S1.3 and R3.1 of PR #1498, #1501) stays refused as
+    // before #1027, never a rebuild that may read another definition of an object. Errors of
+    // other kinds (a limit, `NeedData`, `Cancelled`, `Unsupported`) are returned as they are.
+    if indirect && matches!(read, Err(SyntaxError::Malformed { .. })) {
+        return Err(SyntaxError::Unsupported(
+            "indirect /Length of a cross-reference stream",
+        ));
+    }
+    read?;
     Ok(end)
 }
 
