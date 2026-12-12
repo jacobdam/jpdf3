@@ -7,10 +7,12 @@ ISO 32000-2 clauses: §7.2.4 (comments), §7.3.10 (indirect objects), §7.3.8 (s
 Journeys: none (no UI; ADR 0021 Requirements on future callers 5)
 Status: implemented: the scan (items 2 to 5; #1031, ADR 0040 task 2), the chain read's trigger
 (item 1) and the view (item 6; #1032, ADR 0040 task 3), the used-entry trigger (item 1, #999),
-and entries counted as read and `/Prev 0` (item 1, #1141).
+entries counted as read and `/Prev 0` (item 1, #1141), and the scan's resumable form inside
+`jpdf-syntax` (item 7, #1161, part 1 of ADR 0045 task 11; the open's rerun from it is #1470).
 
 Decided in ADR 0021 (points 2 to 5) and ADR 0040 (where the scan resumes after a failed value);
-P11 is the principle reviewers check. The report it sets is specs/core/recovery.md.
+its resumable form in ADR 0045 (points 6 to 9) and ADR 0052 (Requirements on future callers point
+1). P11 and P30 are the principles reviewers check. The report it sets is specs/core/recovery.md.
 
 ## Behavior
 1. **Trigger.** A `Malformed` error from the `startxref` chain read of `XrefDocument::parse`
@@ -109,7 +111,8 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    scan reads no object stream and takes no `/Root` from a cross-reference stream dictionary, so
    when it does find a root, a compressed object is null in its view.
 2. **Finding headers.** The scan searches forward from the file's first byte for the bytes `obj`,
-   `trailer` and `%`, all in one pass (`Lexer::find_first_of`). A `%` there starts a comment
+   `trailer` and `%`, all in one pass (`Lexer::find_first_of_before`, which stops at each batch
+   end of item 7 without changing what is found or charged). A `%` there starts a comment
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves
    there, so an `obj` or `trailer` in a comment is no keyword and no header starts inside it.
    At an `obj`, it looks back for `N G`: white space, digits, white space, digits, each run at
@@ -208,6 +211,39 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    `a_used_entry_that_holds_no_object_starts_the_rebuild`: page 3's `NameEscape`, which only
    the first walk reads, is not in the report). The engine and the
    CLI read it as any document: `jpdf-cli info` prints its page count (exit 0).
+
+7. **Resumable form** (ADR 0045 points 6 to 9; #1161). The scan runs over the `DocState` built
+   at the decision to rebuild (`XrefDocument::rebuilt_by_scan`, both triggers of item 1), and
+   keeps there, in `ScanState`, every value it holds from one step to the next: the definitions,
+   the root candidates, the ring of trailer roots, the cursor (`search`, `floor`, the offset
+   past which no stream can end, the trailers' `/Encrypt` record) and whether the search is
+   inside a comment's line.
+   - **Commit points.** After each step, the scan writes its continuation and makes a commit
+     point (`DocState::commit`): after a value or a trailer (parsed or failed), an `obj` that
+     heads nothing, a comment's `%` and its line's end, and each batch end the search reaches.
+     Between two commit points it writes nothing of the continuation, so a run that ends in
+     `NeedData`, restored to its last commit point (ADR 0045 point 4), finds the continuation
+     as that commit point left it, and a rerun goes on from there.
+   - **Batch ends** (ADR 0052 Requirements on future callers point 1). While the search passes
+     bytes between values (a comment's line, white space, junk), it stops at every multiple of
+     `BATCH_BYTES` = `REBUILD_BATCH` × `CHUNK` (1 MiB) and commits there, so no top-level
+     comment or run of junk is one segment. The offsets are fixed, so a starved run makes the
+     same commit points as the run with every chunk held (point 7). A stop splits the search
+     only: a keyword that starts before it and ends after it is found, and the bytes charged in
+     all are those one search charges. A commit point inside a comment's line keeps the flag;
+     the rerun searches for the line's end and moves `floor` there when it finds it (item 2).
+     One value (an object or a trailer, with what it holds) is read between two commit points.
+   - **The batch** (point 8). A `NeedData` of the scan names every chunk its read named, and the
+     chunks not held among the `REBUILD_BATCH` = 16 from the first of them on, below the chunk
+     count (`FileBytes::forward`): never a held chunk (point 9). ADR 0052 task 2 adds the term
+     for the resident cap.
+   - **The end.** Once the scan answers anything but `NeedData` its continuation is gone; on a
+     view, after the kinds its lexer noted are dropped (item 6), the state is one more commit
+     point.
+   The engine begins no operation for `open` yet, so no commit point is kept across runs and a
+   rerun of `open` starts over, as before; #1470 keeps the reader across runs and resumes the
+   scan from its continuation (ADR 0045 point 6). The reader lint (specs/tooling/reader-lint.md
+   item 6) allows the batch's `NeedData` arm in `scan`.
 
 ## Persistence
 Read only. Writers (M5) and verifiers (M9) read `recovery()` as ADR 0021's Requirements on future
@@ -314,6 +350,16 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   the table sort's scratch buffer is admitted as the chain read's is (one function,
   `xref::newest_per_number`; specs/core/syntax-memory.md item 4), and the offsets' sort is in
   place. One parsed object is alive at a time: each is dropped once its kind is read.
+  Item 7's continuation is these same values, moved into `DocState`, not copied: each step
+  clones only the cursor (two positions, an optional offset and three flags), and a commit point adds no copy
+  of the table. A batch ask reserves at most the chunks its read named plus 16 indices.
+- **Item 7's bounds.** A batch end costs one more budget checkpoint per 1 MiB the search passes
+  and no byte charged twice (`input_tests::a_search_split_at_stops_charges_as_one`, at every
+  stop step, with the budget ending inside the search at 9 bytes and inside a needle at 6). A
+  batch names at most 16 chunks past the read's own, never one past the chunk count (the file's
+  last three, 37 to 39, in `the_batch_names_the_chunks_forward`) and never a held one. Each
+  rerun holds at least one more chunk, so a starved scan ends within as many asks as the file
+  has chunks (`scan_starved`'s bound, fed one chunk at a time).
 
 ## Security
 - **What it can be made to do.** An attacker who damages the chain, or an entry the open uses,
@@ -343,7 +389,15 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   lone `/Encrypt null` in stream data whose length can't be trusted, which then decides as the
   newest trailer; `crates/jpdf-engine/tests/rebuild.rs` carries the engines' readings of each
   (`encrypt-in-failed-trailer`, the `forged-trailer-*` near misses; R1.3).
-- **Arithmetic.** Positions use `saturating_*` and `checked_*`; an offset is converted to `u32`
+- **Resuming** (item 7). A rerun reads nothing the run with every chunk held doesn't, in the
+  same order from the same commit point, so a host that supplies bytes in pieces gets the same
+  view, charges and errors (ADR 0045 point 7; `a_starved_scan_answers_as_the_whole_scan`); a
+  header or trailer inside a comment line stopped at a batch end is still not read, since the
+  flag is part of the commit point (the `long-comment` fixture). Two hand-run mutants fail that
+  test: a commit point before a value is read (the rerun skips the header) and a scan that
+  starts over on each run (its bytes charged twice).
+- **Arithmetic.** Positions use `saturating_*` and `checked_*`; the next batch end is
+  `(search / BATCH_BYTES + 1) × BATCH_BYTES`, saturating; an offset is converted to `u32`
   with `try_from` (files are at most `max_file_size`, 512 MiB by default). No product of input
   values is formed.
 - **What broken implementation still passes?** A miss on a header read that no fixture makes
@@ -431,3 +485,15 @@ task 2 (`cargo xtask limits`, #588) and the `wide` run (#583).
   (`xref::chain_only`), since a `Malformed` answer now starts the rebuild.
 - `tools/jpdf-cli/tests/cli.rs`: a file cut after its `startxref` keyword exits 0 with its 3
   pages; a file whose rebuild refuses `/Encrypt` exits 3.
+- Item 7 (#1161): `scan_tests::a_starved_scan_answers_as_the_whole_scan` (values over chunk
+  boundaries, one that fails, a comment line over a batch end holding a header and a trailer
+  just after it, junk over a batch end with a header whose `obj` straddles the next, and a
+  comment whose line ends exactly at a batch end; each starved with every named chunk supplied
+  and with only the first, against the scan with every chunk held: the same view, bytes charged
+  and objects built); `scan_tests::skipped_bytes_commit_at_each_batch_end` (the continuation at
+  the batch end, inside a comment and in junk, and the ask from there; none after the end);
+  `input_tests::a_search_split_at_stops_charges_as_one` (every stop step, with a needle, a
+  needle across a stop, none, and a budget that runs out); `input_tests::
+  the_batch_names_the_chunks_forward` (16, a held one left out, the file's end, a read over 20
+  chunks, chunks apart, a slice); `crates/jpdf-engine/tests/supply.rs`
+  `a_starved_open_answers_as_the_whole_open` (`no-startxref` asks for chunks 0 and 1 at once).

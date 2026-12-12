@@ -7,33 +7,37 @@ use std::collections::BTreeMap;
 
 use crate::doc_state::DocState;
 use crate::lexer::LexBudget;
-use crate::scan::scan;
+use crate::scan::{BATCH_BYTES, Rebuilt, scan};
 use crate::xref::chain_charges;
 use crate::{
-    Limits, ObjRef, Object, RebuildCause, SyntaxError, Tolerance, Tolerances, XrefDocument,
+    CHUNK, FileBytes, Limits, ObjRef, Object, Operation, RebuildCause, SyntaxError, Tolerance,
+    Tolerances, XrefDocument,
 };
 
 /// What a scan answers, compared whole: the kept definitions as `(number, offset, generation)`,
 /// the root `(number, generation)` and the tolerances; `None` when no root was found.
-type Outcome = Option<(Vec<(u32, u32, u16)>, (u32, u16), Tolerances)>;
+type Outcome = Option<View>;
+
+/// A view the scan built, as [`Outcome`] compares it.
+type View = (Vec<(u32, u32, u16)>, (u32, u16), Tolerances);
 
 fn scan_with(data: &[u8], limits: &Limits) -> (Result<Outcome, SyntaxError>, usize) {
     let state = DocState::new(LexBudget::new(data.len(), limits), BTreeMap::new(), None);
-    let out = scan(data.into(), limits, &state).map(|r| {
-        r.map(|r| {
-            let entries = r
-                .entries
-                .iter()
-                .map(|e| (e.num(), e.offset(), e.generation()))
-                .collect();
-            let root = match r.trailer.get(b"Root") {
-                Some(Object::Ref(r)) => (r.num, r.generation),
-                _ => panic!("the rebuilt trailer holds /Root"),
-            };
-            (entries, root, r.tolerances)
-        })
-    });
+    let out = scan(data.into(), limits, &state).map(|r| r.map(outcome_of));
     (out, state.budget().used())
+}
+
+fn outcome_of(r: Rebuilt) -> View {
+    let entries = r
+        .entries
+        .iter()
+        .map(|e| (e.num(), e.offset(), e.generation()))
+        .collect();
+    let root = match r.trailer.get(b"Root") {
+        Some(Object::Ref(r)) => (r.num, r.generation),
+        _ => panic!("the rebuilt trailer holds /Root"),
+    };
+    (entries, root, r.tolerances)
 }
 
 fn outcome(data: &[u8]) -> Result<Outcome, SyntaxError> {
@@ -623,4 +627,175 @@ fn the_used_entry_rebuild_runs_once_and_only_after_a_miss() {
     assert!(doc.missed_entry());
     let rebuilt = doc.rebuild_used_entry().expect("rebuilds").expect("a root");
     assert_eq!(rebuilt.recovery().rebuild(), Some(RebuildCause::UsedEntry));
+}
+
+/// A scan's answer and its counts: the outcome, the bytes charged and the objects built.
+type Counted = (Result<Outcome, SyntaxError>, usize, usize);
+
+/// How a starved run is fed at each `NeedData`: every chunk it names, or only the first.
+#[derive(Debug, Clone, Copy)]
+enum Feed {
+    Named,
+    First,
+}
+
+/// The scan of `data` in an operation (ADR 0045 point 3) over a store holding the chunks in
+/// `held`, with the state it ran over.
+fn scan_held(data: &[u8], held: &[usize]) -> (Counted, FileBytes, DocState) {
+    let limits = Limits::default();
+    let mut bytes = FileBytes::new(data.len() as u64, &limits).expect("store");
+    for &i in held {
+        let span = bytes.chunk_span(i).expect("chunk");
+        bytes.supply(i, &data[span]).expect("supplied");
+    }
+    let budget = LexBudget::new(data.len(), &limits);
+    let state = DocState::new(budget, BTreeMap::new(), Some(Operation::new(1)));
+    let out = scan((&bytes).into(), &limits, &state).map(|r| r.map(outcome_of));
+    let counted = (out, state.budget().used(), state.budget().objects());
+    (counted, bytes, state)
+}
+
+/// The scan of `data` starved: it starts with no chunk held, and at each `NeedData` the state
+/// is restored to its last commit point (ADR 0045 point 4), `feed` chunks are supplied and the
+/// scan runs again from its continuation. Also returns every set of chunks asked for. Each ask
+/// names at least one chunk and none held (point 9).
+fn scan_starved(data: &[u8], feed: Feed) -> (Counted, Vec<Vec<usize>>) {
+    let limits = Limits::default();
+    let mut bytes = FileBytes::new(data.len() as u64, &limits).expect("store");
+    let budget = LexBudget::new(data.len(), &limits);
+    let state = DocState::new(budget, BTreeMap::new(), Some(Operation::new(1)));
+    let mut asks = Vec::new();
+    loop {
+        let out = scan((&bytes).into(), &limits, &state).map(|r| r.map(outcome_of));
+        let Err(SyntaxError::NeedData(set)) = out else {
+            let counted = (out, state.budget().used(), state.budget().objects());
+            return (counted, asks);
+        };
+        assert!(asks.len() <= bytes.chunk_count(), "more asks than chunks");
+        let named = set.as_slice().to_vec();
+        assert!(!named.is_empty() && named.iter().all(|&i| !bytes.is_held(i)));
+        state.restore().expect("restored");
+        let fed = match feed {
+            Feed::Named => &named[..],
+            Feed::First => &named[..1],
+        };
+        for &i in fed {
+            let span = bytes.chunk_span(i).expect("chunk");
+            bytes.supply(i, &data[span]).expect("supplied");
+        }
+        asks.push(named);
+    }
+}
+
+/// A file whose values cross chunk boundaries: a string over three chunks, then a value that
+/// fails (`>>` where an array element belongs) after a string over two.
+fn values_over_chunks() -> Vec<u8> {
+    let long = "a".repeat(150_000);
+    let failing = "b".repeat(70_000);
+    format!(
+        "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n9 0 obj ({long}) endobj\n\
+         8 0 obj [ ({failing}) >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> \
+         endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\ntrailer << /Root 1 0 R >>\n"
+    )
+    .into_bytes()
+}
+
+/// A comment line past a batch end (ADR 0052 Requirements on future callers point 1), holding
+/// a header and a trailer just after it that the scan must not read.
+fn long_comment() -> Vec<u8> {
+    let mut data = b"%PDF-1.7\n%".to_vec();
+    data.resize(BATCH_BYTES + 100, b'x');
+    data.extend(b" 7 0 obj << /Type /Catalog >> endobj trailer << /Root 7 0 R >> ");
+    data.resize(BATCH_BYTES + 200_000, b'x');
+    data.extend(b"\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n");
+    data
+}
+
+/// Junk past a batch end with no keyword in it, then a header whose `obj` starts two bytes
+/// before the next batch end and ends after it.
+fn junk() -> Vec<u8> {
+    let mut data = b"1 0 obj << /Type /Catalog >> endobj\n".to_vec();
+    data.resize(2 * BATCH_BYTES - 7, b'z');
+    data.extend(b"\n4 0 obj (x) endobj\n");
+    assert_eq!(find(&data, b"4 0 obj"), Some(2 * BATCH_BYTES - 6));
+    data.extend(b"trailer << /Root 1 0 R >>\n");
+    data
+}
+
+/// A comment whose line ends exactly at a batch end: the search stops there inside the
+/// comment, and the next one finds the line's end at its first byte.
+fn comment_to_batch_end() -> Vec<u8> {
+    let mut data = b"%PDF-1.7\n% 5 0 obj".to_vec();
+    data.resize(BATCH_BYTES, b'x');
+    data.extend(b"\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n");
+    data
+}
+
+fn find(data: &[u8], needle: &[u8]) -> Option<usize> {
+    data.windows(needle.len()).position(|w| w == needle)
+}
+
+/// ADR 0045 point 7 for the scan: a starved scan, stopped between committed values, in the
+/// middle of a value (`Feed::First` stops inside every value over a chunk boundary), inside a
+/// comment line over a batch end and inside junk over one, answers what the scan with every
+/// chunk held answers, with the same bytes charged and objects built: each piece of work is
+/// charged once, so a rerun neither starts over nor skips what its last commit point didn't
+/// keep.
+#[test]
+fn a_starved_scan_answers_as_the_whole_scan() {
+    let cases = [
+        ("values-over-chunks", values_over_chunks()),
+        ("long-comment", long_comment()),
+        ("junk", junk()),
+        ("comment-to-batch-end", comment_to_batch_end()),
+    ];
+    for (name, data) in cases {
+        let every: Vec<usize> = (0..data.len().div_ceil(CHUNK)).collect();
+        let (whole, ..) = scan_held(&data, &every);
+        assert!(matches!(whole.0, Ok(Some(_))), "{name}: {:?}", whole.0);
+        for feed in [Feed::Named, Feed::First] {
+            let (starved, asks) = scan_starved(&data, feed);
+            assert_eq!(starved, whole, "{name} {feed:?}");
+            // Fed one chunk at a time, the scan stops once per chunk.
+            let least = match feed {
+                Feed::Named => 1,
+                Feed::First => data.len().div_ceil(CHUNK),
+            };
+            assert!(asks.len() >= least, "{name} {feed:?}: {asks:?}");
+        }
+    }
+    let root = |data: &[u8]| outcome(data).map(|o| o.map(|(_, (num, _), _)| num));
+    assert_eq!(root(&long_comment()), Ok(Some(1)));
+    assert_eq!(root(&comment_to_batch_end()), Ok(Some(1)));
+    let nums = |data: &[u8]| {
+        outcome(data).map(|o| o.map(|(e, ..)| e.iter().map(|e| e.0).collect::<Vec<_>>()))
+    };
+    assert_eq!(nums(&long_comment()), Ok(Some(vec![1])));
+    assert_eq!(nums(&junk()), Ok(Some(vec![1, 4])));
+}
+
+/// The commit points inside skipped bytes (ADR 0052 Requirements on future callers point 1):
+/// with the first batch's chunks held, a scan inside a comment line, or inside junk, stops at
+/// the next chunk with its continuation at the batch end, the comment flag kept, and asks for
+/// the chunks forward from there.
+#[test]
+fn skipped_bytes_commit_at_each_batch_end() {
+    let first: Vec<usize> = (0..BATCH_BYTES / CHUNK).collect();
+    for (data, in_comment) in [(long_comment(), true), (junk(), false)] {
+        let ((out, ..), _, state) = scan_held(&data, &first);
+        let Err(SyntaxError::NeedData(set)) = out else {
+            panic!("a NeedData: {out:?}");
+        };
+        let count = data.len().div_ceil(CHUNK);
+        let want: Vec<usize> = (16..32.min(count)).collect();
+        assert_eq!(set.as_slice(), &want[..]);
+        state.restore().expect("restored");
+        let at = state.scan_state().as_ref().map(|s| s.position());
+        assert_eq!(at, Some((BATCH_BYTES, in_comment)));
+    }
+    // With every chunk held the scan ends and drops its continuation.
+    let data = long_comment();
+    let every: Vec<usize> = (0..data.len().div_ceil(CHUNK)).collect();
+    let (_, _, state) = scan_held(&data, &every);
+    assert!(state.scan_state().is_none());
 }
