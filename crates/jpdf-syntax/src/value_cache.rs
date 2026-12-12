@@ -12,8 +12,8 @@
 //! nothing and can't fail.
 //!
 //! **Recency.** An evictable value moves to the list's tail when a read looks it up, and a
-//! released value joins the tail when it is released (a job's admitted values in their
-//! admission order at the next `begin`). A pinned value's reads don't move it: it is not in
+//! released value joins the tail when it is released (a job's admitted values at the next
+//! `begin`). A pinned value's reads don't move it: it is not in
 //! the list.
 
 use std::cell::{Cell, RefCell};

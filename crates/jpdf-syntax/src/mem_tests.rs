@@ -295,7 +295,7 @@ fn every_input_loop_checkpoints() {
     // A literal string's plain bytes are copied a span at a time, each span checked (#1456):
     // 20 × 64 KiB more plain bytes give at least 20 more reads. Through `FileBytes` a span also
     // ends at each 64 KiB chunk, and the buffer's doublings read the gauge too, so this doesn't
-    // pin the span's own bound; `a_plain_run_is_checked_once_per_64_kib_span` in
+    // pin the span's own bound; `a_plain_runs_spans_are_each_checked_and_at_most_64_kib` in
     // cancel_tests.rs does, on a slice.
     let spans: usize = 20;
     let plain = |n: usize| [&b"("[..], &b"x".repeat(n), b")"].concat();
