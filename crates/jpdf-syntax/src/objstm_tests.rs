@@ -638,12 +638,13 @@ fn a_length_read_caches_its_table_only() {
     assert!(record.events().contains(&Event::Read(Key::Table(1))));
 }
 
-/// R1.1 of PR #1450: a compressed `/Length` whose table an earlier read cached is checked
-/// against the spans recorded since, as one that reads the table: object 7 lies inside the
-/// object stream, so stream 9's length read fails as an overlap whether or not stream 2's
-/// length read cached the table first.
+/// A compressed `/Length` appends no span event (ADR 0046 point 6; specs/core/resolve-cache.md
+/// item 5), so stream 9, whose length is in an object stream that object 7 lies inside, reads
+/// the same after 7, with or without stream 2's length read caching the table first, as on a
+/// fresh document: no production checks a span (before #1240 the length read failed as an
+/// overlap once 7 was read, R1.1 of PR #1450).
 #[test]
-fn a_length_read_checks_its_cached_tables_span() {
+fn a_length_read_checks_no_span() {
     let (dict, body) = objstm(&[(4, "3")]);
     let two = "<< /Length 4 0 R >>\nstream\nabc\nendstream\nendobj\n\
                9 0 obj\n<< /Length 4 0 R >>\nstream\nabd\nendstream";
@@ -661,8 +662,9 @@ fn a_length_read_checks_its_cached_tables_span() {
         }
         doc.resolve(obj(9)).map(|v| (*v).clone())
     };
-    let fresh = read(&[7]);
-    assert_eq!(fresh, Err(bad("indirect objects overlap", AT)));
+    let fresh = read(&[]);
+    assert!(fresh.is_ok());
+    assert_eq!(read(&[7]), fresh);
     assert_eq!(read(&[2, 7]), fresh);
 }
 

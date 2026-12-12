@@ -192,12 +192,14 @@ fn a_restore_takes_back_an_object_stream_tables_admission() {
 }
 
 /// A span written again at the same start (an object re-read) gets its commit-point end back,
-/// not removed: the log keeps the value the key held then.
+/// not removed: the log keeps the value the key held then. The spans are the job's (ADR 0046
+/// point 6), so the span is written after `begin`, then committed.
 #[test]
 fn a_restore_puts_back_a_value_held_at_the_commit_point() {
     let mut state = state();
-    state.insert_span(10, 20).unwrap();
     state.begin(OPEN).unwrap();
+    state.insert_span(10, 20).unwrap();
+    state.commit();
     assert_eq!(state.insert_span(10, 30).unwrap(), Some(20));
     state.insert_span(10, 40).unwrap();
     assert_eq!(state.log_len(), 1);
@@ -492,8 +494,9 @@ fn a_restore_inserts_a_removed_key_again() {
     let gauge = refusing();
     let removed = || {
         let mut s = state();
-        s.insert_span(10, 20).unwrap();
         s.begin(OPEN).unwrap();
+        s.insert_span(10, 20).unwrap();
+        s.commit();
         assert_eq!(s.insert_span(10, 30).unwrap(), Some(20));
         s.take_back_span(10);
         s.insert_span(50, 60).unwrap();
