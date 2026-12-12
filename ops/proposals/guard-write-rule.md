@@ -1,5 +1,7 @@
 # Proposal: the guard's Bash write rule under ADR 0047 (#1169, #1103, #1104)
 
+**Declined** by the owner, 2026-12-12: Ops security goes through isolation, not command parsing (#223; design issue #1480). Not to be applied; kept as the record. Its issue depends on #1480.
+
 Status: proposed for #1169 (ADR 0047 task 2; designed in #817, design issue #1117), 2026-12-10;
 amended 2026-12-11 for #1296 (audit 0013 AC.106: names that make a reader write, below). One part, one signed owner commit: [`guard-write-rule/guard.diff`](guard-write-rule/guard.diff)
 for `.claude/hooks/guard.py`, made against main at 9195be20 **with

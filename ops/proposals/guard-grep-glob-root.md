@@ -1,5 +1,7 @@
 # Proposal: the guard reads a Grep `glob` as ripgrep reads it (#1208)
 
+**Declined** by the owner, 2026-12-12: Ops security goes through isolation, not command parsing (#223; design issue #1480). Not to be applied; kept as the record. Its issue depends on #1480.
+
 Status: proposed for #1208 (audit 0011 finding AS.1), 2026-12-11. The diff
 [`guard-grep-glob-root/guard.diff`](guard-grep-glob-root/guard.diff) is against main 7156b14
 (`.claude/hooks/guard.py` last changed in 1d28625, the guard-push-delete apply). The test is
