@@ -8,24 +8,31 @@ encryption dictionary, its `/CF` and a `/CF` entry) and the trailer's `/Encrypt`
 dictionary, written in one repeat shape (part 1's), and records how qpdf, mutool and pdfinfo read
 it with the user password, with the owner password and with none.
 
-Each file is a one-page document (page width 103). Its base trailer names the encryption
-dictionary `9 0 R` and an `/ID` of two different strings (the `trailer.*` rows vary those two
-entries). The dictionary is a revision 4 one (`r4`: `/V 4`, a `/StdCF` crypt filter with
-`/CFM /V2`); for `/Length`, which revision 4 doesn't read, a revision 3 one (`r3`: `/V 2`, 128
-bits); for `/U`'s last 16 bytes, which only revision 2 compares, a revision 2 one (`r2`). Its
-`/O` and `/U` are computed here, by an independent implementation of ISO 32000-2 §7.6.4.3.2
-Algorithm 2 and §7.6.4.4 Algorithms 3 to 5 (hashlib MD5 and this script's own RC4), so that
-the user password `user` and the owner password `owner` open it. Each key has two values, `a`
-(what the passwords were computed for) and `b` (a value that changes the file key, the scheme or
-the crypt filter), so a reading tells which entry an engine took, where `a` and `b` read
-differently.
+Each file is a one-page document (page width 103) whose page tree (objects 2 and 3) is in an
+object stream (object 4), encrypted as the base encryption dictionary says, with a
+cross-reference stream (object 10, not encrypted, ISO 32000-2 §7.6.2) for its trailer (#1092).
+So an engine shows the page only where it decrypts that stream with the file key and the crypt
+filter the passwords were computed for: a crypt filter key (`/V`, `/CF`, `/StmF`, `/CFM`,
+`/Length`) changes a reading wherever the engine applies it to a stream. The base trailer names
+the encryption dictionary `9 0 R` and an `/ID` of two different strings (the `trailer.*` rows
+vary those two entries). The dictionary is a revision 4 one (`r4`: `/V 4`, a `/StdCF` crypt
+filter with `/CFM /AESV2`); for `/Length`, which revision 4 doesn't read, a revision 3 one (`r3`:
+`/V 2`, 128 bits, RC4); for `/U`'s last 16 bytes, which only revision 2 compares, a revision 2
+one (`r2`, 40-bit RC4). Its `/O` and `/U` are computed here, by an independent implementation
+of ISO 32000-2 §7.6.4.3.2 Algorithm 2 and §7.6.4.4 Algorithms 3 to 5 (hashlib MD5 and this
+script's own RC4), so that the user password `user` and the owner password `owner` open it; the
+object stream is encrypted by §7.6.3.2 Algorithm 1 with this script's RC4 (`r3`, `r2`) or
+`openssl enc -aes-128-cbc` and a fixed IV (`r4`). Each key has two values, `a` (what the
+passwords and the stream were computed for) and `b` (a value that changes the file key, the
+scheme or the crypt filter), so a reading tells which entry an engine took, where `a` and `b`
+read differently.
 
 A reading is the page widths (`103`), `e` (the engine refuses the password, or asks for one) or
-`x` (an error, or no page). It is what the engine shows, not whether it authenticated: pdfinfo
-prints the page of a file whose encryption dictionary it can't read as unencrypted. The files
-hold no string or stream, so a crypt filter key changes a reading only where an engine checks
-it at open. The file is the one crates/jpdf-crypt/tests/repeated_keys.rs builds from the same
-texts; the `fnv` column (FNV-1a of the file) ties the two.
+`x` (an error, or no page). It is what the engine shows, not whether it authenticated: an
+engine may show no page for a password it accepted, when it decrypts the object stream to
+other bytes. The file is the one crates/jpdf-crypt/tests/repeated_keys.rs builds from the same
+texts and from the three encrypted streams this script prints to stderr (`OBJSTM`); the `fnv`
+column (FNV-1a of the file) ties the two.
 
 Run from the repository root, with a scratch directory outside the git tree:
     /opt/homebrew/bin/python3 -I crates/jpdf-crypt/tests/engines/repeated_keys.py <scratch dir> \
@@ -92,12 +99,18 @@ def owner_value(n):
     return x
 
 
-def user_value(o, n, metadata):
-    """Algorithms 2 and 5: `/U` for the user password, revisions 3 and 4, an n-byte key (its
-    last 16 bytes are arbitrary; zero here)."""
+def file_key(o, n, metadata):
+    """Algorithm 2: the n-byte file key of the user password, revisions 3 and 4."""
     d = md5(pad(USER) + o + struct.pack("<i", P) + ID0 + (b"" if metadata else b"\xff" * 4))
     for _ in range(50):
         d = md5(d[:n])
+    return d[:n]
+
+
+def user_value(o, n, metadata):
+    """Algorithms 2 and 5: `/U` for the user password, revisions 3 and 4, an n-byte key (its
+    last 16 bytes are arbitrary; zero here)."""
+    d = file_key(o, n, metadata)
     x = rc4(d[:n], md5(PAD + ID0))
     for i in range(1, 20):
         x = rc4(xor_each(d[:n], i), x)
@@ -120,12 +133,41 @@ O2, U2 = revision2()
 # `/U` with its last 16 bytes changed: revision 2 compares them, revisions 3 and 4 don't.
 U2_TAIL = U2[:16] + bytes([0x33]) * 16
 
+# The object stream (object 4): objects 2 and 3, the page tree.
+OBJSTM_OBJS = (b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n"
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 103 50] >>\n")
+OBJSTM_HEAD = b"2 0 3 %d\n" % OBJSTM_OBJS.index(b"<< /Type /Page ")
+OBJSTM_PLAIN = OBJSTM_HEAD + OBJSTM_OBJS
+# AESV2's initialization vector (ISO 32000-2 §7.6.3.2: the first 16 bytes of the stream).
+IV = bytes([0x5A]) * 16
+
+
+def object_key(key, aes):
+    """Algorithm 1 steps (a) to (d): object 4's key, generation 0."""
+    return md5(key + b"\x04\x00\x00\x00\x00" + (b"sAlT" if aes else b""))[:min(len(key) + 5, 16)]
+
+
+def aes_cbc(key, data):
+    """AES-128-CBC with PKCS#5 padding, by OpenSSL (not jpdf's code), after `IV`."""
+    p = subprocess.run(["openssl", "enc", "-aes-128-cbc", "-K", key.hex(), "-iv", IV.hex()],
+                       input=data, capture_output=True, check=True)
+    return IV + p.stdout
+
+
+# The object stream encrypted under each dictionary's `a` file key and crypt filter.
+OBJSTM = {
+    "r4": aes_cbc(object_key(file_key(O16, 16, True), True), OBJSTM_PLAIN),
+    "r3": rc4(object_key(file_key(O16, 16, True), False), OBJSTM_PLAIN),
+    "r2": rc4(object_key(md5(pad(USER) + O2 + struct.pack("<i", P) + ID0)[:5], False),
+              OBJSTM_PLAIN),
+}
+
 
 def hexstr(data):
     return "<" + data.hex() + ">"
 
 
-STDCF = "<< /CFM /V2 /Length 16 >>"
+STDCF = "<< /CFM /AESV2 /Length 16 >>"
 CF = f"<< /StdCF {STDCF} >>"
 
 # The dictionaries, as (key, value) in file order: `r4` and `r3` the encryption dictionary of
@@ -139,9 +181,11 @@ DICTS = {
     "r3": [("Filter", "/Standard"), ("V", "2"), ("R", "3"), ("Length", "128"), ("P", str(P)),
            ("O", hexstr(O16)), ("U", hexstr(U16))],
     "cf": [("StdCF", STDCF)],
-    "stdcf": [("CFM", "/V2"), ("Length", "16")],
-    "trailer": [("Size", "10"), ("Root", "1 0 R"), ("Encrypt", "9 0 R"),
-                ("ID", f"[{hexstr(ID0)} {hexstr(ID0B)}]")],
+    "stdcf": [("CFM", "/AESV2"), ("Length", "16")],
+    # The cross-reference stream's dictionary (object 10): 11 rows of 7 bytes.
+    "trailer": [("Type", "/XRef"), ("Size", "11"), ("W", "[1 4 2]"), ("Root", "1 0 R"),
+                ("Encrypt", "9 0 R"), ("ID", f"[{hexstr(ID0)} {hexstr(ID0B)}]"),
+                ("Length", "77")],
 }
 
 # (row key, a, b): a row key is `<dictionary>.<key>`, the dictionary one of `DICTS`; `b`
@@ -156,12 +200,12 @@ KEYS = [
     ("r4.O", hexstr(O16), hexstr(bytes([0x11]) * 32)),
     ("r4.U", hexstr(U16), hexstr(bytes([0x22]) * 32)),
     ("r4.EncryptMetadata", "true", "false"),
-    ("r4.CF", CF, "<< /StdCF << /CFM /Foo >> >>"),
-    ("r4.StmF", "/StdCF", "/Foo"),
+    ("r4.CF", CF, "<< /StdCF << /CFM /V2 /Length 16 >> >>"),
+    ("r4.StmF", "/StdCF", "/Identity"),
     ("r4.StrF", "/StdCF", "/Foo"),
     ("r4.EFF", "/StdCF", "/Foo"),
-    ("cf.StdCF", STDCF, "<< /CFM /Foo >>"),
-    ("stdcf.CFM", "/V2", "/Foo"),
+    ("cf.StdCF", STDCF, "<< /CFM /V2 /Length 16 >>"),
+    ("stdcf.CFM", "/AESV2", "/None"),
     ("stdcf.Length", "16", "5"),
     ("r3.Length", "128", "40"),
     ("r2.U", hexstr(U2), hexstr(U2_TAIL)),
@@ -215,24 +259,30 @@ def build(row, shape):
         encrypt = text(where if where in ("r2", "r3") else "r4")
     wrong_u = dict(DICTS["r4"])
     wrong_u["U"] = hexstr(bytes([0x22]) * 32)
+    stream = OBJSTM[where if where in ("r2", "r3") else "r4"]
     objs = [
-        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
-        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 103 50] >>"),
-        (8, dict_text(list(wrong_u.items()), None, [])),
-        (9, encrypt),
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (4, b"<< /Type /ObjStm /N 2 /First %d /Length %d >>\nstream\n%s\nendstream"
+         % (len(OBJSTM_HEAD), len(stream), stream)),
+        (8, dict_text(list(wrong_u.items()), None, []).encode()),
+        (9, encrypt.encode()),
     ]
     data = bytearray(b"%PDF-1.7\n")
     offs = {}
     for n, body in objs:
         offs[n] = len(data)
-        data += b"%d 0 obj\n%s\nendobj\n" % (n, body.encode())
+        data += b"%d 0 obj\n%s\nendobj\n" % (n, body)
     at = len(data)
-    data += b"xref\n0 4\n0000000000 65535 f\r\n"
-    for n in range(1, 4):
-        data += b"%010d 00000 n\r\n" % offs[n]
-    data += b"8 2\n%010d 00000 n\r\n%010d 00000 n\r\n" % (offs[8], offs[9])
-    data += b"trailer\n%s\n" % text("trailer").encode()
+    # ISO 32000-2 §7.5.8.3: `/W [1 4 2]`; objects 2 and 3 are entries 0 and 1 of object 4.
+    rows = bytearray()
+    for n in range(11):
+        if n in (2, 3):
+            rows += struct.pack(">BIH", 2, 4, n - 2)
+        elif n in offs or n == 10:
+            rows += struct.pack(">BIH", 1, offs.get(n, at), 0)
+        else:
+            rows += struct.pack(">BIH", 0, 0, 65535 if n == 0 else 0)
+    data += b"10 0 obj\n%s\nstream\n%s\nendstream\nendobj\n" % (text("trailer").encode(), rows)
     data += b"startxref\n%d\n%%%%EOF\n" % at
     return bytes(data)
 
@@ -352,6 +402,8 @@ def main():
     os.makedirs(scratch, exist_ok=True)
     tools = (["qpdf", "--version"], [MUTOOL, "-v"], ["pdfinfo", "-v"])
     print("# " + "; ".join(version(c) for c in tools))
+    for name, stream in OBJSTM.items():
+        print(f"OBJSTM {name} {stream.hex()}", file=sys.stderr)
     controls(scratch)
     print("key\tshape\tpassword\tfnv\tqpdf\tmutool\tpdfinfo")
     for row, _, _ in KEYS:
