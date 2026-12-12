@@ -191,9 +191,10 @@ gate them.
    #248's and #251's `Depends on: #247` changed to #308; #250 to M3; #251 to M4; #247 to `Ops`
    labeled `deferred`; then ops/tick/record.md's Discoveries rule over the open M0 issues, which keeps #196,
    #195 and #179 and moves #313, #314, #319 and #328 to `Ops`), with a comment on each. Close
-   nothing in this step: an issue that no longer qualifies loses `ready` and stays open. An
-   issue whose work is in another issue or no longer wanted is closed only by step 2c's Fold or
-   Prune, each with its own comment.
+   nothing in this step: an issue that no longer qualifies loses `ready` and stays open. Of the
+   issues step 2 gates, one whose work is in another issue or no longer wanted is closed only
+   by step 2c's Fold or Prune, each with its own comment (step 1b's rejected-design closes and
+   step 6's undo are their own rules).
 2a. **Issue groups by judgement** (ADR 0012 §3, until #247's area threshold is built): when you
    see a follow-up chain of 3 or more issues, or 5 or more open issues on one subsystem, with no
    open `design` issue or merged design ADR covering it, file a `design` issue labeled `ready`
@@ -204,11 +205,13 @@ gate them.
    (`docs/audits/NNNN.md`), add `ready` when its group meets this test with that issue itself
    left out of "no open `design` issue covering it", else say why in a tagged comment on it,
    unless your newest such comment there already gives that reason. **A retro's false-prune
-   `design` issue** (ADR 0031 Enforcement 3; ops/tick/retro.md step 5): add `ready` to an open
-   tagged one (by `jacobdam`) whose first body line after the tag starts `False prunes over ADR
-   0031's bound:` and that names a weekly retro record (`docs/retros/NNNN.md`) on main; it
-   needs no group test. Only a full run does this: a `planner new-issues` rerun skips step 2a,
-   so such an issue waits for the next full Planner run.
+   `design` issue** (ADR 0031 Enforcement 3; ops/tick/retro.md step 5): add `ready`
+   to an open tagged one (by `jacobdam`) whose first body line after the tag starts `False
+   prunes over ADR 0031's bound:` and that names a weekly retro record (`docs/retros/NNNN.md`) on
+   main; it needs no group test. If that record is not on main and no open PR adds it (its retro PR
+   closed unmerged), close the issue as not planned with a tagged comment saying so: the measure
+   that filed it never landed, and its asked-only kind ends with it. Only a full run does this: a
+   `planner new-issues` rerun skips step 2a, so such an issue waits for the next full Planner run.
 2b. **Sub-issues** (owner, #398): walk from the parts, since a parent may already be closed (ops/tick/design-technical.md
    output 1 closes the escalated issue; a design issue closes with its ADR). For each open issue
    in the milestone that is a part, and each part, open or closed, that an open umbrella in it
@@ -274,7 +277,9 @@ gate them.
      While a retro's false-prune `design` issue (step 2a) is open, the kind it names as asked
      only gets a question, not a close (ADR 0031 Enforcement 3: until that design merges; a
      close of the issue unmerged ends it too, since no design will merge); find it with
-     `gh issue list --state open --label design --search "False prunes over ADR 0031 in:body"`.
+     `gh issue list --state open --label design --search "False prunes over ADR 0031 in:body"
+     --json number,author,body`, keeping only an issue by `jacobdam` whose first body line after
+     the tag starts `False prunes over ADR 0031's bound:`.
    - **Fold** issue B into issue A when B's work is part of A's (a duplicate, an item A already
      lists, a deferral or nit on a file A changes, or a test that pins the behavior A's fix
      changes), so that doing B alone would mean a second PR through the same code or a

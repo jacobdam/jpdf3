@@ -126,22 +126,23 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
      a question, since the retro adds or removes no label and edits no body (step 3; ADR 0018
      clause 3). The record has the `Prune:` line (ops/tick/record.md), or `- Prune: not run
      (<n> open)` at 40 or fewer;
-   - **false prunes** (ADR 0031 Enforcement 3): from the `Pruned:` comments of the last 30 days
-     (`gh search issues --repo jacobdam/jpdf3 --match comments Pruned --limit 200`, then keep
-     the issues with a comment by `jacobdam` whose first line starts with
-     `🤖 jpdf-agent Pruned:`; `gh`
-     re-quotes a quoted phrase, so `'"🤖 jpdf-agent Pruned:" in:comments'` fails as invalid),
-     report the prunes per Planner run and per audit, and the false prunes by kind: a pruned
-     issue with a `reopened` event at or after its `Pruned:` comment (by `createdAt`, as
-     ops/tick/planner.md step 2c reads a reopen), or whose work was filed again
-     (a new issue asking for the same change, by judgement, named). Bound: at most 10% of the
-     30 days' prunes, or at most 1 when they are fewer than 10. Over it, if such an issue is
-     open, name it in the record; otherwise file a `design` issue to reopen ADR 0031 (ADR 0011
-     §6) whose first body line after the tag starts `False prunes over ADR 0031's bound:` and names this record, the false
-     prunes and their kinds, and the kind with the most false prunes, which is asked, not
-     closed, until that design merges (say so in the record too). File it without `ready`,
-     which a retro never adds (ADR 0018 clause 3): the next full Planner run's step 2a readies
-     it;
+   - **false prunes** (ADR 0031 Enforcement 3): from the `Pruned:` comments of the last 30 days (`gh
+     search issues --repo jacobdam/jpdf3 --match comments Pruned --limit 200`, then keep the issues
+     with a comment by `jacobdam` whose first line starts with `🤖 jpdf-agent Pruned:`; `gh`
+     re-quotes a quoted phrase, so `'"🤖 jpdf-agent Pruned:" in:comments'` fails as invalid), report
+     the prunes per Planner run and per audit, and the false prunes by kind: a pruned issue with a
+     `reopened` event at or after its `Pruned:` comment (by `createdAt`, as ops/tick/planner.md step
+     2c reads a reopen), or whose work was filed again (a new issue asking for the same change, by
+     judgement, named). Bound: at most 10% of the 30 days' prunes, or at most 1 when they are fewer
+     than 10. Over it, if a false-prune design issue is open (found as ops/tick/planner.md step 2c
+     finds it: `gh issue list --state open --label design --search "False prunes over ADR 0031
+     in:body" --json number,author,body`, keeping only an issue by `jacobdam` whose first body line
+     after the tag starts `False prunes over ADR 0031's bound:`), name it in the record; otherwise
+     file a `design` issue to reopen ADR 0031 (ADR 0011 §6) whose first body line after the tag
+     starts `False prunes over ADR 0031's bound:` and names this record, the false prunes and their
+     kinds, and the kind with the most false prunes, which is asked, not closed, until that design
+     merges (say so in the record too). File it without `ready`, which a retro never adds (ADR 0018
+     clause 3): the next full Planner run's step 2a readies it;
    - Count the issue groups the
      Planner missed (a chain of 3 or more follow-ups, or 5 or more open issues on one subsystem,
      with no `design` issue within 7 days of forming): one or more means #247's area threshold
