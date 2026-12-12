@@ -223,8 +223,14 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   - *Agent PRs:* the entries of `prs.json` whose body is tagged. `--author @me` is the shared
     account, so untagged PRs there are the owner's and are ignored everywhere below.
   - *Linked issue* of a PR: the first `Closes #N` in its body with digits after the `#` (a
-    quoted `Closes #<issue>` is skipped; ops/tick/worker.md step 4).
-  - *In flight:* an issue is in flight when an open agent PR links it.
+    quoted `Closes #<issue>` is skipped; ops/tick/worker.md step 4). Work records, briefs,
+    type files, subjects, step 7's slot rule and the labels of a PR's issue read it.
+  - *Links* (#906): a PR links issue `N` when any `Closes #N` in its body, read as *Linked
+    issue* reads the first, names `N`: a PR closing several issues (PR #903: `Closes #865`,
+    `Closes #857`, `Closes #901`, one per line) links each. The in-flight test, the route tests
+    (a route linked by an open PR, a PR route by its route issue) and the closed owner issue
+    test of step 1 read it.
+  - *In flight:* an issue is in flight when an open agent PR links it (*Links*).
   - *Needs design:* an open agent PR labeled `needs-design` (exact name): escalated to a
     design session (ops/tick/review.md step 6). It is a draft with `ai-review` failure on purpose, so it is
     failing too; step 6 picks it, never step 3.
@@ -314,7 +320,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        the per-item terms below leave it out, and each routed item gets a `Notes:` line `owner
        item <url> is routed by #<n> (owner-work, ADR 0020): rule a's per-item picks leave it
        out while the route is open` (an owner issue's item is its issue URL). A route is
-       picked when it carries no skip label, no open agent PR links it (*Linked issue*), and
+       picked when it carries no skip label, no open agent PR links it (*Links*), and
        no item the terms below would pick *sits on* it: an owner issue numbered `<n>`, or a
        comment whose URL has `/issues/<n>` or `/pull/<n>` followed by a non-digit or the end
        (so a comment on #520 or #5 doesn't sit on #52). Such an item may change the work, so
@@ -332,7 +338,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        `Owner instruction: <URL>` naming a routable comment, as a route issue's line does (each
        such line routes that comment, so the comment is routed and gets a `Notes:` line `owner
        item <url> is routed by PR #<n> (its body's Owner instruction: line, ADR 0020): rule a's
-       per-item picks leave it out while the PR is open`), or when it links (*Linked issue*) an
+       per-item picks leave it out while the PR is open`), or when it links (*Links*) an
        open route issue (that route's work). A PR route is picked only when step 3's
        failing-own-PR test (step 3's first term, one function both steps call, so the two can't
        drift) would pick it, and no item the terms below would pick sits on the PR's number or
@@ -464,7 +470,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        (ADR 0020 step 1.3)`), and its URL is listed with the open owner issues, lowest number
        first. Each gets a `Notes:` line `owner issue #<n> is closed with no done: reply
        (owner-work or a picked up reply): the owner feed posts its done: (ADR 0020 step 1.4)`.
-       One that an open PR links (*Linked issue*), green or failing, is left out: its done:
+       One that an open PR links (*Links*), green or failing, is left out: its done:
        waits for that PR's merge (TICK §0), and a failing one is step 3's (#695 R1.3). A PR
        that stays open (parked, held, `needs-design`) past the issue's 14 days in
        `owner-closed.json` leaves that done: unasked, a known gap (#695 R2.1; the legacy
@@ -1802,6 +1808,15 @@ of inputs where no step before 11 applies (→ `planner`):
   #340 before route issue #400; the brief's Load list and the PR's routed note, and for a PR
   that only links route issue #52, #52's item in its Load list (#686 R1.6), and for a PR
   with its own line for that item that also links #52, the item loaded once (#686 R2.1).
+  `links_every_closes_line` (*Links*, #906): PR #340 whose second line is `Closes #<n>`, after
+  `Closes #9`, links #<n> in each test that reads *Links*: route issue #52 (green, no pick;
+  failing, picked as the route), closed owner issue #173 and open owner issue #250 (no owner
+  feed pick), ready issue #701 (no pick), and in-progress issue #312 in the status (`(PR
+  #340)`); near misses for each of the four picks: the line as `closes #<n>`, the number with a
+  `0` added, the PR closed (each picks the issue as if no PR linked it), and for the status the
+  line as `closes #312` (`no open agent PR closes it`). Each of the six calls reverted to
+  the first line alone fails it. The unit test `closes_link` reads every line in order and
+  skips a quoted or lowercase one.
   `step1_routed_design_pr_in_its_window`: a failing design PR in its window, not a draft, its
   issue with the window's `owner-todo` (picked as the route), and as a draft (no pick).
   `step1_routed_pr_waits_for_an_unrouted_item_on_it`: an owner comment or inline review

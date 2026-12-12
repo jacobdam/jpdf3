@@ -40,6 +40,7 @@ journal links are relative to `ops/`, as they were there.
   #1054, [journal](journal/2026-12-07/1918-1054-first-apps.md)); stub `C.run_tool` so cases run without reference tools
   (PR #1254, [journal](journal/2026-12-09/2011-1133-unlock-answers.md)); a patched `selftest.py --e2e` fetches its own
   `sample.tsv` with `--work` under scratch ([journal](journal/2026-12-10/2048-753-probe-ids.md)).
+- Proposing a ci.yml step that reads a new output of a judge script → on a pull_request run the workflow comes from the merge ref but the judge from the base, so the PR applying the proposal grades with the old script: give the step a fail-closed default for the old output, as the Verdict step's `[ -f judge/ops/judge/test_drop.py ]` guard does (PR #1491 R1.2); and run `cargo xtask protected-tests --copy …` (every entry, about 10 min) in the background into a log, reading each `xtask: protected-tests: <entry>:` line and its exit status, never through `| tail`, whose status hides the runner's ([journal](journal/2026-12-12/0645-1362-test-drop-scope.md)).
 - Relaxing `forbid(unsafe_code)` anywhere → no text scan holds the rest of the crate (`#[path]`, renamed `include!`,
   pruned directories, lexer mistakes): a fixed crate root and `forbid` first in every other file (PR #553, #554,
   [journal](journal/2026-11-28/2153-511-alloc-exception.md)); scanning dependencies for the keyword → scan every file of
