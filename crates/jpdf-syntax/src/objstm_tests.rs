@@ -209,42 +209,62 @@ fn each_object_is_read_inside_its_slot() {
     assert!(matches!(got, Err(SyntaxError::Malformed { .. })), "{got:?}");
 }
 
-/// The object stream's dictionary: `/Type /ObjStm`, no filter (absent, null or `[]`), `/N` and
-/// `/First` non-negative integers, `/First` at most the data's length.
+/// The object stream's dictionary: no filter (absent, null or `[]`), `/N` and `/First`
+/// non-negative integers, `/First` at most the data's length; a `/Type` other than the name
+/// `ObjStm` is read alike and noted as `ObjStmType` (#1038).
 #[test]
 fn the_object_streams_dictionary_is_checked() {
     let data = b"4 0 (a)";
     let resolve = |dict: &str| value_in(&file(dict, data, "null", &[(4, 1, 0)]), 4);
     let ok = Ok(string("a"));
     let usual = "/Type /ObjStm /N 1 /First 4";
-    assert_eq!(resolve(usual), ok);
-    let no_type = Err(bad("object stream without /Type /ObjStm", AT));
-    for t in "|/Type /XRef|/Type (ObjStm)|/Type null".split('|') {
+    let kinds = |dict: &str| {
+        let doc = parse(&file(dict, data, "null", &[(4, 1, 0)]));
+        let value = doc.resolve(obj(4)).map(|v| (*v).clone());
+        (value, doc.recovery().tolerances())
+    };
+    assert_eq!(kinds(usual), (ok.clone(), Tolerances::NONE));
+    // tests/objstm_type.rs checks every shape the engine table measured; these are the shapes
+    // a `/Type` check could tell apart from the name `ObjStm`.
+    let typed = Tolerances::of(&[Tolerance::ObjStmType]);
+    for t in "|/Type /XRef|/Type (ObjStm)|/Type null|/Type 2 0 R".split('|') {
         let dict = usual.replace("/Type /ObjStm", t);
-        assert_eq!(resolve(&dict), no_type, "{t}");
+        assert_eq!(kinds(&dict), (ok.clone(), typed), "{t}");
     }
-    for f in "/Filter null;/Filter []".split(';') {
-        assert_eq!(resolve(&format!("{usual} {f}")), ok, "{f}");
+    // The other checks hold whatever `/Type` holds (S1.5 of PR #1505): with `/Type /ObjStm`,
+    // none, and `/XRef`, each refusal is the same and leaves no kind noted; `/First` at the data's
+    // length (7) is accepted by the `/First` check and fails at the slot, one past it (8) at
+    // `/First`.
+    for (head, noted) in [
+        ("/Type /ObjStm ", Tolerances::NONE),
+        ("", typed),
+        ("/Type /XRef ", typed),
+    ] {
+        let usual = usual.replace("/Type /ObjStm ", head);
+        for f in "/Filter null;/Filter []".split(';') {
+            assert_eq!(kinds(&format!("{usual} {f}")), (ok.clone(), noted), "{f}");
+        }
+        let refused = |dict: &str, e: SyntaxError| {
+            assert_eq!(kinds(dict), (Err(e), Tolerances::NONE), "{dict}");
+        };
+        for f in "/Filter /FlateDecode;/Filter [/FlateDecode];/Filter 5".split(';') {
+            refused(&format!("{usual} {f}"), FILTERED);
+        }
+        for n in "|/N -1|/N 1.0|/N 9 0 R|/N (1)".split('|') {
+            let e = bad("invalid /N in object stream", AT);
+            refused(&usual.replace("/N 1", n), e);
+        }
+        for f in "|/First -1|/First 8|/First 4.0".split('|') {
+            let e = bad("invalid /First in object stream", AT);
+            refused(&usual.replace("/First 4", f), e);
+        }
+        // `/First` at the data's end: no pair then has room for its object.
+        let e = bad("object stream offset past its data", AT);
+        refused(&usual.replace("/First 4", "/First 7"), e);
+        let e = bad("object stream index past /N", AT);
+        refused(&usual.replace("/N 1 /First 4", "/N 0 /First 7"), e);
     }
-    for f in "/Filter /FlateDecode;/Filter [/FlateDecode];/Filter 5".split(';') {
-        assert_eq!(resolve(&format!("{usual} {f}")), Err(FILTERED), "{f}");
-    }
-    let bad_n = Err(bad("invalid /N in object stream", AT));
-    for n in "|/N -1|/N 1.0|/N 9 0 R|/N (1)".split('|') {
-        assert_eq!(resolve(&usual.replace("/N 1", n)), bad_n, "{n}");
-    }
-    let bad_first = Err(bad("invalid /First in object stream", AT));
-    for f in "|/First -1|/First 8|/First 4.0".split('|') {
-        assert_eq!(resolve(&usual.replace("/First 4", f)), bad_first, "{f}");
-    }
-    // `/First` at the data's end: no pair then has room for its object.
-    let at_end = usual.replace("/First 4", "/First 7");
-    assert_eq!(
-        resolve(&at_end),
-        Err(bad("object stream offset past its data", AT))
-    );
-    let none = usual.replace("/N 1 /First 4", "/N 0 /First 7");
-    assert_eq!(resolve(&none), Err(bad("object stream index past /N", AT)));
+    assert_eq!(resolve(usual), ok);
 }
 
 /// The `/N` pairs before `/First`: non-negative integers, the number in `u32`, each offset
@@ -331,11 +351,13 @@ fn the_object_stream_is_an_in_use_stream() {
         value_in(&not_stream, 4),
         Err(bad("object stream is not a stream", two_at))
     );
+    // The cross-reference stream, read as an object stream whatever its `/Type` (#1038), has no
+    // `/N`.
     let xref = with("null", &[(4, 3, 0)]);
     let three_at = find(&xref, "3 0 obj");
     assert_eq!(
         value_in(&xref, 4),
-        Err(bad("object stream without /Type /ObjStm", three_at))
+        Err(bad("invalid /N in object stream", three_at))
     );
     let nested = Err(bad("object stream in an object stream", 0));
     assert_eq!(value_in(&with("null", &[(4, 4, 0)]), 4), nested);
@@ -615,6 +637,43 @@ fn a_failed_compressed_resolve_keeps_no_state() {
     assert_eq!(doc.recovery().tolerances(), noted);
     let opened = parse(&data).lexed();
     assert_eq!(doc.lexed() - lexed, fresh.lexed() - opened);
+}
+
+/// #1038: `ObjStmType` is noted in the table's read, so a resolve that then fails takes it back
+/// (run twice, the same) while the table stays cached, and the next resolve through the cached
+/// table notes it again from the table's record.
+#[test]
+fn the_type_kind_is_taken_back_and_replayed() {
+    let (dict, body) = objstm(&USUAL);
+    let data = file(
+        &dict.replace("/Type /ObjStm ", ""),
+        &body,
+        "null",
+        &[(7, 1, 0), (4, 1, 0)],
+    );
+    let doc = parse(&data);
+    let seven = find(&data, "(four)");
+    for _ in 0..2 {
+        assert_eq!(
+            doc.resolve(obj(7)).map(|_| ()),
+            Err(bad("object stream does not hold the object", seven))
+        );
+        assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
+        // The note is the table's: its record holds it, for a hit to replay.
+        let entry = doc
+            .state()
+            .cached(Key::Table(1))
+            .expect("the table is cached");
+        let typed = Tolerances::of(&[Tolerance::ObjStmType]);
+        assert!(entry.record().events().contains(&Event::Noted(typed)));
+    }
+    doc.resolve(obj(4)).unwrap();
+    let typed = Tolerances::of(&[Tolerance::ObjStmType]);
+    assert_eq!(doc.recovery().tolerances(), typed);
+    // As on a fresh document, where the table is read, not replayed.
+    let other = parse(&data);
+    other.resolve(obj(4)).unwrap();
+    assert_eq!(other.recovery().tolerances(), typed);
 }
 
 /// R1.5 of PR #1036: reading a compressed `/Length` doesn't cache the length (until #1449

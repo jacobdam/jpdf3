@@ -9,7 +9,7 @@ use crate::input::Input;
 use crate::lexer::{LexBudget, Parser, Token};
 use crate::object::{Object, Stream};
 use crate::xref::{CACHE_ENTRY_OVERHEAD, alloc_bytes};
-use crate::{Limits, mem};
+use crate::{Limits, Tolerance, mem};
 
 /// The error of a compressed object whose object stream has a `/Filter`, until #1037.
 pub(crate) const FILTERED: SyntaxError = SyntaxError::Unsupported("filtered object streams");
@@ -40,8 +40,9 @@ pub(crate) struct Table {
 impl Table {
     /// Reads the table of `stream`, the object stream object at `at` (ending at `object_end`) in
     /// `data`, the file: its
-    /// dictionary (`/Type /ObjStm`, no filter, `/N` and `/First`), then its `/N` pairs of
-    /// integers. Every byte lexed is checked against the lexing budget before any answer.
+    /// dictionary (no filter, `/N` and `/First`; a `/Type` other than `/ObjStm` noted), then its
+    /// `/N` pairs of integers. Every byte lexed is checked against the lexing budget before any
+    /// answer.
     pub(crate) fn read(
         data: Input<'_>,
         stream: &Stream,
@@ -51,8 +52,11 @@ impl Table {
     ) -> Result<Self, SyntaxError> {
         let dict = &stream.dict;
         // A repeated key read here is noted in `budget`, so a resolve that fails takes it back.
+        // ISO 32000-2 §7.5.7 Table 16 requires `/Type /ObjStm`; qpdf, mutool and pdfinfo read
+        // the stream whatever `/Type` holds, absent included (#1038; the engine table
+        // tests/engines/objstm_type.tsv), so any other value is read alike and noted.
         if budget.get(dict, b"Type").and_then(Object::as_name) != Some(b"ObjStm") {
-            return Err(malformed("object stream without /Type /ObjStm", at));
+            budget.note(Tolerance::ObjStmType);
         }
         match budget.get(dict, b"Filter") {
             None => {}
