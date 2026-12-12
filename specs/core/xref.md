@@ -159,22 +159,26 @@ open.
    `Malformed("object stream not found")`, both at offset 0 (the entry has no place in the
    file). A value that is not a dictionary followed by `stream` is `Malformed("object stream is
    not a stream")` at `S`'s offset.
-2. **Its dictionary:** `/Type` (read by `Dict::get`, P22) is not checked: §7.5.7 Table 16
-   requires the name `ObjStm`, and any other value is read alike and noted as `ObjStmType`
-   (specs/core/recovery.md; #1038). The engine table
-   `crates/jpdf-syntax/tests/engines/objstm_type.tsv` (P14; 19 inputs: `/Type /ObjStm`, absent,
-   null, `/XRef`, `/objstm`, `/ObjSt`, `/ObjStmX`, the empty name, `/Obj#53tm`, a string, an
-   integer, a real, a boolean, an array, a dictionary, and references to `/ObjStm`, to `null`,
-   past `/Size` and to the object stream itself) shows qpdf, mutool and pdfinfo all read the
-   compressed objects and show the page on every row, qpdf warning that the stream "has wrong
-   type" wherever `/Type`, resolved, is not `/ObjStm`; so every input is agreed, and
-   `jpdf_reads_every_object_stream_type_as_the_engines_do` checks jpdf reads each the same,
-   noting the kind on every row but `/ObjStm` and `/Obj#53tm` (a reference is not followed,
-   so `7 0 R` to `/ObjStm` notes it too). A repeated `/Type` is read by P22's rule (its last
-   entry), measured by the repeated-key table. `/Filter` absent, null or
-   `[]`, else `Unsupported("filtered object streams")` until #1037. `/N` and `/First`
-   non-negative integers, `/First` at most the data's length, else `Malformed("invalid /N in
-   object stream")` / `Malformed("invalid /First in object stream")`; all at `S`'s offset.
+2. **Its dictionary:** `/Type` (read by `Dict::get`, P22) does not decide whether the stream is
+   read: §7.5.7 Table 16 requires the name `ObjStm`, and any other value is read alike and noted as
+   `ObjStmType` (specs/core/recovery.md; #1038). The engine table
+   `crates/jpdf-syntax/tests/engines/objstm_type.tsv` (P14; 22 inputs: `/Type /ObjStm`, absent,
+   null, `/XRef`, `/objstm`, `/ObjSt`, `/ObjStmX`, the empty name, `/Obj#53tm`, a literal and a hex
+   string, an integer, a real, a boolean, an array, a dictionary, and references to `/ObjStm`, to
+   `null`, past `/Size`, to the object stream itself, to object 6 in it and to the catalog) shows
+   qpdf and mutool read object 6 alike and all three engines show the one page, object 3 with its
+   media box, on every row, qpdf warning that the stream "has wrong type" wherever `/Type`,
+   resolved, is not `/ObjStm`, and of a loop for `6 0 R`; so every input is agreed, and
+   `jpdf_reads_every_object_stream_type_as_the_engines_do` checks jpdf reads each the same, noting
+   the kind on every row but `/ObjStm` and `/Obj#53tm` (a reference is not followed, so `7 0 R` to
+   `/ObjStm` notes it too). A repeated `/Type` is read by P22's rule (its last entry); the
+   repeated-key table doesn't measure it, but the `cases()` fixtures of specs/core/recovery.md's
+   `ObjStmType` row (`repeat-objstm-type`, `-type-first`, `-type-last`, `-type-null-last`), run by
+   hand on 2026-12-12, show the three engines read both pages on each and qpdf warns of the wrong
+   type exactly where the last entry is not `/ObjStm`. `/Filter` absent, null or `[]`, else
+   `Unsupported("filtered object streams")` until #1037. `/N` and `/First` non-negative integers,
+   `/First` at most the data's length, else `Malformed("invalid /N in object stream")` /
+   `Malformed("invalid /First in object stream")`; all at `S`'s offset.
 3. **The offset table:** `/N` pairs of integers, lexed from the data's start with nothing past
    `/First` in view: each a non-negative integer, the number in `u32` (else
    `Malformed("invalid object stream offset table")`, also when the pairs run out before
@@ -196,12 +200,12 @@ open.
    goes through no handler (item 9 above) and is cached as any object is
    (specs/core/resolve-cache.md).
 6. **The table cache.** The offset tables read so far are kept by `S`, charged to
-   `max_retained_bytes_per_document` with the object cache, each as a cached object is: the
-   entry overhead, the `Arc` holding the table and the pairs by capacity
-   (`Table::retained_cost`). A table that doesn't fit is not kept, and each compressed resolve
-   in `S` then reads it again. A compressed resolve that fails takes back the table it cached,
-   and records no span (item 1), so it leaves the document as it was but for the work it spent:
-   no span, no cache entry, `retained_bytes` and the noted tolerances unchanged
+   `max_retained_bytes_per_document` with the object cache, each as a cached object is: the entry
+   overhead, the `Arc` holding the table and the pairs by capacity (`Table::retained_cost`). A
+   table that doesn't fit is not kept, and each compressed resolve in `S` then reads it again. A
+   compressed resolve that fails records no span (item 1) and takes back the kinds it noted, the
+   table's included; the table it read stays cached as the value it is, with its record
+   (specs/core/resolve-cache.md item 1), so the next resolve through it replays the record's kinds
    (specs/core/syntax-memory.md item 5).
 7. **Lengths.** A stream's indirect `/Length` that is compressed is read through its object
    stream as the object is, and neither the value nor the table it read is cached: an integer is

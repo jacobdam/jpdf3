@@ -231,28 +231,40 @@ fn the_object_streams_dictionary_is_checked() {
         let dict = usual.replace("/Type /ObjStm", t);
         assert_eq!(kinds(&dict), (ok.clone(), typed), "{t}");
     }
-    for f in "/Filter null;/Filter []".split(';') {
-        assert_eq!(resolve(&format!("{usual} {f}")), ok, "{f}");
+    // The other checks hold whatever `/Type` holds (S1.5 of PR #1505): with `/Type /ObjStm`,
+    // none, and `/XRef`, each refusal is the same and leaves no kind noted; `/First` at the data's
+    // length (7) is accepted by the `/First` check and fails at the slot, one past it (8) at
+    // `/First`.
+    for (head, noted) in [
+        ("/Type /ObjStm ", Tolerances::NONE),
+        ("", typed),
+        ("/Type /XRef ", typed),
+    ] {
+        let usual = usual.replace("/Type /ObjStm ", head);
+        for f in "/Filter null;/Filter []".split(';') {
+            assert_eq!(kinds(&format!("{usual} {f}")), (ok.clone(), noted), "{f}");
+        }
+        let refused = |dict: &str, e: SyntaxError| {
+            assert_eq!(kinds(dict), (Err(e), Tolerances::NONE), "{dict}");
+        };
+        for f in "/Filter /FlateDecode;/Filter [/FlateDecode];/Filter 5".split(';') {
+            refused(&format!("{usual} {f}"), FILTERED);
+        }
+        for n in "|/N -1|/N 1.0|/N 9 0 R|/N (1)".split('|') {
+            let e = bad("invalid /N in object stream", AT);
+            refused(&usual.replace("/N 1", n), e);
+        }
+        for f in "|/First -1|/First 8|/First 4.0".split('|') {
+            let e = bad("invalid /First in object stream", AT);
+            refused(&usual.replace("/First 4", f), e);
+        }
+        // `/First` at the data's end: no pair then has room for its object.
+        let e = bad("object stream offset past its data", AT);
+        refused(&usual.replace("/First 4", "/First 7"), e);
+        let e = bad("object stream index past /N", AT);
+        refused(&usual.replace("/N 1 /First 4", "/N 0 /First 7"), e);
     }
-    for f in "/Filter /FlateDecode;/Filter [/FlateDecode];/Filter 5".split(';') {
-        assert_eq!(resolve(&format!("{usual} {f}")), Err(FILTERED), "{f}");
-    }
-    let bad_n = Err(bad("invalid /N in object stream", AT));
-    for n in "|/N -1|/N 1.0|/N 9 0 R|/N (1)".split('|') {
-        assert_eq!(resolve(&usual.replace("/N 1", n)), bad_n, "{n}");
-    }
-    let bad_first = Err(bad("invalid /First in object stream", AT));
-    for f in "|/First -1|/First 8|/First 4.0".split('|') {
-        assert_eq!(resolve(&usual.replace("/First 4", f)), bad_first, "{f}");
-    }
-    // `/First` at the data's end: no pair then has room for its object.
-    let at_end = usual.replace("/First 4", "/First 7");
-    assert_eq!(
-        resolve(&at_end),
-        Err(bad("object stream offset past its data", AT))
-    );
-    let none = usual.replace("/N 1 /First 4", "/N 0 /First 7");
-    assert_eq!(resolve(&none), Err(bad("object stream index past /N", AT)));
+    assert_eq!(resolve(usual), ok);
 }
 
 /// The `/N` pairs before `/First`: non-negative integers, the number in `u32`, each offset
@@ -640,10 +652,20 @@ fn the_type_kind_is_taken_back_and_replayed() {
         &[(7, 1, 0), (4, 1, 0)],
     );
     let doc = parse(&data);
+    let seven = find(&data, "(four)");
     for _ in 0..2 {
-        assert!(doc.resolve(obj(7)).is_err());
+        assert_eq!(
+            doc.resolve(obj(7)).map(|_| ()),
+            Err(bad("object stream does not hold the object", seven))
+        );
         assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
-        assert!(doc.objstm_cost(1).is_some(), "the table is cached");
+        // The note is the table's: its record holds it, for a hit to replay.
+        let entry = doc
+            .state()
+            .cached(Key::Table(1))
+            .expect("the table is cached");
+        let typed = Tolerances::of(&[Tolerance::ObjStmType]);
+        assert!(entry.record().events().contains(&Event::Noted(typed)));
     }
     doc.resolve(obj(4)).unwrap();
     let typed = Tolerances::of(&[Tolerance::ObjStmType]);

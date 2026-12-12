@@ -4,17 +4,19 @@
 ISO 32000-2 §7.5.7 Table 16 requires `/Type /ObjStm` in an object stream's dictionary. Each file
 is a cross-reference stream file (§7.5.8) whose catalog (1), page tree (2) and the
 cross-reference stream (4) are direct objects, and whose object stream (5) holds the page (3) and
-a string (6, `(in)`), both listed as compressed (type 2) entries. Object 7 is the name `/ObjStm`
-and object 8 is `null`, both direct, for the rows that reach `/Type` through a reference (9 is
-past `/Size`, 5 is the object stream itself). The rows vary only `type`, the text in place of
-`/Type /ObjStm` in the object stream's dictionary (`-` for none): absent, null, each other
-object type, names one edit from `ObjStm` and `ObjStm` written with a `#` escape. `/N 2` and
-`/First` are always right. A repeated `/Type` is P22's, measured by the repeated-key table
-(ADR 0033), not here.
+a string (6, `(in)`), both listed as compressed (type 2) entries; the page's `/MediaBox` is
+`[0 0 13 17]`, a box no default gives. Object 7 is the name `/ObjStm` and object 8 is `null`,
+both direct, for the rows that reach `/Type` through a reference (9 is past `/Size`, 5 is the
+object stream itself, 6 a compressed object in it, 1 the catalog). The rows vary only `type`,
+the text in place of `/Type /ObjStm` in the object stream's dictionary (`-` for none): absent,
+null, each other object type, names one edit from `ObjStm` and `ObjStm` written with a `#`
+escape. `/N 2` and `/First` are always right. A repeated `/Type` is read by P22's rule (ADR
+0033) and is not measured here.
 
-Each file is read by qpdf (`--show-object=6`, `--show-npages`), mutool (`show F 6`, `pages`) and
-pdfinfo (`Pages:`), recording each engine's whole reading: object 6 as the engine prints it (`x`
-for an error), the page count, and the warnings. crates/jpdf-syntax/tests/objstm_type.rs builds
+Each file is read by qpdf (`--show-object=6`, `--show-pages`), mutool (`show F 6`, `pages`) and
+pdfinfo (`-box` over pages 1 to 100), recording each engine's whole reading: object 6 as qpdf and
+mutool print it (`x` for an error), the pages (qpdf: the page objects it lists; mutool and
+pdfinfo: each page's media box; `-` for none, `x` for an error), and the warnings. crates/jpdf-syntax/tests/objstm_type.rs builds
 the same files; the `fnv` column (FNV-1a of the file) ties the two.
 
 Run from the repository root, with a scratch directory outside the git tree:
@@ -23,6 +25,7 @@ Run from the repository root, with a scratch directory outside the git tree:
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,6 +40,7 @@ TYPES = [
     "/Type /ObjSt",
     "/Type /ObjStmX",
     "/Type (ObjStm)",
+    "/Type <4F626A53746D>",
     "/Type /",
     "/Type /Obj#53tm",
     "/Type 1",
@@ -48,6 +52,8 @@ TYPES = [
     "/Type 8 0 R",
     "/Type 9 0 R",
     "/Type 5 0 R",
+    "/Type 6 0 R",
+    "/Type 1 0 R",
 ]
 
 DIRECT = [
@@ -57,7 +63,7 @@ DIRECT = [
     (8, b"null"),
 ]
 COMPRESSED = [
-    (3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources << >> >>"),
+    (3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 13 17] /Resources << >> >>"),
     (6, b"(in)"),
 ]
 
@@ -109,9 +115,10 @@ def run(cmd, cwd=None):
 
 
 def warnings(text, name):
-    """The engine's diagnostic lines, the file name taken out, joined by ` | `; `-` for none."""
-    lines = [line.replace(name, "F") for line in text.splitlines()
-             if line.strip() and line != "qpdf: operation succeeded with warnings"]
+    """The engine's diagnostic lines, the file name taken out, each once (the engine runs twice),
+    joined by ` | `; `-` for none."""
+    lines = list(dict.fromkeys(line.replace(name, "F") for line in text.splitlines()
+                               if line.strip() and line != "qpdf: operation succeeded with warnings"))
     return " | ".join(lines) if lines else "-"
 
 
@@ -120,8 +127,10 @@ def qpdf(path):
     cwd = os.path.dirname(path)
     rc, out, err = run(["qpdf", "--show-object=6", name], cwd=cwd)
     obj = " ".join(out.split()) if rc in (0, 3) and out.strip() else "x"
-    rc, out, err2 = run(["qpdf", "--show-npages", name], cwd=cwd)
-    pages = out.strip() if rc in (0, 3) else "x"
+    rc, out, err2 = run(["qpdf", "--show-pages", name], cwd=cwd)
+    refs = [m[1] for m in (re.fullmatch(r"page \d+: (\d+ \d+ R)", line)
+                           for line in out.splitlines()) if m]
+    pages = (";".join(refs) or "-") if rc in (0, 3) else "x"
     return obj, pages, warnings(err + err2, name)
 
 
@@ -135,18 +144,20 @@ def mutool(path):
     lines = [line for line in out.splitlines() if line not in ("6 0 obj", "endobj")]
     obj = " ".join(" ".join(lines).split()) if rc == 0 and lines else "x"
     rc, out, err2 = run([MUTOOL, "pages", name], cwd=cwd)
-    lines = out.splitlines()
-    shown = sum(1 for line, nxt in zip(lines, lines[1:] + [""])
-                if line.startswith("<page pagenum=") and not nxt.startswith("Failed to gather"))
-    pages = str(shown) if rc == 0 else "x"
+    boxes = [" ".join(m.groups()) for m in
+             (re.fullmatch(r'<MediaBox l="(\S+)" b="(\S+)" r="(\S+)" t="(\S+)" />', line)
+              for line in out.splitlines()) if m]
+    pages = (";".join(boxes) or "-") if rc == 0 else "x"
     return obj, pages, warnings(err + err2, name)
 
 
 def pdfinfo(path):
     name = os.path.basename(path)
-    rc, out, err = run(["pdfinfo", name], cwd=os.path.dirname(path))
-    pages = next((line.split()[1] for line in out.splitlines() if line.startswith("Pages:")), "x")
-    return (pages if rc == 0 else "x"), warnings(err, name)
+    rc, out, err = run(["pdfinfo", "-f", "1", "-l", "100", "-box", name], cwd=os.path.dirname(path))
+    boxes = [" ".join(m.groups()) for m in
+             (re.fullmatch(r"Page +\d+ MediaBox: +(\S+) +(\S+) +(\S+) +(\S+)", line)
+              for line in out.splitlines()) if m]
+    return ((";".join(boxes) or "-") if rc == 0 else "x"), warnings(err, name)
 
 
 def version(cmd):

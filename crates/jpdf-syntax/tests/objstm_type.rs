@@ -2,28 +2,33 @@
 //! against the committed engine table.
 //!
 //! `tests/engines/objstm_type.tsv` is the output of `tests/engines/objstm_type.py`: a
-//! cross-reference stream file whose object stream (5) holds the page (3) and the string `(in)`
-//! (6), with each `/Type` shape in place of `/Type /ObjStm` (absent, null, each other object
-//! type, names one edit away, the name written with a `#` escape, references to `/ObjStm`, to
-//! `null`, past `/Size` and to the object stream itself). For each, qpdf 12.4.2's and mutool
-//! 1.28.6's reading of object 6, their page counts and warnings, and pdfinfo 26.11.0's page
-//! count. This test builds the same files (the `fnv` column, FNV-1a of the file, ties them) and
-//! checks:
+//! cross-reference stream file whose object stream (5) holds the page (3, `/MediaBox [0 0 13
+//! 17]`) and the string `(in)` (6), with each `/Type` shape in place of `/Type /ObjStm` (absent,
+//! null, each other object type, names one edit away, the name written with a `#` escape,
+//! references to `/ObjStm`, to `null`, past `/Size`, to the object stream itself, to a compressed
+//! object in it and to the catalog). For each, qpdf 12.4.2's and mutool 1.28.6's reading of
+//! object 6, the page objects qpdf lists, the media box of each page mutool and pdfinfo 26.11.0
+//! show, and each engine's warnings. This test builds the same files (the `fnv` column, FNV-1a
+//! of the file, ties them) and checks:
 //! - the table has exactly this test's rows, in order, each tied to its file;
-//! - every engine reads object 6 as `(in)` and shows the one page on every row (qpdf warns that
-//!   the object stream "has wrong type" where `/Type`, resolved, is not `/ObjStm`), so every row
-//!   is agreed (ADR 0025 point 3);
-//! - jpdf (`XrefDocument::parse`, objects 3 and 6 resolved) reads every row as they do, with no
-//!   rebuild, and notes `ObjStmType` exactly where `/Type`, as `Dict::get` reads it (P22; a
+//! - jpdf (`XrefDocument::parse`) reads each row as the table says (ADR 0025 point 4): where qpdf
+//!   and mutool print object 6 alike and the three engines show one page, the same page object
+//!   with the same media box, jpdf resolves object 6 to that value and the page object to a
+//!   page with that box, with no rebuild; on any other row it refuses the file or one of those
+//!   objects;
+//! - jpdf notes `ObjStmType` (alone) exactly where `/Type`, as `Dict::get` reads it (P22; a
 //!   reference is not followed), is not the name `ObjStm`: on every row but `/Type /ObjStm` and
-//!   `/Type /Obj#53tm`.
+//!   `/Type /Obj#53tm`;
+//! - the measurement the spec states: all 22 rows are agreed, and qpdf's only warning is that
+//!   the object stream "has wrong type" where `/Type`, resolved, is not `/ObjStm` (with a loop
+//!   warning before it for `6 0 R`); mutool and pdfinfo print none.
 
-use jpdf_syntax::{Limits, ObjRef, Object, Tolerance, Tolerances, XrefDocument};
+use jpdf_syntax::{Limits, ObjRef, Object, Tolerance, XrefDocument};
 
 const TABLE: &str = include_str!("engines/objstm_type.tsv");
 
 /// The script's `TYPES`, in its order.
-const TYPES: [&str; 19] = [
+const TYPES: [&str; 22] = [
     "/Type /ObjStm",
     "-",
     "/Type null",
@@ -32,6 +37,7 @@ const TYPES: [&str; 19] = [
     "/Type /ObjSt",
     "/Type /ObjStmX",
     "/Type (ObjStm)",
+    "/Type <4F626A53746D>",
     "/Type /",
     "/Type /Obj#53tm",
     "/Type 1",
@@ -43,6 +49,8 @@ const TYPES: [&str; 19] = [
     "/Type 8 0 R",
     "/Type 9 0 R",
     "/Type 5 0 R",
+    "/Type 6 0 R",
+    "/Type 1 0 R",
 ];
 
 /// The rows whose `/Type` jpdf reads as the name `ObjStm`.
@@ -57,7 +65,7 @@ const DIRECT: [(u8, &str); 4] = [
 const COMPRESSED: [(u8, &str); 2] = [
     (
         3,
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources << >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 13 17] /Resources << >> >>",
     ),
     (6, "(in)"),
 ];
@@ -141,20 +149,59 @@ fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
 }
 
-/// jpdf's reading of a file: object 6, whether object 3 is the page, the tolerances and whether
-/// the file's own cross-reference was read (no rebuild); `None` when it doesn't open.
-fn jpdf(data: &[u8]) -> Option<(Object, bool, Tolerances, bool)> {
+/// A reading: object 6's string, the page object's number and the page's media box.
+type Reading = (Vec<u8>, u32, Vec<f64>);
+
+/// Numbers separated by spaces, as reals.
+fn numbers(text: &str) -> Option<Vec<f64>> {
+    text.split(' ').map(|n| n.parse().ok()).collect()
+}
+
+/// What the table says jpdf reads on a row: object 6's string (qpdf and mutool print it alike,
+/// as a literal string), the one page object qpdf lists and its media box (mutool's and
+/// pdfinfo's alike), when the three engines show exactly that one page; `None` on any other
+/// row.
+fn agreed(qpdf: &str, refs: &str, mutool: &str, boxes: &str, pdfinfo: &str) -> Option<Reading> {
+    if qpdf != mutool {
+        return None;
+    }
+    let six = qpdf
+        .strip_prefix('(')?
+        .strip_suffix(')')?
+        .as_bytes()
+        .to_vec();
+    let page: u32 = refs.strip_suffix(" 0 R")?.parse().ok()?;
+    let media = numbers(boxes)?;
+    (media.len() == 4 && numbers(pdfinfo)? == media).then_some((six, page, media))
+}
+
+/// jpdf's reading of a file, in [`agreed`]'s terms for the page object `page`, and the kinds it
+/// noted; `None` when the file doesn't open with its own cross-reference (no rebuild) or either
+/// object doesn't resolve to those shapes (object 6 a string, `page` a `/Type /Page` dictionary
+/// with a media box of numbers).
+fn jpdf(data: &[u8], page: u32) -> Option<(Reading, Vec<Tolerance>)> {
     let doc = XrefDocument::parse(data, &Limits::default()).ok()?;
-    let six = doc.resolve(obj(6)).ok()?;
-    let page = doc.resolve(obj(3)).ok()?;
-    let is_page = matches!(&*page, Object::Dict(d) if d.get(b"MediaBox").is_some());
+    let Object::String(six) = (*doc.resolve(obj(6)).ok()?).clone() else {
+        return None;
+    };
+    let resolved = doc.resolve(obj(page)).ok()?;
+    let dict = resolved.as_dict()?;
+    if dict.get(b"Type").and_then(Object::as_name) != Some(b"Page") {
+        return None;
+    }
+    let media = dict
+        .get(b"MediaBox")?
+        .as_array()?
+        .iter()
+        .map(|n| match n {
+            Object::Integer(i) => i.to_string().parse().ok(),
+            Object::Real(r) => Some(*r),
+            _ => None,
+        })
+        .collect::<Option<Vec<f64>>>()?;
     let recovery = doc.recovery();
-    Some((
-        (*six).clone(),
-        is_page,
-        recovery.tolerances(),
-        recovery.rebuild().is_none(),
-    ))
+    recovery.rebuild().is_none().then_some(())?;
+    Some(((six, page, media), recovery.tolerances().iter().collect()))
 }
 
 /// The table's rows, after its version line and header, as cells.
@@ -173,13 +220,13 @@ fn rows() -> Vec<Vec<&'static str>> {
     lines.map(|l| l.split('\t').collect()).collect()
 }
 
-/// Every row: tied to its file, read alike by the engines, and by jpdf as they read it, with
-/// `ObjStmType` exactly where `/Type` is not the name `ObjStm`.
+/// Every row: tied to its file, read by jpdf as the table says, with `ObjStmType` exactly where
+/// `/Type` is not the name `ObjStm`; then the measurement the spec states.
 #[test]
 fn jpdf_reads_every_object_stream_type_as_the_engines_do() {
     let rows = rows();
-    assert_eq!(rows.len(), TYPES.len(), "19 rows");
-    let typed = Tolerances::NONE.with(Tolerance::ObjStmType);
+    assert_eq!(rows.len(), TYPES.len(), "22 rows");
+    let mut agreed_rows = 0;
     for (row, type_text) in rows.iter().zip(TYPES) {
         let [
             t,
@@ -199,15 +246,38 @@ fn jpdf_reads_every_object_stream_type_as_the_engines_do() {
         assert_eq!(t, type_text);
         let data = build(type_text);
         assert_eq!(fnv, fnv1a64(&data), "{type_text}: the script's file");
-        // The engines agree: object 6 and the one page on every row.
+        let expected = agreed(qpdf, qpdf_pages, mutool, mutool_pages, pdfinfo_pages);
+        let kinds = if NAMED.contains(&type_text) {
+            vec![]
+        } else {
+            vec![Tolerance::ObjStmType]
+        };
+        match &expected {
+            Some(reading) => {
+                agreed_rows += 1;
+                let got = jpdf(&data, reading.1);
+                assert_eq!(got, Some((reading.clone(), kinds)), "{type_text}");
+            }
+            // A split row: jpdf refuses the file or one of the two objects.
+            None => assert_eq!(jpdf(&data, 3), None, "{type_text}"),
+        }
+        // The measurement as the spec states it.
         assert_eq!(
-            (qpdf, qpdf_pages, mutool, mutool_pages, pdfinfo_pages),
-            ("(in)", "1", "(in)", "1", "1"),
-            "{type_text}"
+            expected,
+            Some((b"in".to_vec(), 3, vec![0.0, 0.0, 13.0, 17.0])),
+            "{type_text}: agreed, with the page and its box"
         );
         assert_eq!((mutool_warn, pdfinfo_warn), ("-", "-"), "{type_text}");
-        // qpdf's only message is the wrong type, where `/Type`, resolved, is not `/ObjStm`.
         let resolved_named = NAMED.contains(&type_text) || type_text == "/Type 7 0 R";
+        // A reference to object 6, in the object stream, adds its loop warning first.
+        let loop_warn = "WARNING: F (offset 319): loop detected resolving object 6 0 | ";
+        let qpdf_warn = if type_text == "/Type 6 0 R" {
+            qpdf_warn
+                .strip_prefix(loop_warn)
+                .unwrap_or("no loop warning")
+        } else {
+            qpdf_warn
+        };
         let wrong = qpdf_warn.starts_with("WARNING: F (object 5 0, offset ")
             && qpdf_warn.ends_with("): supposed object stream 5 has wrong type")
             && !qpdf_warn.contains(" | ");
@@ -216,15 +286,6 @@ fn jpdf_reads_every_object_stream_type_as_the_engines_do() {
             (resolved_named, !resolved_named),
             "{type_text}: {qpdf_warn}"
         );
-        let kinds = if NAMED.contains(&type_text) {
-            Tolerances::NONE
-        } else {
-            typed
-        };
-        assert_eq!(
-            jpdf(&data),
-            Some((Object::String(b"in".to_vec()), true, kinds, true)),
-            "{type_text}"
-        );
     }
+    assert_eq!(agreed_rows, 22, "every row agreed");
 }
