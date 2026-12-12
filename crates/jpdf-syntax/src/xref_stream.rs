@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use crate::Limits;
+use crate::decode::{StreamDecoder, StreamKind};
 use crate::error::{SyntaxError, malformed};
 use crate::file_bytes::FileSlice;
 use crate::input::Input;
@@ -17,8 +18,8 @@ use crate::xref::Entry;
 /// The widest field `/W` may give, in bytes: a field is read into a `u64`.
 pub(crate) const MAX_FIELD_WIDTH: usize = 8;
 
-/// The error of a cross-reference stream with a `/Filter`, until #1024 decodes it through the
-/// filter pipeline.
+/// The error [`crate::NoDecoder`] gives a cross-reference stream with a `/Filter`: the reader's
+/// answer before the decoder seam (ADR 0049 point 3).
 pub(crate) const FILTERED: SyntaxError =
     SyntaxError::Unsupported("filtered cross-reference streams");
 
@@ -53,11 +54,18 @@ pub(crate) fn stream_dict(p: &mut Parser<'_, '_>) -> Result<Option<Dict>, Syntax
 /// stands after: the `stream` keyword, the body (§7.3.8; a `/Length` that is a reference is
 /// `Unsupported`, since §7.5.8.2 makes every value of this dictionary direct), then its entries,
 /// appended to `entries` in file order. Returns the offset just past `endstream`.
+///
+/// Data with a `/Filter` (not null, not an empty array) is read whole and decoded by `decoder`
+/// (ADR 0049 point 1) under `limits` and the document's decode budget, and its entries are read
+/// from the decoded bytes. The decoder's error is returned as it is (point 6): a `Malformed`
+/// one is the section's, a limit is final, and the caller of an `/XRefStm` read decides which
+/// it ignores. Its charges stay in the budget whatever the read's result.
 pub(crate) fn read_body_and_entries(
     p: &mut Parser<'_, '_>,
     offset: usize,
     dict: &Dict,
     limits: &Limits,
+    decoder: &dyn StreamDecoder,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
 ) -> Result<usize, SyntaxError> {
@@ -86,14 +94,49 @@ pub(crate) fn read_body_and_entries(
         ));
     }
     let end = p.lexer.pos();
-    match budget.get(dict, b"Filter") {
-        None => {}
-        Some(Object::Array(filters)) if filters.is_empty() => {}
-        Some(_) => return Err(FILTERED),
-    }
+    let filtered = match budget.get(dict, b"Filter") {
+        None => false,
+        Some(Object::Array(filters)) => !filters.is_empty(),
+        Some(_) => true,
+    };
     let data = p.lexer.input();
+    if !filtered {
+        let length_spans = matches!(budget.get(dict, b"Length"),
+            Some(Object::Integer(n)) if usize::try_from(*n).ok() == Some(body.len()));
+        let raw = Data {
+            bytes: data,
+            body,
+            length_spans,
+        };
+        read_entries(raw, dict, offset, limits, budget, entries, total_entries)?;
+        return Ok(end);
+    }
+    // A decoder that decodes nothing (`NoDecoder`) answers here, after the framing above and
+    // before the data is read whole.
+    if let Some(e) = decoder.refusal(StreamKind::XrefStream) {
+        return Err(e);
+    }
+    // Read whole before the decode starts, so a missing chunk is `NeedData` before any charge
+    // (ADR 0045, Requirements on future callers 2): a rerun charges no decode twice.
+    let raw = data
+        .read(body)?
+        .ok_or_else(|| malformed("cross-reference stream data too short", offset))?;
+    let decoded = decoder.decode(
+        StreamKind::XrefStream,
+        dict,
+        &raw,
+        offset,
+        limits,
+        budget.decode(),
+    )?;
+    drop(raw);
+    let decoded_data = Data {
+        bytes: Input::from(&decoded),
+        body: 0..decoded.len(),
+        length_spans: false,
+    };
     read_entries(
-        (data, body),
+        decoded_data,
         dict,
         offset,
         limits,
@@ -104,15 +147,28 @@ pub(crate) fn read_body_and_entries(
     Ok(end)
 }
 
-/// The entries of a cross-reference stream whose decoded data is `raw`, the bytes `body` of
-/// `data` (§7.5.8.2, §7.5.8.3), appended to `entries`. Each record is read alone, so no read
+/// The data a cross-reference stream's records are read from: the stream's body in the file,
+/// or its decoded bytes.
+pub(crate) struct Data<'a> {
+    /// The bytes that hold the data.
+    pub(crate) bytes: Input<'a>,
+    /// Where the data is in `bytes`.
+    pub(crate) body: Range<usize>,
+    /// Whether the data is the file's body whose `/Length` is an integer equal to its length:
+    /// the one shape whose bytes after the records are read as `XrefStreamDataLong` (#1025).
+    /// Never for decoded data, whose length no engine table measured.
+    pub(crate) length_spans: bool,
+}
+
+/// The entries of a cross-reference stream whose decoded data is `raw` (§7.5.8.2, §7.5.8.3),
+/// appended to `entries`. Each record is read alone, so no read
 /// copies more than one record (ADR 0045 point 8). A type 1 offset at or past the end of the file stays in use, as in a
 /// table (past `u32`, kept as `u32::MAX`; specs/core/rebuild.md item 1). Each `/Index`
 /// subsection's count is added to `total_entries` against `max_xref_entries` once its records
 /// are found in the data, before they are read. A repeated `/W`, `/Index` or `/Size` key read
 /// here is noted in `budget`.
 pub(crate) fn read_entries(
-    raw: (Input<'_>, Range<usize>),
+    raw: Data<'_>,
     dict: &Dict,
     offset: usize,
     limits: &Limits,
@@ -137,7 +193,11 @@ pub(crate) fn read_entries(
         Some(Object::Array(a)) if a.len() % 2 == 0 => a,
         Some(_) => return Err(bad_index()),
     };
-    let (data, body) = raw;
+    let Data {
+        bytes: data,
+        body,
+        length_spans,
+    } = raw;
     let mut cursor = body.start;
     // Whether there is a subsection and each lists an entry: with a `/Length` that spans the
     // data, the one shape whose bytes left over are not read (#1025).
@@ -154,9 +214,9 @@ pub(crate) fn read_entries(
             .ok_or_else(bad_index)?;
         every_counted &= count > 0;
         // The records must be in the data before their count is charged, so a count only ever
-        // stands for records the data holds (R3.1 of PR #1026), read or, after an entry that
-        // fails partway, left unread (S4.1): at most the data's length, `/W`'s second width
-        // being at least 1.
+        // stands for records the data holds (R3.1 of PR #1026), read or, after a subsection that
+        // fails partway (a bad entry or an object number past u32), left unread (S4.1, R5.1):
+        // at most the data's length, `/W`'s second width being at least 1.
         count
             .checked_mul(record)
             .and_then(|n| cursor.checked_add(n))
@@ -184,13 +244,11 @@ pub(crate) fn read_entries(
         // qpdf (with a warning) and mutool read the records `/Index` names and nothing after,
         // whatever the bytes are and however many; with a subsection of count 0 or none, qpdf
         // reconstructs and mutool reads the records, so it stays malformed (P14; #1025,
-        // crates/jpdf-cos/tests/engines/xref_stream_long.tsv). The table measured data that a
-        // `/Length` spans (step 2 of `stream::read_body`) alone; data that the `endstream`
-        // search found (`StreamLengthRecovered`: a `/Length` missing, not an integer, negative,
-        // past the end of the file or not followed by `endstream`) is unmeasured, so it stays
-        // malformed too, as before #1025.
-        let length_spans = matches!(budget.get(dict, b"Length"),
-            Some(Object::Integer(n)) if usize::try_from(*n).ok() == Some(body.len()));
+        // crates/jpdf-cos/tests/engines/xref_stream_long.tsv). The table measured unfiltered
+        // data that a `/Length` spans (step 2 of `stream::read_body`) alone; data that the
+        // `endstream` search found (`StreamLengthRecovered`: a `/Length` missing, not an
+        // integer, negative, past the end of the file or not followed by `endstream`) and
+        // decoded data (ADR 0049) are unmeasured, so they stay malformed too, as before #1025.
         if !every_counted || !length_spans {
             return Err(malformed("cross-reference stream data too long", offset));
         }

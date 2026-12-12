@@ -75,9 +75,9 @@ fn run(
         entries.push(("DecodeParms", Object::Array(vec![Object::Dict(p); n])));
     }
     let d = dict(entries);
-    let mut budget = DecodeBudget::new(limits);
+    let budget = DecodeBudget::new(limits);
     let out = chain(&d).and_then(|c| {
-        crate::decode(&c, input, limits, &mut budget, inflate).map(|o| o.data.into_owned())
+        crate::decode(&c, input, limits, &budget, inflate).map(|o| o.data.into_owned())
     });
     (out, budget.remaining())
 }
@@ -321,9 +321,9 @@ fn an_image_filter_after_flate_is_left_in_rest() -> Result<(), FilterError> {
     let d = dict(vec![("Filter", names("FlateDecode DCTDecode"))]);
     let c = chain(&d)?;
     let l = limits(100, 1000);
-    let mut budget = DecodeBudget::new(&l);
+    let budget = DecodeBudget::new(&l);
     let fake = Fake::complete(b"jpeg");
-    let out = crate::decode(&c, b"z", &l, &mut budget, &fake)?;
+    let out = crate::decode(&c, b"z", &l, &budget, &fake)?;
     assert_eq!(&*out.data, b"jpeg");
     assert_eq!(out.rest, c.tail_from(1));
     assert_eq!(
@@ -332,7 +332,7 @@ fn an_image_filter_after_flate_is_left_in_rest() -> Result<(), FilterError> {
     );
     // FlateDecode by its name alone, with no array.
     let d = dict(vec![("Filter", name("FlateDecode"))]);
-    let out = crate::decode(&chain(&d)?, b"z", &l, &mut budget, &fake)?;
+    let out = crate::decode(&chain(&d)?, b"z", &l, &budget, &fake)?;
     assert_eq!((&*out.data, out.rest), (&b"jpeg"[..], Chain::empty()));
     Ok(())
 }
@@ -381,9 +381,9 @@ fn the_cancel_signal_is_checked_before_every_stage() -> Result<(), FilterError> 
             checks: std::sync::atomic::AtomicUsize::new(0),
         });
         let cancel = jpdf_syntax::Cancel::new(Arc::clone(&signal) as Arc<_>);
-        let mut budget = DecodeBudget::with_cancel(&l, cancel);
+        let budget = DecodeBudget::with_cancel(&l, cancel);
         let fake = Fake::complete(b"abc");
-        let out = crate::decode(&c, b"7a6c6962>", &l, &mut budget, &fake);
+        let out = crate::decode(&c, b"7a6c6962>", &l, &budget, &fake);
         if k == 4 {
             assert_eq!(out.map(|o| o.data.into_owned()), Ok(b"abc".to_vec()));
         } else {

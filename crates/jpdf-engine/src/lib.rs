@@ -328,7 +328,13 @@ fn open_store(
     // supply-loop.md item 3; task 10, #1160, counts the undo log in P8).
     // The reader checks `cancel` at every budget checkpoint of the read, both walks and the
     // scan (the used-entry rebuild keeps the budget and its signal).
-    let xref = XrefDocument::parse_keeping(bytes, limits, cancel)?;
+    // No decoder yet: a filtered cross-reference stream is `Unsupported`, as before the seam,
+    // until ADR 0049 task 3 builds the backend and attaches jpdf-filters' decoder here.
+    // Boxed through jpdf-mem (P8; specs/tooling/mem-lint.md): `NoDecoder` is zero-sized, so the
+    // charge is 0 bytes, but a refusal is `LimitExceeded("memory")` like every other charge.
+    let decoder = jpdf_mem::try_box(jpdf_syntax::NoDecoder)
+        .map_err(|_| Stop::Failed(EngineError::LimitExceeded("memory")))?;
+    let xref = XrefDocument::parse_keeping(bytes, limits, cancel, decoder)?;
     let (xref, walk) = walk(xref, limits)?;
     // ADR 0021 point 2's second trigger (specs/core/rebuild.md item 1): an entry the walk
     // used didn't hold its object. Once the walk has ended `Ok` or `Malformed` (a limit or

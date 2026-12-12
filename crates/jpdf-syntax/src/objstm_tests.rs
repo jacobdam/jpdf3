@@ -129,7 +129,7 @@ fn usual() -> Vec<u8> {
 }
 
 fn parse(data: &[u8]) -> XrefDocument {
-    XrefDocument::parse(data, &Limits::default()).expect("opens")
+    XrefDocument::parse(data, &Limits::default(), crate::nd()).expect("opens")
 }
 
 /// Object `num` of the file `data`.
@@ -412,7 +412,7 @@ fn the_table_is_cached_within_the_retained_limit() {
             max_retained_bytes_per_document: limit,
             ..Limits::default()
         };
-        let doc = XrefDocument::parse(&data, &l).expect("opens");
+        let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
         doc.resolve(obj(1)).unwrap();
         assert_eq!(*doc.resolve(obj(4)).unwrap(), string("four"));
         (doc.objstm_cost(1).is_some(), doc.retained_bytes())
@@ -432,7 +432,7 @@ fn the_table_is_cached_within_the_retained_limit() {
         max_retained_bytes_per_document: before,
         ..Limits::default()
     };
-    let doc = XrefDocument::parse(&data, &l).expect("opens");
+    let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
     doc.resolve(obj(1)).unwrap();
     doc.resolve(obj(4)).unwrap();
     let lexed = doc.lexed();
@@ -468,20 +468,22 @@ impl Decryptor for Plain {
 }
 
 /// In an encrypted document the object stream's data is encrypted (§7.6.2): a compressed
-/// object is `Unsupported` until the decoding step of #1024, with or without a handler.
+/// object is `Unsupported` until #581 decrypts it before the decode (ADR 0049 point 5), with or
+/// without a handler.
 #[test]
 fn an_encrypted_documents_compressed_objects_are_unsupported() {
     let (dict, data) = objstm(&USUAL);
     let trailer = "/Encrypt << /Filter /Standard >> /ID [<00> <11>]";
     let data = file_with(&dict, &data, "null", &[(4, 1, 0)], trailer);
-    let Ok(Opened::Encrypted(locked)) = XrefDocument::open(&data, &Limits::default()) else {
+    let Ok(Opened::Encrypted(locked)) = XrefDocument::open(&data, &Limits::default(), crate::nd())
+    else {
         panic!("an encrypted document")
     };
     let doc = locked.attach(Box::new(Plain));
     assert_eq!(doc.resolve(obj(4)), Err(ENCRYPTED));
     assert!(matches!(*doc.resolve(obj(1)).unwrap(), Object::Stream(_)));
     let plain = file(&dict, b"", "null", &[]);
-    assert!(XrefDocument::parse(&plain, &Limits::default()).is_ok());
+    assert!(XrefDocument::parse(&plain, &Limits::default(), crate::nd()).is_ok());
 }
 
 /// The table read and the object's parse are inside the lexing budget, checked before every
@@ -531,7 +533,7 @@ fn the_compressed_resolve_is_inside_the_document_limits() {
                 lex_budget_slack: slack,
                 ..Limits::default()
             };
-            let doc = XrefDocument::parse(&data, &l).expect("opens");
+            let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
             doc.resolve(obj(4)).map(|v| (*v).clone())
         };
         assert_eq!(run(n), want, "{case} at {n}");
@@ -548,7 +550,8 @@ fn the_compressed_resolve_is_inside_the_document_limits() {
             max_objects_per_job: max,
             ..Limits::default()
         };
-        XrefDocument::parse(&data, &l).map(|doc| doc.resolve(obj(1)).and(doc.resolve(obj(4))))
+        XrefDocument::parse(&data, &l, crate::nd())
+            .map(|doc| doc.resolve(obj(1)).and(doc.resolve(obj(4))))
     };
     let objects = (1..1000)
         .find(|m| matches!(count(*m), Ok(Ok(_))))
@@ -562,7 +565,7 @@ fn the_compressed_resolve_is_inside_the_document_limits() {
         max_objects_per_job: objects.saturating_sub(1),
         ..Limits::default()
     };
-    let doc = XrefDocument::parse(&data, &l).expect("opens");
+    let doc = XrefDocument::parse(&data, &l, crate::nd()).expect("opens");
     assert!(doc.resolve(obj(1)).is_ok());
 }
 

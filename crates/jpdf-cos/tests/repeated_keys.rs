@@ -261,7 +261,7 @@ fn fnv1a64(data: &[u8]) -> String {
 /// jpdf's open: `XrefDocument::parse`, then the page walk; the page count and the report.
 fn open(data: &[u8]) -> Result<(usize, Recovery), jpdf_cos::CosError> {
     let limits = Limits::default();
-    XrefDocument::parse(data, &limits)
+    XrefDocument::parse(data, &limits, Box::new(jpdf_syntax::NoDecoder))
         .map_err(jpdf_cos::CosError::from)
         .and_then(|doc| {
             let (pages, walked) = jpdf_cos::flat_page_tree(&doc, &limits)?;
@@ -572,7 +572,8 @@ fn the_xref_stream_type_decides_whether_the_stream_is_used() {
         let [shape, fnv, q, m] = <[&str; 4]>::try_from(f).unwrap_or_default();
         let data = xref_variant(build("xrefstm.Type", shape));
         assert_eq!(fnv, fnv1a64(&data), "{shape}");
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let doc = XrefDocument::parse(&data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
+            .expect("opens");
         let nine = doc.resolve(jpdf_syntax::ObjRef {
             num: 9,
             generation: 0,

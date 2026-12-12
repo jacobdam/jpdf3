@@ -82,8 +82,8 @@ pub(crate) fn run(
     limits: &Limits,
 ) -> Result<(Vec<u8>, u64), FilterError> {
     let d = dict(vec![("Filter", name(filter))]);
-    let mut budget = DecodeBudget::new(limits);
-    let out = crate::decode(&chain(&d)?, input, limits, &mut budget, &NoFlate)?;
+    let budget = DecodeBudget::new(limits);
+    let out = crate::decode(&chain(&d)?, input, limits, &budget, &NoFlate)?;
     Ok((out.data.into_owned(), budget.remaining()))
 }
 
@@ -380,7 +380,7 @@ fn ascii_hex() {
 fn noted(filter: &str, input: &[u8]) -> Result<Vec<Tolerance>, FilterError> {
     let d = dict(vec![("Filter", name(filter))]);
     let l = Limits::default();
-    let out = crate::decode(&chain(&d)?, input, &l, &mut DecodeBudget::new(&l), &NoFlate)?;
+    let out = crate::decode(&chain(&d)?, input, &l, &DecodeBudget::new(&l), &NoFlate)?;
     Ok(out.tolerances.iter().collect())
 }
 
@@ -413,7 +413,7 @@ fn a_missing_hex_eod_is_read_where_the_engines_agree() {
     let d = dict(vec![("Filter", names("ASCIIHexDecode DCTDecode"))]);
     let l = Limits::default();
     let out = chain(&d).and_then(|c| {
-        crate::decode(&c, b"41", &l, &mut DecodeBudget::new(&l), &NoFlate)
+        crate::decode(&c, b"41", &l, &DecodeBudget::new(&l), &NoFlate)
             .map(|o| (o.data.into_owned(), o.tolerances, o.rest.stages().len()))
     });
     assert_eq!(
@@ -525,8 +525,8 @@ fn run_length() {
 #[test]
 fn an_empty_chain_borrows_the_raw_bytes_and_charges_nothing() {
     let l = Limits::default();
-    let mut budget = DecodeBudget::new(&l);
-    let out = crate::decode(&Chain::empty(), b"raw", &l, &mut budget, &NoFlate);
+    let budget = DecodeBudget::new(&l);
+    let out = crate::decode(&Chain::empty(), b"raw", &l, &budget, &NoFlate);
     assert_eq!(
         out,
         Ok(Decoded {
@@ -550,16 +550,16 @@ fn stages_run_in_order_and_each_output_is_charged() -> Result<(), FilterError> {
     // RunLength data, hex-encoded: the hex stage gives 5 bytes, the run-length stage 3.
     let d = dict(vec![("Filter", names("ASCIIHexDecode RunLengthDecode"))]);
     let l = limits(100, 1000);
-    let mut budget = DecodeBudget::new(&l);
-    let out = crate::decode(&chain(&d)?, b"02616263 80>", &l, &mut budget, &NoFlate)?;
+    let budget = DecodeBudget::new(&l);
+    let out = crate::decode(&chain(&d)?, b"02616263 80>", &l, &budget, &NoFlate)?;
     assert_eq!(&*out.data, b"abc");
     assert_eq!(out.data.len(), out.data.into_owned().capacity());
     assert_eq!(out.rest, Chain::empty());
     assert_eq!(budget.remaining(), 1000 - 8);
     // The reverse order reads the hex digits as run-length data.
     let d = dict(vec![("Filter", names("RunLengthDecode ASCIIHexDecode"))]);
-    let mut budget = DecodeBudget::new(&l);
-    let out = crate::decode(&chain(&d)?, b"\x0261>\x80", &l, &mut budget, &NoFlate)?;
+    let budget = DecodeBudget::new(&l);
+    let out = crate::decode(&chain(&d)?, b"\x0261>\x80", &l, &budget, &NoFlate)?;
     assert_eq!(&*out.data, b"a");
     assert_eq!(budget.remaining(), 1000 - 4);
     Ok(())
@@ -574,8 +574,8 @@ fn the_first_image_filter_stops_the_pipeline() -> Result<(), FilterError> {
         ("DecodeParms", p),
     ]);
     let c = chain(&d)?;
-    let mut budget = DecodeBudget::new(&l);
-    let out = crate::decode(&c, b"4142>", &l, &mut budget, &NoFlate)?;
+    let budget = DecodeBudget::new(&l);
+    let out = crate::decode(&c, b"4142>", &l, &budget, &NoFlate)?;
     assert_eq!(&*out.data, b"AB");
     let rest: Vec<(Filter, Option<&Dict>)> = out
         .rest
@@ -591,7 +591,7 @@ fn the_first_image_filter_stops_the_pipeline() -> Result<(), FilterError> {
     for image in "CCITTFaxDecode JBIG2Decode DCTDecode JPXDecode".split_whitespace() {
         let d = dict(vec![("Filter", names(&format!("{image} LZWDecode")))]);
         let c = chain(&d)?;
-        let out = crate::decode(&c, b"raw", &l, &mut budget, &NoFlate)?;
+        let out = crate::decode(&c, b"raw", &l, &budget, &NoFlate)?;
         assert!(matches!(out.data, Cow::Borrowed(_)), "{image}");
         assert_eq!(&*out.data, b"raw", "{image}");
         assert_eq!(out.rest, c, "{image}");
@@ -655,9 +655,9 @@ fn a_later_stage_has_the_per_stream_cap_too() {
     let input = b"81788178 80>";
     let go = |cap: usize| {
         let l = limits(cap, 1 << 30);
-        let mut budget = DecodeBudget::new(&l);
+        let budget = DecodeBudget::new(&l);
         chain(&d).and_then(|c| {
-            crate::decode(&c, input, &l, &mut budget, &NoFlate).map(|o| o.data.into_owned())
+            crate::decode(&c, input, &l, &budget, &NoFlate).map(|o| o.data.into_owned())
         })
     };
     assert_eq!(go(256), Ok(vec![b'x'; 256]));
@@ -686,10 +686,10 @@ fn the_count_stops_at_the_cap_before_reading_further() {
 #[test]
 fn the_document_budget_spans_stages_and_calls() -> Result<(), FilterError> {
     let l = limits(100, 9);
-    let mut budget = DecodeBudget::new(&l);
+    let budget = DecodeBudget::new(&l);
     // A first call takes 2 bytes.
     let h = dict(vec![("Filter", name("ASCIIHexDecode"))]);
-    let out = crate::decode(&chain(&h)?, b"4142>", &l, &mut budget, &NoFlate)?;
+    let out = crate::decode(&chain(&h)?, b"4142>", &l, &budget, &NoFlate)?;
     assert_eq!(&*out.data, b"AB");
     assert_eq!(budget.remaining(), 7);
     // A later call gets only what is left: stage 1 gives 5 bytes (2 left), stage 2 needs 3 and
@@ -697,17 +697,17 @@ fn the_document_budget_spans_stages_and_calls() -> Result<(), FilterError> {
     let d = dict(vec![("Filter", names("ASCIIHexDecode RunLengthDecode"))]);
     let c = chain(&d)?;
     assert_eq!(
-        crate::decode(&c, b"0261626380>", &l, &mut budget, &NoFlate),
+        crate::decode(&c, b"0261626380>", &l, &budget, &NoFlate),
         Err(FilterError::LimitExceeded("decoded bytes per job"))
     );
     assert_eq!(budget.remaining(), 0);
     assert_eq!(
-        crate::decode(&chain(&h)?, b"41>", &l, &mut budget, &NoFlate),
+        crate::decode(&chain(&h)?, b"41>", &l, &budget, &NoFlate),
         Err(FilterError::LimitExceeded("decoded bytes per job"))
     );
     // An empty output still decodes with nothing left.
     assert_eq!(
-        crate::decode(&chain(&h)?, b">", &l, &mut budget, &NoFlate)?
+        crate::decode(&chain(&h)?, b">", &l, &budget, &NoFlate)?
             .data
             .len(),
         0
@@ -718,10 +718,10 @@ fn the_document_budget_spans_stages_and_calls() -> Result<(), FilterError> {
 #[test]
 fn a_malformed_stage_keeps_the_charges_before_it() -> Result<(), FilterError> {
     let l = limits(100, 100);
-    let mut budget = DecodeBudget::new(&l);
+    let budget = DecodeBudget::new(&l);
     let d = dict(vec![("Filter", names("ASCIIHexDecode RunLengthDecode"))]);
     assert_eq!(
-        crate::decode(&chain(&d)?, b"026162>", &l, &mut budget, &NoFlate),
+        crate::decode(&chain(&d)?, b"026162>", &l, &budget, &NoFlate),
         Err(malformed("RunLengthDecode: literal run cut short", 0))
     );
     assert_eq!(budget.remaining(), 97);
@@ -748,9 +748,9 @@ fn a_failed_counting_pass_is_charged_its_work() -> Result<(), FilterError> {
     ];
     for (per_stream, per_document, want, left) in cases {
         let l = limits(per_stream, per_document);
-        let mut budget = DecodeBudget::new(&l);
+        let budget = DecodeBudget::new(&l);
         let d = dict(vec![("Filter", name("RunLengthDecode"))]);
-        let out = crate::decode(&chain(&d)?, run128, &l, &mut budget, &NoFlate);
+        let out = crate::decode(&chain(&d)?, run128, &l, &budget, &NoFlate);
         assert_eq!(out, Err(want.clone()), "{l:?}");
         assert_eq!(budget.remaining(), left, "{l:?}");
     }
@@ -796,9 +796,9 @@ fn a_failed_counting_pass_is_charged_its_work() -> Result<(), FilterError> {
     ];
     for (f, input, want, charged) in rows {
         let l = limits(100, 1000);
-        let mut budget = DecodeBudget::new(&l);
+        let budget = DecodeBudget::new(&l);
         let d = dict(vec![("Filter", name(f))]);
-        let out = crate::decode(&chain(&d)?, input, &l, &mut budget, &NoFlate);
+        let out = crate::decode(&chain(&d)?, input, &l, &budget, &NoFlate);
         assert_eq!(out, Err(want), "{f}");
         assert_eq!(budget.remaining(), 1000 - charged, "{f}");
     }
@@ -829,8 +829,8 @@ fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
     // Over the cap: refused before any allocation (the gauge refuses every one), charged its
     // cap of 1 (#1009).
     let tight = limits(1, 100);
-    let mut budget = DecodeBudget::new(&tight);
-    let out = chain(&d).and_then(|c| crate::decode(&c, b"4142>", &tight, &mut budget, &NoFlate));
+    let budget = DecodeBudget::new(&tight);
+    let out = chain(&d).and_then(|c| crate::decode(&c, b"4142>", &tight, &budget, &NoFlate));
     assert_eq!(
         out,
         Err(FilterError::LimitExceeded("decoded bytes per stream"))
@@ -842,9 +842,9 @@ fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
         "no allocation attempted over the cap"
     );
     let l = limits(100, 100);
-    let mut budget = DecodeBudget::new(&l);
+    let budget = DecodeBudget::new(&l);
     let out =
-        chain(&d).and_then(|c| crate::decode(&c, b"4142>", &l, &mut budget, &NoFlate).map(|_| ()));
+        chain(&d).and_then(|c| crate::decode(&c, b"4142>", &l, &budget, &NoFlate).map(|_| ()));
     assert_eq!(out, Err(FilterError::LimitExceeded("memory")));
     assert!(
         FULL.0.load(SeqCst) > 0,
@@ -852,7 +852,7 @@ fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
     );
     assert_eq!(budget.remaining(), 98);
     // No stage, no allocation: the raw bytes still pass.
-    let empty = crate::decode(&Chain::empty(), b"x", &l, &mut budget, &NoFlate);
+    let empty = crate::decode(&Chain::empty(), b"x", &l, &budget, &NoFlate);
     assert!(matches!(
         empty,
         Ok(Decoded {
@@ -862,7 +862,7 @@ fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
     ));
     // An empty output allocates nothing either.
     let out =
-        chain(&d).and_then(|c| crate::decode(&c, b">", &l, &mut budget, &NoFlate).map(|o| o.data));
+        chain(&d).and_then(|c| crate::decode(&c, b">", &l, &budget, &NoFlate).map(|o| o.data));
     assert_eq!(out.map(|d| d.len()), Ok(0));
 }
 

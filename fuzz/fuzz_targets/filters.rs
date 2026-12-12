@@ -164,8 +164,8 @@ fn run(filters: &[&str], parms: Option<&Dict>, input: &[u8], cap: usize) -> Deco
         max_decoded_bytes_per_stream: cap,
         ..Limits::default()
     };
-    let mut budget = DecodeBudget::new(&limits);
-    let out = decode(&chain(&dict)?, input, &limits, &mut budget, &MinizFlate)?;
+    let budget = DecodeBudget::new(&limits);
+    let out = decode(&chain(&dict)?, input, &limits, &budget, &MinizFlate)?;
     assert!(out.rest.stages().is_empty(), "no image filter here");
     let data = out.data.into_owned();
     assert!(data.capacity() <= cap, "output over the cap");
@@ -187,12 +187,12 @@ fn flate_job(input: &[u8], job: usize) -> Decoded {
         max_decoded_bytes_per_job: u64::try_from(job).expect("a usize fits a u64"),
         ..Limits::default()
     };
-    let mut budget = DecodeBudget::new(&limits);
+    let budget = DecodeBudget::new(&limits);
     let dict = Dict(vec![(
         b"Filter".to_vec(),
         Object::Name(FLATE.as_bytes().to_vec()),
     )]);
-    let out = decode(&chain(&dict)?, input, &limits, &mut budget, &MinizFlate);
+    let out = decode(&chain(&dict)?, input, &limits, &budget, &MinizFlate);
     let left = budget.remaining();
     let charged = limits.max_decoded_bytes_per_job.saturating_sub(left);
     match out {

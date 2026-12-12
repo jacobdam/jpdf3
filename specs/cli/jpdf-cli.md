@@ -137,7 +137,8 @@ item 4).
 - **`startxref` (or `/Prev`) not at `xref`.** An indirect object `N G obj << … /Type /XRef … >>`
   at that offset is a cross-reference stream (§7.5.8), read as specs/core/xref.md says (#575):
   one with a `/Filter` is `not implemented: filtered cross-reference streams` (exit 3) until
-  its data is decoded (#1024), and a malformed one is exit 2. Anything else there (an integer
+  the engine attaches a decoder (ADR 0049 task 3; #1024 added the seam), and a malformed one
+  is exit 2. Anything else there (an integer
   that starts no object, another object, bytes that fail to lex or parse at or after that
   offset, other bytes) is malformed: `expected 'xref'` at that offset, which starts the rebuild
   (above; exit 2 with that error when it finds no root). A limit hit
@@ -177,8 +178,9 @@ item 4).
 - **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). The stream's
   entries come after the table's and before `/Prev`'s, so a table entry wins (#575;
   specs/core/xref.md, Hybrid files). An `/XRefStm` that isn't a readable unfiltered stream is
-  ignored, and the table is read alone, as before #575; until #1024 decodes filtered streams,
-  that is most hybrid files, whose objects listed only in the stream resolve to null.
+  ignored, and the table is read alone, as before #575; until ADR 0049 task 3 decodes filtered
+  streams on the engine's path, that is most hybrid files, whose objects listed only in the
+  stream resolve to null.
 
 `--password` is accepted and ignored for unencrypted files.
 

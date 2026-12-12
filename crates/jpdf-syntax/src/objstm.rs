@@ -1,6 +1,7 @@
 //! Object streams (ISO 32000-2 §7.5.7): the offset table of an object stream and the bytes of
 //! each compressed object in it. Part 1 of #576 reads unfiltered object streams; #1037 decodes
-//! the filtered ones with the decoder #1024 brings. Spec: specs/core/xref.md, Object streams.
+//! the filtered ones through the decoder seam (ADR 0049 task 4, `crate::StreamDecoder`). Spec:
+//! specs/core/xref.md, Object streams.
 
 use std::ops::Range;
 

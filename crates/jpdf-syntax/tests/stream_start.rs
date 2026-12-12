@@ -64,7 +64,7 @@ fn file(lead: usize, seq: &[u8], term: u8) -> (Vec<u8>, usize) {
 /// Where the reader starts the data (`None`: the object is not a stream), and whether the
 /// resolve reported `Tolerance::StreamDataStart`.
 fn read(data: &[u8]) -> Result<(Option<usize>, bool), SyntaxError> {
-    let doc = XrefDocument::parse(data, &Limits::default())?;
+    let doc = XrefDocument::parse(data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))?;
     let object: Arc<Object> = doc.resolve(ObjRef {
         num: 3,
         generation: 0,

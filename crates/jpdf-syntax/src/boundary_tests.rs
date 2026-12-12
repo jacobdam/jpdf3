@@ -289,7 +289,7 @@ fn xref_document_lex_budget_is_exact() {
         num: 1,
         generation: 0,
     };
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc = XrefDocument::parse(&f, &Limits::default(), crate::nd()).expect("parses");
     let parsed = doc.read_state().0;
     let value = doc.resolve(r).expect("resolves");
     let total = doc.read_state().0;
@@ -303,14 +303,15 @@ fn xref_document_lex_budget_is_exact() {
         ..Limits::default()
     };
     let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
-    assert!(XrefDocument::parse(&f, &limits(parsed)).is_ok());
+    assert!(XrefDocument::parse(&f, &limits(parsed), crate::nd()).is_ok());
     assert_eq!(
-        XrefDocument::parse(&f, &limits(parsed.saturating_sub(1))).map(|_| ()),
+        XrefDocument::parse(&f, &limits(parsed.saturating_sub(1)), crate::nd()).map(|_| ()),
         spent
     );
-    let at = XrefDocument::parse(&f, &limits(total)).expect("parses at the budget");
+    let at = XrefDocument::parse(&f, &limits(total), crate::nd()).expect("parses at the budget");
     assert_eq!(at.resolve(r), Ok(value));
-    let under = XrefDocument::parse(&f, &limits(total.saturating_sub(1))).expect("parses");
+    let under =
+        XrefDocument::parse(&f, &limits(total.saturating_sub(1)), crate::nd()).expect("parses");
     assert_eq!(under.resolve(r).map(|_| ()), spent);
 }
 
@@ -375,7 +376,7 @@ fn r(num: u32, generation: u16) -> ObjRef {
 fn resolve_checks_both_header_numbers() {
     let header = |body: &[u8]| {
         let data = xref_file(b"%PDF-1.7\n", &[body], &[0]);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
         doc.resolve(r(1, 0)).map(|o| (*o).clone())
     };
     assert_eq!(header(b"1 0 obj 7 endobj"), Ok(Object::Integer(7)));
@@ -392,7 +393,7 @@ fn resolve_checks_both_header_numbers() {
 #[test]
 fn resolve_with_another_generation_is_null() {
     let data = xref_file(b"%PDF-1.7\n", &[b"1 3 obj 7 endobj"], &[3]);
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
     let before = doc.read_state();
     assert_eq!(doc.resolve(r(1, 0)).map(|o| (*o).clone()), Ok(Object::Null));
     assert_eq!(doc.read_state(), before);
@@ -411,7 +412,7 @@ fn resolve_with_another_generation_is_null() {
 fn adjacent_objects_do_not_overlap() {
     let data = xref_file(b"%PDF-1.7\n", &[b"1 0 obj<<>>", b"2 0 obj<<>>"], &[0, 0]);
     for order in [[1, 2], [2, 1]] {
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
         for num in order {
             let o = doc.resolve(r(num, 0)).map(|o| (*o).clone());
             assert_eq!(
@@ -430,13 +431,13 @@ fn objects_overlapping_by_one_byte_are_rejected() {
     let data = xref_file(b"%PDF-1.7\n", &[b"1 0 obj /A", b"2 0 obj<<>>"], &[0, 0]);
     let (first, second) = (9, 19);
     let resolve = |doc: &XrefDocument, num| doc.resolve(r(num, 0)).map(|o| (*o).clone());
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
     assert_eq!(resolve(&doc, 1), Ok(Object::Name(b"A2".to_vec())));
     assert_eq!(
         resolve(&doc, 2),
         Err(err("indirect objects overlap", second))
     );
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    let doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("parses");
     assert_eq!(resolve(&doc, 2), Ok(Object::Dict(crate::Dict::default())));
     assert_eq!(
         resolve(&doc, 1),
@@ -456,7 +457,7 @@ fn xref_entry_limit_is_exact_on_a_complete_file() {
             max_xref_entries,
             ..Limits::default()
         };
-        XrefDocument::parse(&data, &limits).map(|_| ())
+        XrefDocument::parse(&data, &limits, crate::nd()).map(|_| ())
     };
     assert_eq!(at(2), Ok(()));
     assert_eq!(
@@ -476,7 +477,7 @@ fn startxref_window_is_exact() {
         data.resize(keyword_at.saturating_add(distance), b'x');
         (
             data.len(),
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
         )
     };
     assert_eq!(at_distance(64 * 1024).1, Ok(()));
@@ -532,7 +533,7 @@ fn xref_file_size_limit_is_exact() {
             max_file_size,
             ..Limits::default()
         };
-        XrefDocument::parse(&data, &limits).map(|_| ())
+        XrefDocument::parse(&data, &limits, crate::nd()).map(|_| ())
     };
     assert_eq!(at(data.len()), Ok(()));
     assert_eq!(
@@ -553,7 +554,7 @@ fn startxref_offset_at_the_file_length_is_invalid() {
         data.resize(80, b' ');
         (
             keyword_at,
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            XrefDocument::parse(&data, &Limits::default(), crate::nd()).map(|_| ()),
         )
     };
     let (keyword_at, at_len) = with_offset(80);
@@ -569,7 +570,7 @@ fn startxref_offset_at_the_file_length_is_invalid() {
 fn negative_xref_offset_is_an_invalid_entry() {
     let data = b"xref\n0 1\n-000000001 00000 n\r\ntrailer\n<< /Size 1 >>\nstartxref\n0\n%%EOF";
     assert_eq!(
-        XrefDocument::parse(data, &Limits::default()).map(|_| ()),
+        XrefDocument::parse(data, &Limits::default(), crate::nd()).map(|_| ()),
         Err(err("invalid xref entry", 8))
     );
 }
@@ -580,12 +581,12 @@ fn negative_xref_offset_is_an_invalid_entry() {
 fn subsection_ending_at_the_largest_object_number_parses() {
     let data =
         b"xref\n4294967295 1\n0000000000 00000 f\r\ntrailer\n<< /Size 1 >>\nstartxref\n0\n%%EOF";
-    let doc = XrefDocument::parse(data, &Limits::default()).map(|_| ());
+    let doc = XrefDocument::parse(data, &Limits::default(), crate::nd()).map(|_| ());
     assert_eq!(doc, Ok(()));
     // Two entries from there do overflow it, after the first entry (read from byte 17).
     let two = b"xref\n4294967295 2\n0000000000 00000 f\r\n0000000000 00000 f\r\ntrailer\n<< >>\nstartxref\n0\n%%EOF";
     assert_eq!(
-        XrefDocument::parse(two, &Limits::default()).map(|_| ()),
+        XrefDocument::parse(two, &Limits::default(), crate::nd()).map(|_| ()),
         Err(err("object number out of range", 17))
     );
 }
@@ -656,7 +657,7 @@ fn long_generation_token_in_every_position() {
         f.extend(
             format!("trailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
         );
-        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let doc = XrefDocument::parse(&f, &Limits::default(), crate::nd()).expect("parses");
         let got = doc.resolve(ObjRef {
             num: 1,
             generation: 0,
@@ -679,7 +680,7 @@ fn resolves_that_lex_nothing_answer_after_a_budget_error() {
     f.extend(format!("{two:010} 00000 n\r\ntrailer\n<< /Size 3 /Root 1 0 R >>\n").as_bytes());
     f.extend(format!("startxref\n{xref_at}\n%%EOF\n").as_bytes());
     let r = |num, generation| ObjRef { num, generation };
-    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let doc = XrefDocument::parse(&f, &Limits::default(), crate::nd()).expect("parses");
     let first = doc.resolve(r(1, 0)).expect("resolves");
     assert!(doc.resolve(r(2, 0)).is_ok());
     let all = doc.read_state().0;
@@ -688,7 +689,7 @@ fn resolves_that_lex_nothing_answer_after_a_budget_error() {
         lex_budget_slack: all.saturating_sub(1),
         ..Limits::default()
     };
-    let doc = XrefDocument::parse(&f, &limits).expect("parses");
+    let doc = XrefDocument::parse(&f, &limits, crate::nd()).expect("parses");
     assert_eq!(doc.resolve(r(1, 0)), Ok(first.clone()));
     assert_eq!(
         doc.resolve(r(2, 0)).map(|_| ()),

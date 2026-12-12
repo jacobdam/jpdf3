@@ -34,9 +34,9 @@ fn limits(per_stream: usize, per_document: u64) -> Limits {
 
 /// `input` through `d`'s chain with the miniz adapter: the output and what the budget has left.
 fn run(d: &Dict, input: &[u8], l: &Limits) -> (Result<Vec<u8>, FilterError>, u64) {
-    let mut budget = DecodeBudget::new(l);
+    let budget = DecodeBudget::new(l);
     let out = chain(d)
-        .and_then(|c| decode(&c, input, l, &mut budget, &MinizFlate).map(|o| o.data.into_owned()));
+        .and_then(|c| decode(&c, input, l, &budget, &MinizFlate).map(|o| o.data.into_owned()));
     (out, budget.remaining())
 }
 

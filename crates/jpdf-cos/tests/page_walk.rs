@@ -93,7 +93,8 @@ struct Outcome {
 /// The walk of `file` with every chunk held, no operation begun.
 fn whole(file: &[u8]) -> Result<Outcome, String> {
     let limits = Limits::default();
-    let doc = XrefDocument::parse(file, &limits).map_err(|e| e.to_string())?;
+    let doc = XrefDocument::parse(file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     let walked = flat_page_tree(&doc, &limits);
     Ok(Outcome {
         walked,
@@ -117,7 +118,12 @@ fn open_starved(file: &[u8]) -> Result<(XrefDocument, BTreeSet<usize>), String> 
     let mut bytes = FileBytes::new(len, &limits).map_err(|e| e.to_string())?;
     let mut held = BTreeSet::new();
     for _ in 0..64 {
-        match XrefDocument::parse_keeping(bytes, &limits, Cancel::never()) {
+        match XrefDocument::parse_keeping(
+            bytes,
+            &limits,
+            Cancel::never(),
+            Box::new(jpdf_syntax::NoDecoder),
+        ) {
             Ok(doc) => return Ok((doc, held)),
             Err(ReadFailure {
                 error: SyntaxError::NeedData(chunks),
@@ -288,15 +294,18 @@ fn a_rerun_goes_on_from_the_continuation() -> Result<(), String> {
     // read only kid 6 holds), and answers.
     let file = spread(&[b"(not a node)", PAGE], &[0, 1], "/Count 2", &[]);
     let limits = Limits::default();
-    let near = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let near = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     assert_eq!(
         flat_page_tree(&near, &limits),
         Err(CosError::Malformed("page tree kid is not a dictionary")),
         "near miss: no continuation"
     );
-    let kid_only = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let kid_only = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     kid_only.resolve(r(6)).map_err(|e| e.to_string())?;
-    let mut doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let mut doc = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     doc.begin(Operation::new(1)).map_err(|e| e.to_string())?;
     let (four, six) = (r(4), r(6));
     doc.commit_page_walk(|w| {
@@ -338,15 +347,18 @@ fn a_rerun_skips_the_first_segment() -> Result<(), String> {
         b"<< /Type /Page /Parent 2 0 R >>".to_vec(),
     ]);
     let limits = Limits::default();
-    let near = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let near = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     assert_eq!(
         flat_page_tree(&near, &limits),
         Err(CosError::Malformed("catalog is not a dictionary")),
         "near miss: no continuation"
     );
-    let kid_only = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let kid_only = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     kid_only.resolve(r(3)).map_err(|e| e.to_string())?;
-    let mut doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let mut doc = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     doc.begin(Operation::new(1)).map_err(|e| e.to_string())?;
     doc.commit_page_walk(|w| {
         *w = Some(PageWalk {
@@ -412,7 +424,8 @@ fn a_rerun_checks_the_page_limit_of_its_call() -> Result<(), String> {
             want,
             "max_pages {max}: the rerun"
         );
-        let whole = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+        let whole = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+            .map_err(|e| e.to_string())?;
         assert_eq!(
             flat_page_tree(&whole, &limits),
             want,
@@ -480,12 +493,14 @@ fn the_continuation_stays_only_for_a_rerun() -> Result<(), String> {
     // An error other than `NeedData` in the loop takes it out (one at the start comes before
     // the first commit point, so there is none to take out).
     let bad = spread(&[PAGE, b"42"], &[0, 1], "/Count 2", &[]);
-    let doc = XrefDocument::parse(&bad, &limits).map_err(|e| e.to_string())?;
+    let doc = XrefDocument::parse(&bad, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     let walked = flat_page_tree(&doc, &limits);
     assert!(matches!(walked, Err(CosError::Malformed(_))), "{walked:?}");
     assert_eq!(finished(&doc), None, "a final error");
     // A walk that answers takes it out too, with no operation as under one.
-    let doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let doc = XrefDocument::parse(&file, &limits, Box::new(jpdf_syntax::NoDecoder))
+        .map_err(|e| e.to_string())?;
     assert_eq!(flat_page_tree(&doc, &limits), Ok((3, Tolerances::NONE)));
     assert_eq!(finished(&doc), None, "an answer");
     Ok(())

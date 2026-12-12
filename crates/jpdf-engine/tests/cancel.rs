@@ -81,8 +81,13 @@ fn the_open_stops_at_every_checkpoint_and_opens_again() {
             let (first, cancel) = fires_at(usize::MAX);
             let limits = Limits::default();
             let bytes = FileBytes::whole(&pdf, &limits).expect("store");
-            let xref =
-                XrefDocument::parse_bytes_with_cancel(bytes, &limits, cancel).expect("reads");
+            let xref = XrefDocument::parse_bytes_with_cancel(
+                bytes,
+                &limits,
+                cancel,
+                Box::new(jpdf_syntax::NoDecoder),
+            )
+            .expect("reads");
             assert!(
                 jpdf_cos::flat_page_tree(&xref, &limits).is_err(),
                 "the first walk misses"

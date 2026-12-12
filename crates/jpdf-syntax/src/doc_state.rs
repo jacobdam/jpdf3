@@ -3,7 +3,9 @@
 //! holds every `Cell` and `RefCell` of the reader but the value cache's
 //! ([`crate::value_cache`], outside the undo log, ADR 0046 point 9 (c)) and `FileBytes`': the
 //! lexing budget's counters, the spans, the non-evictable retained charges, the missed-entry
-//! flag and the object-stream load flag. Their fields are private here, and every write that a
+//! flag, the object-stream load flag, and the decode budget's counter (ADR 0049 point 2), a
+//! public type that jpdf-filters charges through `DecodeBudget::charge`, held in the lexing
+//! budget and restored with the other counters. Their fields are private here, and every write that a
 //! restore must undo goes through a method of this module that logs it first.
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -48,6 +50,10 @@ pub(crate) struct LexBudget {
     max: usize,
     max_objects: usize,
     cancel: Cancel,
+    /// The document's one decode budget (ADR 0049 point 2), beside the tally's counters: a
+    /// restore puts it back with them, and it checks the same cancel signal. Not part of the
+    /// tally until #1242: `begin` leaves it as it is.
+    decode: DecodeBudget,
     /// The productions being built, innermost last (ADR 0046 point 4; specs/core/resolve-cache.md
     /// item 2): each tally write appends its event to the innermost one. Empty outside every
     /// production (the chain read, the rebuild scan, a resolve's own bookkeeping). Not part of
@@ -279,6 +285,7 @@ impl LexBudget {
             max: limits.lex_budget(data_len),
             max_objects: limits.max_objects_per_job,
             cancel: Cancel::never(),
+            decode: DecodeBudget::new(limits),
             frames: RefCell::new(Vec::new()),
             unchecked: RefCell::new(Vec::new()),
         }
@@ -314,9 +321,15 @@ impl LexBudget {
         std::mem::take(&mut self.unchecked.borrow_mut())
     }
 
-    /// The signal every later check reads.
+    /// The signal every later check reads, the decode budget's included.
     pub(crate) fn set_cancel(&mut self, cancel: Cancel) {
+        self.decode.set_cancel(cancel.clone());
         self.cancel = cancel;
+    }
+
+    /// The document's decode budget, which every decode through the seam charges.
+    pub(crate) fn decode(&self) -> &DecodeBudget {
+        &self.decode
     }
 
     /// Appends `e` to the innermost production, if any. A refused charge for the event is kept
@@ -527,6 +540,69 @@ impl LexBudget {
     }
 }
 
+/// What is left of the decode budget, `Limits::max_decoded_bytes_per_job` (ADR 0046 point 2;
+/// ADR 0049 point 2): every stage's output is charged here before it is allocated (a time bound
+/// across many small bombs, not a memory bound). A document holds one, in its state beside the
+/// lexing budget's counters, from the chain read on; a restore puts it back to its operation's
+/// last commit point with the other counters (ADR 0045 point 4). Until #1242 it is per
+/// document: a later job's decodes see an earlier job's charges.
+///
+/// Neither `Copy` nor `Clone`: a copy charged in place of the original would lose the charge.
+///
+/// It also holds the job's cancel signal (ADR 0046 point 7; specs/core/cancel.md), which it
+/// reports through [`Self::is_cancelled`]: the decoder's checkpoint at each stage (jpdf-filters'
+/// `checkpoint`, before the stage reads its cap from the budget) reads it first and, when it
+/// is set, ends the decode with nothing charged for that stage.
+#[derive(Debug)]
+pub struct DecodeBudget {
+    remaining: Cell<u64>,
+    cancel: Cancel,
+}
+
+impl DecodeBudget {
+    /// A full budget under `limits`, with no cancel signal (jpdf-filters' own tests and fuzz
+    /// target; a document builds its one budget itself).
+    pub fn new(limits: &Limits) -> Self {
+        Self::with_cancel(limits, Cancel::never())
+    }
+
+    /// A full budget under `limits` that checks `cancel` at every stage's checkpoint.
+    pub fn with_cancel(limits: &Limits, cancel: Cancel) -> Self {
+        Self {
+            remaining: Cell::new(limits.max_decoded_bytes_per_job),
+            cancel,
+        }
+    }
+
+    /// Bytes the stages may still produce.
+    pub fn remaining(&self) -> u64 {
+        self.remaining.get()
+    }
+
+    /// Whether the cancel signal is set: a stage's checkpoint, before it reads its cap.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_set()
+    }
+
+    /// Charges `n` bytes a stage produced, or, for a stage that failed, the bound on what it
+    /// produced before failing (specs/core/filters.md, Limits, Per document). Callers keep `n`
+    /// within the stage's cap, which is at most [`Self::remaining`]; a larger `n` leaves 0.
+    pub fn charge(&self, n: usize) {
+        let n = u64::try_from(n).unwrap_or(u64::MAX);
+        self.remaining.set(self.remaining.get().saturating_sub(n));
+    }
+
+    /// Sets what is left back to `remaining`: a restore to a commit point.
+    fn set_remaining(&self, remaining: u64) {
+        self.remaining.set(remaining);
+    }
+
+    /// The signal every later checkpoint reads.
+    fn set_cancel(&mut self, cancel: Cancel) {
+        self.cancel = cancel;
+    }
+}
+
 /// One operation of the engine on a document (ADR 0045 point 3): an `open`, a page's content
 /// read, a `resolve` the host asks for. The engine chooses the number; two operations are the
 /// same when their numbers are.
@@ -551,6 +627,8 @@ struct Counters {
     admissions: usize,
     missed: bool,
     loading_objstm: bool,
+    /// What the decode budget has left (ADR 0049 point 2).
+    decode: u64,
 }
 
 /// A cached value with the record of its production (ADR 0046 point 4) and its retained cost,
@@ -719,6 +797,7 @@ impl DocState {
                 admissions: 0,
                 missed: false,
                 loading_objstm: false,
+                decode: 0,
             }),
             log: RefCell::new(UndoLog::EMPTY),
             scan: RefCell::new(None),
@@ -750,6 +829,7 @@ impl DocState {
             admissions: self.budget.admissions(),
             missed: self.missed.get(),
             loading_objstm: self.loading_objstm.get(),
+            decode: self.budget.decode.remaining(),
         }
     }
 
@@ -765,6 +845,7 @@ impl DocState {
         self.kept.set(c.kept);
         self.missed.set(c.missed);
         self.loading_objstm.set(c.loading_objstm);
+        self.budget.decode.set_remaining(c.decode);
     }
 
     /// Begins operation `op` (ADR 0045 point 3), a job (ADR 0046 point 1). The same operation

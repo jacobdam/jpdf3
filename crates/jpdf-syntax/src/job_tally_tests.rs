@@ -30,7 +30,7 @@ fn begin_sets_the_tally_to_zero_and_keeps_the_rest() {
         &[b"<< /Type /Catalog >>", b"[1 2 3]", b"/A#zz", b"null"],
         Some(4),
     );
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.resolve(obj(3)).expect("resolves");
     assert!(doc.resolve(obj(4)).is_err(), "object 4's entry misses");
     let before = seen(&doc);
@@ -58,7 +58,7 @@ fn begin_sets_the_tally_to_zero_and_keeps_the_rest() {
 #[test]
 fn only_another_job_resets_the_tally() {
     let data = four();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(PAGE).unwrap();
     doc.resolve(obj(3)).unwrap();
     let one = seen(&doc);
@@ -87,7 +87,7 @@ fn only_another_job_resets_the_tally() {
 #[test]
 fn a_cancel_and_the_next_job_start_from_zero() {
     let data = four();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(PAGE).unwrap();
     doc.resolve(obj(4)).unwrap();
     doc.cancel().unwrap();
@@ -116,7 +116,7 @@ fn two_arrays(small: usize) -> Vec<u8> {
 
 /// What resolving `n` charges in a job of its own: (bytes lexed, objects built).
 fn charge_of(data: &[u8], n: u32) -> (usize, usize) {
-    let mut doc = XrefDocument::parse(data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(data, &Limits::default(), crate::nd()).expect("opens");
     doc.begin(PAGE).unwrap();
     doc.resolve(obj(n)).expect("resolves");
     let s = seen(&doc);
@@ -125,7 +125,7 @@ fn charge_of(data: &[u8], n: u32) -> (usize, usize) {
 
 /// Resolves object 2 in one job and object 3 in the next, under `l`; the second job's result.
 fn two_jobs(data: &[u8], l: &Limits) -> Result<(), SyntaxError> {
-    let mut doc = XrefDocument::parse(data, l).expect("the read fits");
+    let mut doc = XrefDocument::parse(data, l, crate::nd()).expect("the read fits");
     doc.begin(PAGE).unwrap();
     doc.resolve(obj(2)).expect("the first job fits");
     doc.begin(NEXT).unwrap();
@@ -140,7 +140,8 @@ fn the_lexing_budget_is_per_job_at_its_boundary() {
     let data = two_arrays(200);
     let (bytes2, _) = charge_of(&data, 2);
     let (bytes3, _) = charge_of(&data, 3);
-    let read = seen(&XrefDocument::parse(&data, &Limits::default()).expect("opens")).used;
+    let read =
+        seen(&XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens")).used;
     assert!(read < bytes2 && bytes2 < bytes3, "{read} {bytes2} {bytes3}");
     assert!(
         bytes2.saturating_mul(2) > bytes3,
@@ -152,7 +153,8 @@ fn the_lexing_budget_is_per_job_at_its_boundary() {
         two_jobs(&data, &limits(bytes3 - 1, objects)),
         Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
-    let mut one = XrefDocument::parse(&data, &limits(bytes3, objects)).expect("the read fits");
+    let mut one =
+        XrefDocument::parse(&data, &limits(bytes3, objects), crate::nd()).expect("the read fits");
     one.begin(PAGE).unwrap();
     one.resolve(obj(2)).expect("fits");
     assert_eq!(
@@ -168,7 +170,8 @@ fn the_object_count_is_per_job_at_its_boundary() {
     let data = two_arrays(200);
     let (_, objects2) = charge_of(&data, 2);
     let (_, objects3) = charge_of(&data, 3);
-    let read = seen(&XrefDocument::parse(&data, &Limits::default()).expect("opens")).objects;
+    let read =
+        seen(&XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens")).objects;
     assert!(
         read < objects2 && objects2 < objects3,
         "{read} {objects2} {objects3}"
@@ -180,7 +183,8 @@ fn the_object_count_is_per_job_at_its_boundary() {
         two_jobs(&data, &limits(bytes, objects3 - 1)),
         Err(SyntaxError::LimitExceeded("objects per job"))
     );
-    let mut one = XrefDocument::parse(&data, &limits(bytes, objects3)).expect("the read fits");
+    let mut one =
+        XrefDocument::parse(&data, &limits(bytes, objects3), crate::nd()).expect("the read fits");
     one.begin(PAGE).unwrap();
     one.resolve(obj(2)).expect("fits");
     assert_eq!(

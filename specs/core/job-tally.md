@@ -73,9 +73,9 @@ since #1239, specs/core/resolve-cache.md item 8).
 9. **Renames** (defaults unchanged): `max_objects_per_document` is `max_objects_per_job`,
    `max_decoded_bytes_per_document` is `max_decoded_bytes_per_job`; the errors are
    `LimitExceeded("bytes lexed per job")`, `LimitExceeded("objects per job")` and
-   `LimitExceeded("decoded bytes per job")`. No product code holds a `DecodeBudget` today (only
-   `jpdf-filters`' own tests make one); after ADR 0049 task 1 (#1024), #1242 puts the
-   document's one counter in the tally (P34; specs/core/cancel.md item 7).
+   `LimitExceeded("decoded bytes per job")`. Since ADR 0049 task 1 (#1024) a document holds
+   one `DecodeBudget` in its state, outside the tally (`begin` leaves it), and no engine path
+   decodes yet; #1242 puts that counter in the tally (P34; specs/core/cancel.md item 7).
 10. **`Send`.** A compile-time assertion in `crates/jpdf-engine/src/lib.rs` keeps
     `XrefDocument` and `jpdf_engine::Document` `Send` (ADR 0046 point 10). No API requires
     `Sync`.

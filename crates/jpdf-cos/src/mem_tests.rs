@@ -129,7 +129,7 @@ fn pages(n: u32, indirect: bool) -> Vec<u8> {
 }
 
 fn count(data: &[u8]) -> Result<usize, CosError> {
-    let doc = XrefDocument::parse(data, &Limits::default())?;
+    let doc = XrefDocument::parse(data, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))?;
     flat_page_count(&doc, &Limits::default())
 }
 

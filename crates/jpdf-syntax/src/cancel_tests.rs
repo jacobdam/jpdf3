@@ -38,7 +38,7 @@ fn fires_at(at: usize) -> (Arc<FiresAt>, Cancel) {
 fn parse(data: &[u8], cancel: Cancel) -> Result<XrefDocument, SyntaxError> {
     let limits = Limits::default();
     let bytes = FileBytes::whole(data, &limits)?;
-    XrefDocument::parse_bytes_with_cancel(bytes, &limits, cancel)
+    XrefDocument::parse_bytes_with_cancel(bytes, &limits, cancel, crate::nd())
 }
 
 /// `four()` with its `startxref` offset broken: the chain read is `Malformed`, so the open is
@@ -84,7 +84,7 @@ fn the_open_stops_at_every_checkpoint() {
         let doc = parse(&data, cancel).expect("opens");
         let checks = counter.checks.load(SeqCst);
         assert!(checks > 10, "{checks} checkpoints");
-        let plain = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let plain = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
         assert_eq!(seen(&doc), seen(&plain));
         assert_eq!(plain.recovery().rebuild().is_some(), rebuilt);
         assert!(
@@ -130,7 +130,7 @@ fn job(doc: &XrefDocument) -> Result<Vec<Arc<Object>>, SyntaxError> {
 #[test]
 fn a_job_cancelled_at_every_checkpoint_restores_its_begin() {
     let data = four();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     let (counter, cancel) = fires_at(usize::MAX);
     doc.set_cancel(cancel);
     doc.begin(PAGE).unwrap();
@@ -140,7 +140,7 @@ fn a_job_cancelled_at_every_checkpoint_restores_its_begin() {
     let checks = counter.checks.load(SeqCst);
     assert!(checks > 4, "{checks} checkpoints");
     for k in 1..=checks {
-        let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
         let (_, cancel) = fires_at(k);
         doc.set_cancel(cancel);
         doc.begin(PAGE).unwrap();
@@ -159,7 +159,7 @@ fn a_job_cancelled_at_every_checkpoint_restores_its_begin() {
 #[test]
 fn begin_and_restore_keep_the_signal() {
     let data = four();
-    let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let mut doc = XrefDocument::parse(&data, &Limits::default(), crate::nd()).expect("opens");
     let flag = Arc::new(AtomicBool::new(false));
     doc.set_cancel(Cancel::new(
         Arc::clone(&flag) as Arc<dyn crate::CancelSignal>

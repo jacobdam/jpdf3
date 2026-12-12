@@ -57,7 +57,11 @@ fn store(data: &[u8], room: usize, counted: usize) -> Result<FileBytes, SyntaxEr
 }
 
 fn open_and_resolve(data: &[u8], room: usize) -> Result<(), SyntaxError> {
-    let doc = XrefDocument::parse_bytes(store(data, room, 0)?, &Limits::default())?;
+    let doc = XrefDocument::parse_bytes(
+        store(data, room, 0)?,
+        &Limits::default(),
+        Box::new(jpdf_syntax::NoDecoder),
+    )?;
     doc.resolve(ObjRef {
         num: 1,
         generation: 0,
@@ -83,7 +87,8 @@ fn the_process_gauge_bounds_the_public_api() {
     }
     let bytes = store(&data, 0, 0).expect("stored");
     assert_eq!(
-        XrefDocument::parse_bytes(bytes, &Limits::default()).map(|_| ()),
+        XrefDocument::parse_bytes(bytes, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
+            .map(|_| ()),
         Err(SyntaxError::LimitExceeded("memory"))
     );
     let bad_offset = b"startxref\n-1\n%%EOF\n";
@@ -99,7 +104,8 @@ fn the_process_gauge_bounds_the_public_api() {
     ] {
         let bytes = store(bad_offset, 1000, counted).expect("stored");
         assert_eq!(
-            XrefDocument::parse_bytes(bytes, &Limits::default()).map(|_| ()),
+            XrefDocument::parse_bytes(bytes, &Limits::default(), Box::new(jpdf_syntax::NoDecoder))
+                .map(|_| ()),
             Err(want),
             "counted {counted}"
         );

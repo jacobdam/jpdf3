@@ -335,7 +335,7 @@ fn check() -> Counts {
             .as_ref()
             .map_or((&[][..], &[][..]), |(_, d, k)| (d.as_slice(), k.as_slice()));
         let line = row.join(" ");
-        let doc = match XrefDocument::open(data, &limits) {
+        let doc = match XrefDocument::open(data, &limits, Box::new(jpdf_syntax::NoDecoder)) {
             Ok(Opened::Encrypted(doc)) => doc,
             other => panic!("{line}: {:?}", other.err()),
         };

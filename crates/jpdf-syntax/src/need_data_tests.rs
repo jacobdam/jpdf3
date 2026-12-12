@@ -115,7 +115,7 @@ fn supply(doc: &mut XrefDocument, data: &[u8], index: usize) {
 }
 
 fn parse(data: &[u8], missing: &[usize]) -> Result<XrefDocument, SyntaxError> {
-    XrefDocument::parse_bytes(store(data, missing), &Limits::default())
+    XrefDocument::parse_bytes(store(data, missing), &Limits::default(), crate::nd())
 }
 
 /// `NeedData` naming exactly `chunks`.
@@ -346,9 +346,14 @@ fn a_failed_read_gives_the_store_back() {
     let data = spread();
     let held = |bytes: &FileBytes| (0..5).filter(|i| bytes.is_held(*i)).collect::<Vec<_>>();
     let keeping = |data: &[u8], missing: &[usize], limits: &Limits| {
-        XrefDocument::parse_keeping(store(data, missing), limits, crate::Cancel::never())
-            .map(|_| ())
-            .expect_err("fails")
+        XrefDocument::parse_keeping(
+            store(data, missing),
+            limits,
+            crate::Cancel::never(),
+            crate::nd(),
+        )
+        .map(|_| ())
+        .expect_err("fails")
     };
     let f = keeping(&data, &[4], &Limits::default());
     assert!(need(&f.error, &[4]), "{:?}", f.error);

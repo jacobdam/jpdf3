@@ -51,7 +51,8 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
    (ADR 0046 point 9 (c); the caches are out of the undo log since #1239,
    specs/core/resolve-cache.md item 8): the cancel takes back the job's admissions, so they are
    evictable, and a later job's read of one replays its record.
-6. **The checkpoints in `jpdf-filters`.** `DecodeBudget` holds the job's signal:
+6. **The checkpoints in `jpdf-filters`.** `DecodeBudget` (a jpdf-syntax type since ADR 0049
+   task 1, #1024) holds the job's signal:
    `DecodeBudget::new(&limits)` has none, `DecodeBudget::with_cancel(&limits, cancel)` checks
    `cancel`. Every stage's budget checkpoint, where the stage reads its cap from the budget
    before it does any work (the counting stages, FlateDecode before `inflate` is called, and a
@@ -59,11 +60,13 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
    nothing charged for that stage and the charges of the stages before it kept. A chain of
    `n` stages and predictor steps makes `n` checks; an empty chain, and the image filters that
    stop the pipeline, make none.
-7. **The decode counter in the tally comes later.** `DecodeBudget` is still in `jpdf-filters`,
-   and no product code makes one: the first decode on an engine path is ADR 0049 task 1
-   (#1024), which moves the counter into jpdf-syntax's document state (ADR 0049 point 2).
-   After it, #1242 (part 2 of #1108) puts the counter in the tally (zero at `begin`, so per
-   job, and restored with it) and gives it the reader's signal, keeping item 6's checkpoint.
+7. **The decode counter in the tally comes later.** ADR 0049 task 1 (#1024) moved
+   `DecodeBudget` into jpdf-syntax's document state (ADR 0049 point 2): the document's one
+   counter is built with the lexing budget, restored with the other counters, and checks the
+   reader's signal (`XrefDocument::set_cancel` and `parse_bytes_with_cancel` set both; test
+   `the_documents_budget_is_restored_with_the_other_counters`), keeping item 6's checkpoint. No
+   engine path decodes yet (every caller passes `NoDecoder` until ADR 0049 task 3). #1242
+   (part 2 of #1108) then puts the counter in the tally (zero at `begin`, so per job).
    ADR 0046 Verification's one-job decode test (a command over two Flate pages) waits for an
    engine path that decodes too.
 8. **`jpdf-engine`.** `EngineError::Cancelled` maps `SyntaxError::Cancelled` (and

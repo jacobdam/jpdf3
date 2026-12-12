@@ -53,8 +53,8 @@ pub enum Tolerance {
     /// owner's ruling on #869, ADR 0022 point 5).
     EncryptAbsentOverOlder,
     /// A table's trailer has a non-null `/XRefStm` that isn't the offset of a readable
-    /// unfiltered cross-reference stream, so the table is read alone (§7.5.8.4; #575; filtered
-    /// ones until #1024).
+    /// cross-reference stream, so the table is read alone (§7.5.8.4; #575; a filtered one whose
+    /// decode is `Malformed` or `Unsupported`, `NoDecoder`'s included, ADR 0049 point 6).
     XRefStmIgnored,
     /// A cross-reference stream's data holds bytes after the records its `/Index` names; they
     /// are not read (§7.5.8.2, §7.5.8.3; #1025, specs/core/xref.md item 6).

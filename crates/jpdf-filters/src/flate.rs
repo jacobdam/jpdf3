@@ -5,7 +5,7 @@
 use jpdf_traits::{BackendError, DecodeStatus, FlateFormat, Inflate, Limits};
 
 use crate::error::{FilterError, malformed};
-use crate::{DecodeBudget, mem, over_cap_error};
+use crate::{DecodeBudget, checkpoint, mem, over_cap_error};
 
 /// A FlateDecode stream that ends before its final block or its Adler-32 trailer, whatever the
 /// backend decoded before that point.
@@ -53,10 +53,10 @@ pub(crate) fn flate(
     input: &[u8],
     inflate: &dyn Inflate,
     limits: &Limits,
-    budget: &mut DecodeBudget,
+    budget: &DecodeBudget,
 ) -> Result<Vec<u8>, FilterError> {
-    budget.checkpoint()?;
-    let decode_limits = limits.decode_limits(budget.remaining);
+    checkpoint(budget)?;
+    let decode_limits = limits.decode_limits(budget.remaining());
     let cap = decode_limits.max_output_bytes;
     let decoded = match inflate.inflate(input, FlateFormat::Zlib, &decode_limits) {
         Ok(decoded) => decoded,

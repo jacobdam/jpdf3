@@ -11,6 +11,7 @@ mod boundary_tests;
 mod cancel;
 #[cfg(test)]
 mod cancel_tests;
+mod decode;
 mod doc_state;
 #[cfg(test)]
 mod doc_state_tests;
@@ -49,7 +50,8 @@ mod xref_stream;
 mod xref_stream_tests;
 
 pub use cancel::{Cancel, CancelSignal};
-pub use doc_state::Operation;
+pub use decode::{NoDecoder, StreamDecoder, StreamKind};
+pub use doc_state::{DecodeBudget, Operation};
 pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;
 pub use file_bytes::{CHUNK, ChunkSet, FileBytes, FileSlice, SupplyError};
@@ -58,3 +60,9 @@ pub use object::{Dict, ObjRef, Object, Stream};
 pub use page_walk::{Deferred, PageWalk};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 pub use xref::{Opened, ReadFailure, XrefDocument};
+
+/// The decoder of the tests that read unfiltered streams only.
+#[cfg(test)]
+pub(crate) fn nd() -> Box<dyn StreamDecoder> {
+    Box::new(NoDecoder)
+}

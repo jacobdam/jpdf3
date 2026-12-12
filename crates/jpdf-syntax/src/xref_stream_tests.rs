@@ -8,7 +8,7 @@ use crate::{
     Limits, ObjRef, Object, Opened, Recovery, SyntaxError, Tolerance, Tolerances, XrefDocument,
 };
 
-const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
+pub(crate) const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
 const NONE: Tolerances = Tolerances::NONE;
 const ENTRIES: SyntaxError = SyntaxError::LimitExceeded("cross-reference entries");
 const SECTIONS: SyntaxError = SyntaxError::LimitExceeded("cross-reference sections");
@@ -22,7 +22,7 @@ const WIDE: SyntaxError = SyntaxError::Unsupported("object stream index past 655
 /// Where an entry offset past `u32` is kept (`u32::MAX`, past the end of every file here).
 const MAX_OFFSET: usize = 4_294_967_295;
 
-fn obj(num: u32) -> ObjRef {
+pub(crate) fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
 }
 
@@ -35,12 +35,12 @@ fn u(n: usize) -> u64 {
 }
 
 /// A big-endian field of `width` bytes.
-fn field(value: u64, width: usize) -> Vec<u8> {
+pub(crate) fn field(value: u64, width: usize) -> Vec<u8> {
     value.to_be_bytes()[8usize.checked_sub(width).unwrap()..].to_vec()
 }
 
 /// Records of `/W [1 4 1]`: (type, field 2, field 3).
-fn recs(rows: &[(u8, usize, u8)]) -> Vec<u8> {
+pub(crate) fn recs(rows: &[(u8, usize, u8)]) -> Vec<u8> {
     let mut d = Vec::new();
     for (kind, f2, f3) in rows {
         d.push(*kind);
@@ -51,7 +51,7 @@ fn recs(rows: &[(u8, usize, u8)]) -> Vec<u8> {
 }
 
 /// Writes `N 0 obj` + `body` + `endobj` at the end of `out`; returns its offset.
-fn put(out: &mut Vec<u8>, num: usize, body: &[u8]) -> usize {
+pub(crate) fn put(out: &mut Vec<u8>, num: usize, body: &[u8]) -> usize {
     let at = out.len();
     out.extend(format!("{num} 0 obj\n").as_bytes());
     out.extend(body);
@@ -61,7 +61,7 @@ fn put(out: &mut Vec<u8>, num: usize, body: &[u8]) -> usize {
 
 /// Writes the cross-reference stream object `num` with dictionary entries `dict` (`/Type /XRef`
 /// added, and `/Length` unless `dict` has one) and `data`; returns its offset.
-fn put_stream(out: &mut Vec<u8>, num: usize, dict: &str, data: &[u8]) -> usize {
+pub(crate) fn put_stream(out: &mut Vec<u8>, num: usize, dict: &str, data: &[u8]) -> usize {
     let at = out.len();
     let length = if dict.contains("/Length") {
         String::new()
@@ -74,13 +74,13 @@ fn put_stream(out: &mut Vec<u8>, num: usize, dict: &str, data: &[u8]) -> usize {
     at
 }
 
-fn tail(out: &mut Vec<u8>, at: usize) {
+pub(crate) fn tail(out: &mut Vec<u8>, at: usize) {
     out.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
 }
 
 /// A table section: objects `first`.. in use at `offsets` (with `first` 0, a free object 0
 /// before them), then the subsections `more`, then `trailer`; returns its offset.
-fn put_table(
+pub(crate) fn put_table(
     out: &mut Vec<u8>,
     first: usize,
     offsets: &[usize],
@@ -103,7 +103,11 @@ fn put_table(
 
 /// `%PDF-1.7`, objects 1.. (`bodies`), then the cross-reference stream (the next number) with
 /// `dict` and the data `data` builds from the objects' offsets and its own.
-fn stream_file(bodies: &[&[u8]], dict: &str, data: impl Fn(&[usize], usize) -> Vec<u8>) -> Vec<u8> {
+pub(crate) fn stream_file(
+    bodies: &[&[u8]],
+    dict: &str,
+    data: impl Fn(&[usize], usize) -> Vec<u8>,
+) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let offsets: Vec<usize> = (1..)
         .zip(bodies)
@@ -117,7 +121,7 @@ fn stream_file(bodies: &[&[u8]], dict: &str, data: impl Fn(&[usize], usize) -> V
 }
 
 /// The usual records: object 0 free, each object in use, then the stream itself.
-fn records(offsets: &[usize], at: usize) -> Vec<u8> {
+pub(crate) fn records(offsets: &[usize], at: usize) -> Vec<u8> {
     let mut d = recs(&[(0, 0, 255)]);
     for o in offsets.iter().chain([&at]) {
         d.extend(recs(&[(1, *o, 0)]));
@@ -126,12 +130,12 @@ fn records(offsets: &[usize], at: usize) -> Vec<u8> {
 }
 
 /// A file of `bodies` whose one section is a stream of the usual records with `dict`.
-fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
+pub(crate) fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
     stream_file(bodies, dict, records)
 }
 
 fn parse(data: &[u8]) -> Result<XrefDocument, SyntaxError> {
-    XrefDocument::parse(data, &Limits::default())
+    XrefDocument::parse(data, &Limits::default(), crate::nd())
 }
 
 /// The chain read's error: since #1032 a `Malformed` one starts the rebuild, whose answer
@@ -148,7 +152,7 @@ fn with_limits(data: &[u8], entries: usize, sections: usize) -> Result<(), Synta
         max_xref_sections: sections,
         ..Limits::default()
     };
-    XrefDocument::parse(data, &l).map(|_| ())
+    XrefDocument::parse(data, &l, crate::nd()).map(|_| ())
 }
 
 fn value(doc: &XrefDocument, num: u32) -> Result<Object, SyntaxError> {
@@ -165,7 +169,7 @@ fn string(s: &str) -> Result<Object, SyntaxError> {
 }
 
 /// Where the stream object starts in `data` (the last `N 0 obj` whose dictionary is `/XRef`).
-fn stream_at(data: &[u8]) -> usize {
+pub(crate) fn stream_at(data: &[u8]) -> usize {
     let dict = data
         .windows(14)
         .rposition(|w| w == b"<< /Type /XRef")
@@ -471,8 +475,9 @@ fn compressed_entries_are_objects_for_size_and_lengths() {
     assert_eq!(value(&doc, 2), Err(NO_OBJSTM));
 }
 
-/// `/Filter`: absent, null or an empty array reads the data as it is; anything else is
-/// `Unsupported` until #1024 runs the filter pipeline.
+/// `/Filter`: absent, null or an empty array reads the data as it is; anything else goes to the
+/// decoder, and `NoDecoder` answers `Unsupported` (crates/jpdf-syntax/src/decode_tests.rs tests
+/// the seam with a fake decoder).
 #[test]
 fn a_filtered_stream_is_unsupported() {
     let with = |f: &str| usual(&[CATALOG], &format!("/Size 3 /W [1 4 1] {f}"));
@@ -815,8 +820,8 @@ fn a_stream_named_twice_is_read_once() {
     assert_eq!(parse(&data).expect("opens").recovery().tolerances(), layout);
 }
 
-/// A filtered `/XRefStm` is ignored until #1024 (the table read alone, as before #575), and a
-/// limit met while reading it fails the open.
+/// A filtered `/XRefStm` with `NoDecoder` is ignored (the table read alone, as before #575), and
+/// a limit met while reading it fails the open.
 #[test]
 fn a_hybrid_stream_that_is_filtered_or_over_a_limit() {
     let mut out = b"%PDF-1.7\n".to_vec();
@@ -867,7 +872,7 @@ fn encryption_and_object_streams() {
                 (2, 3, 0),
             ])
         });
-        match XrefDocument::open(&data, &Limits::default()) {
+        match XrefDocument::open(&data, &Limits::default(), crate::nd()) {
             Ok(Opened::Encrypted(_)) => Ok(()),
             Ok(Opened::Plain(_)) => panic!("plain"),
             Err(SyntaxError::Malformed { what, .. }) => Err(what),
@@ -975,7 +980,7 @@ fn a_newest_stream_without_encrypt_decides_as_a_table_does() {
         NONE.with(Tolerance::EncryptAbsentOverOlder)
     );
     assert!(matches!(
-        XrefDocument::open(&data, &Limits::default()),
+        XrefDocument::open(&data, &Limits::default(), crate::nd()),
         Ok(Opened::Plain(_))
     ));
     assert_eq!(
@@ -1083,7 +1088,8 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
             "{i}"
         );
         // And the document `open` returns (S3.3 of PR #1043).
-        let Ok(Opened::Plain(opened)) = XrefDocument::open(data, &Limits::default()) else {
+        let Ok(Opened::Plain(opened)) = XrefDocument::open(data, &Limits::default(), crate::nd())
+        else {
             panic!("{i}: not plain");
         };
         assert_eq!(value(&opened, 3).ok(), page, "{i}");
@@ -1102,7 +1108,7 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
 #[test]
 fn the_entries_read_notes_the_keys_it_reads_repeated() {
     use crate::lexer::LexBudget;
-    use crate::xref_stream::read_entries;
+    use crate::xref_stream::{Data, read_entries};
     let raw = [1u8, 0, 0, 0, 9, 0, 0];
     let limits = Limits::default();
     for (dict, repeated) in [
@@ -1120,17 +1126,13 @@ fn the_entries_read_notes_the_keys_it_reads_repeated() {
             panic!("{dict}: {parsed:?}");
         };
         let (mut entries, mut total) = (Vec::new(), 0);
-        let data = crate::input::Input::from(&raw);
-        read_entries(
-            (data, 0..raw.len()),
-            &d,
-            0,
-            &limits,
-            &budget,
-            &mut entries,
-            &mut total,
-        )
-        .unwrap_or_else(|e| panic!("{dict}: {e}"));
+        let data = Data {
+            bytes: crate::input::Input::from(&raw),
+            body: 0..raw.len(),
+            length_spans: false,
+        };
+        read_entries(data, &d, 0, &limits, &budget, &mut entries, &mut total)
+            .unwrap_or_else(|e| panic!("{dict}: {e}"));
         assert_eq!(entries.len(), 1, "{dict}");
         let want = if repeated {
             Tolerances::of(&[Tolerance::RepeatedKey])
