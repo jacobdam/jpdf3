@@ -259,8 +259,10 @@ fn every_input_loop_checkpoints() {
     let k: usize = 2000;
     type Body = fn(usize) -> Vec<u8>;
     let loops: [(&str, Body); 8] = [
+        // An escape per iteration: plain bytes are taken a span at a time (#1456), checked
+        // below.
         ("literal string", |n| {
-            [&b"("[..], &b"x".repeat(n), b")"].concat()
+            [&b"("[..], &b"\\n".repeat(n), b")"].concat()
         }),
         ("hexadecimal string", |n| {
             [&b"<"[..], &b"7".repeat(n), b">"].concat()
@@ -290,6 +292,19 @@ fn every_input_loop_checkpoints() {
             "{what}: {short} reads, then {long} with {k} more"
         );
     }
+    // A literal string's plain bytes are copied a span at a time, each span checked (#1456):
+    // 20 × 64 KiB more plain bytes give at least 20 more reads. Through `FileBytes` a span also
+    // ends at each 64 KiB chunk, and the buffer's doublings read the gauge too, so this doesn't
+    // pin the span's own bound; `a_plain_run_is_checked_once_per_64_kib_span` in
+    // cancel_tests.rs does, on a slice.
+    let spans: usize = 20;
+    let plain = |n: usize| [&b"("[..], &b"x".repeat(n), b")"].concat();
+    let short = reads_for(gauge, &file(&[&plain(1)]), 1);
+    let long = reads_for(gauge, &file(&[&plain(spans * 64 * 1024 + 1)]), 1);
+    assert!(
+        long.saturating_sub(short) >= spans,
+        "plain string bytes: {short}, {long}"
+    );
     // The xref rows: each row is three tokens.
     let rows = |n: usize| {
         let mut data = b"%PDF-1.7\n".to_vec();
@@ -496,7 +511,10 @@ fn every_allocation_site_is_a_charge() {
         1,
         "generation"
     );
-    // One decoded byte is one push, on every path that produces one.
+    // One charge per decoded byte, on every path that produces one: a `push`, except a literal
+    // string's plain bytes that fit the buffer's spare room (#1456), taken as one
+    // `extend_from_slice` per span (in `(ab)`, `a` finds no room and is a push, `b` a span; in
+    // `((x))`, the nested `(` allocates and `x` is a span; every span here is one byte).
     let limits = Limits::default();
     for (src, pushes) in [
         (&b"(ab)"[..], 2),
@@ -1029,4 +1047,95 @@ fn the_compressed_resolve_propagates_a_refusal() {
         [true, true, true],
         "refusals before the table's entry, after it, and in the overlap check"
     );
+}
+
+/// #1456 (S1.1, S2.4 of PR #1458): a literal string's buffer grows at the plain byte that finds
+/// it full, after that byte is charged, as one push per byte did, also inside a run copied a
+/// span at a time. A string of 5000 plain bytes on a slice, with room for every growth but the
+/// one from 4096 to 8192 bytes: the memory error, with the `(` and 4097 string bytes lexed.
+/// The room lifted, the retry in the same job pays the whole 5002 bytes again: a lexing budget
+/// of 4098 + 5002 = 9100 bytes parses it, 9099 is `bytes lexed per job`. Copying a span before
+/// charging it, and growing for the span as a whole, left 1 byte lexed, so 5003 would have done.
+#[test]
+fn a_refused_string_growth_leaves_its_bytes_charged() {
+    let gauge = fake();
+    let src = [&b"("[..], &b"x".repeat(5000), b")"].concat();
+    let job = |max: usize| {
+        let limits = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: max,
+            ..Limits::default()
+        };
+        let budget = LexBudget::new(src.len(), &limits);
+        let parse = || {
+            Parser::new(&src, 0, &limits, &budget)
+                .parse_object()
+                .map(|_| ())
+                .map_err(SyntaxError::from)
+        };
+        gauge.set_room(4095);
+        let refused = (parse(), budget.used());
+        gauge.set_room(usize::MAX);
+        (refused, parse())
+    };
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
+    assert_eq!(job(9100), ((Err(MEMORY), 1 + 4097), Ok(())));
+    assert_eq!(job(9099), ((Err(MEMORY), 1 + 4097), spent));
+}
+
+/// #1456 (S1.4, S2.3 of PR #1458): a long string's spans are in the resolve's record, which a
+/// cached object's replay charges to a later job (specs/core/resolve-cache.md item 2), as its
+/// bytes were byte by byte: the record of a 300 000-byte string has the events of a 1-byte
+/// one, with 299 999 more bytes lexed in them. The string starts at byte 18 of the file, so the
+/// chunk from 196 608 starts at 196 590 bytes of it, with 65 554 bytes of room in its 262 144
+/// buffer: that chunk is taken as one full 64 KiB span. A span charged to the job's count but
+/// not to the record would leave the long total short by the span's bytes. It pins the bytes the
+/// record holds, not their event kinds (`Lexed` or `Checked`): those are `Frame::append`'s
+/// merge, which the lexer's `charge` and `check` calls feed as before (S3.3 of PR #1458).
+#[test]
+fn a_long_strings_spans_are_in_its_record() {
+    let lexed_in = |e: &Event| match *e {
+        Event::Lexed(n) | Event::Checked(n) => n,
+        _ => 0,
+    };
+    let record = |n: usize| {
+        let data = file(&[&[&b"("[..], &b"p".repeat(n), b")"].concat()]);
+        let at = data.iter().position(|&b| b == b'(');
+        assert_eq!(at, Some(17), "the string's first byte is at 18");
+        let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+        doc.resolve(obj(1)).unwrap();
+        let events = doc
+            .state()
+            .cached(obj(1))
+            .unwrap()
+            .record()
+            .events()
+            .to_vec();
+        let total: usize = events.iter().map(lexed_in).sum();
+        (events.len(), total)
+    };
+    let (short, long) = (record(1), record(300_000));
+    assert_eq!(long, (short.0, short.1 + 299_999));
+}
+
+/// #1456 (S2.2 of PR #1458): each span runs the memory checkpoint. On a slice, 196 609 and
+/// 196 610 plain bytes grow the buffer alike (to 262 144 bytes), and the second takes one
+/// iteration more, a 1-byte span after a full 64 KiB one: exactly one gauge read more. It pins
+/// the read of that extra span; that every span's check reads the gauge rests on the checkpoint
+/// being part of `LexBudget::check`, the one call whose cancel signal
+/// `a_plain_runs_spans_are_each_checked_and_at_most_64_kib` sees at every span (S3.2 of PR
+/// #1458).
+#[test]
+fn each_span_reads_the_gauge() {
+    let gauge = fake();
+    let reads = |n: usize| {
+        let src = [&b"("[..], &b"p".repeat(n), b")"].concat();
+        let limits = Limits::default();
+        let budget = LexBudget::new(src.len(), &limits);
+        gauge.set_room(usize::MAX);
+        let parsed = Parser::new(&src, 0, &limits, &budget).parse_object();
+        assert!(parsed.is_ok(), "{parsed:?}");
+        gauge.reads()
+    };
+    assert_eq!(reads(196_610), reads(196_609) + 1);
 }

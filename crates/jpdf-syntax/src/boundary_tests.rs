@@ -900,3 +900,113 @@ fn reference_numbers_are_exact_at_their_type_edges() {
         );
     }
 }
+
+/// A string room of `room` bytes and a budget of exactly `max` lexed bytes; the result and the
+/// bytes lexed before the parse answered.
+fn lexed_in(src: &[u8], room: usize, max: usize) -> (Result<Object, SyntaxError>, usize) {
+    let limits = Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: max,
+        max_string_bytes_per_parse: room,
+        ..Limits::default()
+    };
+    let budget = LexBudget::new(src.len(), &limits);
+    let r = Parser::new(src, 0, &limits, &budget)
+        .parse_object()
+        .map_err(SyntaxError::from);
+    (r, budget.used())
+}
+
+/// A literal string of `n` plain bytes (none of `(`, `)`, `\` and CR).
+fn plain_string(n: usize) -> Vec<u8> {
+    [&b"("[..], &vec![b'p'; n], b")"].concat()
+}
+
+/// The numbers of a space-separated list.
+fn numbers(list: &str) -> impl Iterator<Item = usize> + '_ {
+    list.split(' ').filter_map(|m| m.parse().ok())
+}
+
+/// #1456: a literal string's plain bytes are copied in spans of up to 64 KiB, and the lexing
+/// budget still stops it where the byte-by-byte loop did: a budget of `max` under the input's
+/// length fails after `max + 1` lexed bytes, at budgets around the span boundaries (65 536 and
+/// 131 072 bytes and their neighbours) and at the string's end; the whole string parses at a
+/// budget of exactly its length. The byte loop gave the same counts.
+#[test]
+fn lexing_budget_stops_a_long_string_at_the_byte_loops_count() {
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
+    let n = 140_000;
+    let src = plain_string(n);
+    let budgets = "0 1 2 65535 65536 65537 65538 131071 131072 131073 131074 140000 140001";
+    for max in numbers(budgets) {
+        assert_eq!(
+            lexed_in(&src, usize::MAX, max),
+            (spent.clone(), max + 1),
+            "{max}"
+        );
+    }
+    let whole = (Ok(Object::String(vec![b'p'; n])), src.len());
+    assert_eq!(lexed_in(&src, usize::MAX, src.len()), whole);
+}
+
+/// #1456: the string room stops a long literal string where the byte-by-byte loop did: a room
+/// under the string's length fails after the `(` and `room + 1` string bytes, around the span
+/// boundaries too; a room of exactly the string's length passes. The byte loop gave the same
+/// counts.
+#[test]
+fn string_room_stops_a_long_string_at_the_byte_loops_count() {
+    let room_err = Err(SyntaxError::LimitExceeded("string bytes in one object"));
+    let n = 140_000;
+    let src = plain_string(n);
+    for room in numbers("0 1 65534 65535 65536 65537 131071 131072 139999") {
+        assert_eq!(
+            lexed_in(&src, room, usize::MAX),
+            (room_err.clone(), room + 2),
+            "{room}"
+        );
+    }
+    let whole = (Ok(Object::String(vec![b'p'; n])), src.len());
+    assert_eq!(lexed_in(&src, n, usize::MAX), whole);
+}
+
+/// #1456: the bytes that end a span read as before (ISO 32000-2 §7.3.4.2): CR LF and a lone CR
+/// as LF, a nested pair of parentheses, escapes and a line continuation; the CR LF right after
+/// a run of 65 535 plain bytes and the nested `(` right after one of 65 537, one byte either
+/// side of 64 KiB.
+#[test]
+fn a_long_string_with_specials_after_its_spans_decodes_as_before() {
+    let a = vec![b'a'; 65_535];
+    let b = vec![b'b'; 65_537];
+    let parts: [(&[u8], &[u8]); 7] = [
+        (&a, &a),
+        (b"\r\n", b"\n"),
+        (&b, &b),
+        (b"(x)", b"(x)"),
+        (b"\\)\\n\\101", b")\nA"),
+        (b"\r", b"\n"),
+        (b"\\\r\nend", b"end"),
+    ];
+    let mut src = b"(".to_vec();
+    let mut want = Vec::new();
+    for (raw, decoded) in parts {
+        src.extend_from_slice(raw);
+        want.extend_from_slice(decoded);
+    }
+    src.extend_from_slice(b")");
+    let got = lexed_in(&src, usize::MAX, usize::MAX);
+    assert_eq!(got, (Ok(Object::String(want)), src.len()));
+}
+
+/// #1456: a string's buffer grows as one push per byte grew it, by doubling, also when a span
+/// starts off a power of two: `abc)` (4 bytes, the last an escape) and then 200 000 plain bytes
+/// end at a capacity of 2^18, the power of two over 200 004; a span that grew the buffer for
+/// itself (`extend_from_slice`, to `len + span`) would have put it at 65 540 × 4 = 262 160.
+#[test]
+fn a_long_strings_buffer_doubles_as_the_byte_loops_did() {
+    let src = [&b"(abc\\)"[..], &vec![b'p'; 200_000], b")"].concat();
+    let (r, _) = lexed_in(&src, usize::MAX, usize::MAX);
+    let Ok(Object::String(s)) = r else {
+        panic!("{r:?}");
+    };
+    assert_eq!((s.len(), s.capacity()), (200_004, 1 << 18));
+}

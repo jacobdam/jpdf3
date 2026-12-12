@@ -29,9 +29,25 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    array's or dictionary's items, an xref section's rows, the `/Prev` chain (each section
    starts with a token), and the reference look-ahead. An iteration steps over one byte,
    except a name's `#xx` escape (3 bytes), a literal string's escape (up to 4 bytes: `\` and
-   three octal digits; `\` CR LF is 3) and its CR LF fold (2 bytes), so while the lexer steps
-   over input, checks are at most 4 bytes apart. Two kinds of pass over input allocate
-   nothing and have no checkpoint: the `startxref` search before any lexing
+   three octal digits; `\` CR LF is 3) and its CR LF fold (2 bytes), and a literal string's run
+   of plain bytes (none of `(`, `)`, `\` and CR), which one iteration copies as a span (#1456:
+   the per-byte bookkeeping took nearly all of a 16 MiB string's time). A span is at most
+   64 KiB (`PLAIN_SPAN`), lies within the run the lexer holds (the next chunk's bytes are read,
+   or `NeedData` returned, by the next iteration's `peek`, as before,
+   specs/core/reader-input.md), and fills only the room the string's buffer already has, so it
+   allocates nothing; a plain byte that finds the buffer full is one iteration of one byte,
+   charged and then pushed as before, so the buffer grows only there, by the push's doubling,
+   with the same bytes charged when a growth is refused. So while the lexer steps over input,
+   checks are at most 4 bytes apart, and 64 KiB inside a literal string's plain run. A span
+   also stops where the per-byte loop's next check would first fail: with `L` bytes of the
+   string decoded, it is at most `room + 1 − L` (`room`: what is left of
+   `max_string_bytes_per_parse` in this parse) and the lexing budget's `remaining + 1` bytes
+   long, so the string room and the lexing budget fail at the same counts, with the same
+   errors, as one byte per iteration did. Each iteration still peeks its first byte before its
+   check, as the byte loop did, so a missing chunk at that byte is `NeedData` before either
+   limit is checked there, as before. The memory checkpoint and the cancel signal run once per
+   iteration, so once per span. Two kinds of pass over input allocate nothing and have no
+   checkpoint: the `startxref` search before any lexing
    (`find_startxref`: a backward scan of at most the file's last 64 KiB, `STARTXREF_WINDOW`),
    and passes over a token the lexer already stepped over (`classify_regular` counting a
    regular run's digits and reading its number), and `Dict::get`'s scan of a dictionary's
@@ -44,7 +60,8 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
 
    | Site | Charge |
    |---|---|
-   | name, literal string (escapes and the CR LF fold included), hexadecimal string (the implied final 0 included): each decoded byte | `push` |
+   | name, literal string (escapes, parentheses, the CR LF fold and a plain byte that finds the buffer full included), hexadecimal string (the implied final 0 included): each decoded byte | `push` |
+   | a literal string's other plain bytes (item 3): each span, into the room the buffer has, so it never grows | `extend_from_slice` |
    | array item, dictionary entry | `push` |
    | xref entry | `push` |
    | section offsets seen (`/Prev` loop detection, a `HashMap<usize, ()>` in place of the `HashSet`) | `hash_insert` |
@@ -170,20 +187,54 @@ The same on every platform. The literals in the boundary tests assume 64-bit lay
 first; they pass on aarch64 and x86_64.
 
 ## Performance
-One checkpoint per lexed byte: a gauge read and an atomic load when a gauge is installed, a
-`OnceLock` read otherwise. No allocation is added except the trailer keys' exact copies (at
-most 2 of 4 bytes) in place of `shrink_to_fit`.
+One checkpoint per iteration of item 3 (one byte, the few bytes of an escape or the CR LF
+fold, or a literal string's plain span): the meter's reservation load and a `OnceLock` read,
+and a gauge read when a gauge is installed. With the lexing budget's check (its trace event,
+cancel signal and refusal) it took about 10 ns a byte, so `re-resolve`
+(specs/tooling/limits.md, about 1164 MiB of strings lexed) ran 12.8 s on the Mac mini; in
+spans of up to 64 KiB, 0.9 s, with every limits case's counted peak within 4 bytes of main's,
+the length main's longer `--out` path added (#1456).
+No allocation is added except the trailer keys' exact copies (at most 2 of 4 bytes) in place
+of `shrink_to_fit`.
 
 ## Tests
 `crates/jpdf-syntax/src/mem_tests.rs` (a fake gauge per test thread) and `mem.rs`:
 - `a_decoded_token_needs_its_growth_exactly`, `a_container_needs_its_growth_exactly`,
   `the_entry_sort_admits_its_scratch_bound_exactly`: the boundaries under Limits, each found by
   bisection and then checked at the room and one byte under it.
-- `every_input_loop_checkpoints`: 2000 more bytes or tokens in a loop (literal string,
-  hexadecimal string, name, whitespace, a regular run of zeros, comment, array items,
+- `every_input_loop_checkpoints`: 2000 more bytes or tokens in a loop (literal string escapes
+  `\n`, hexadecimal string, name, whitespace, a regular run of zeros, comment, array items,
   dictionary entries, xref rows) give at least 2000 more gauge reads, though the buffers grow
-  only about 11 more times; 60 more zeros in the generation of `1 <generation> R` (the
-  reference look-ahead) give at least 60 more.
+  only about 11 more times; 20 × 64 KiB more plain bytes in a literal string give at least 20
+  more (#1456; through `FileBytes` a span also ends at each 64 KiB chunk and the doublings read
+  the gauge, so this doesn't pin `PLAIN_SPAN`); 60 more zeros in the generation of
+  `1 <generation> R` (the reference look-ahead) give at least 60 more.
+- `cancel_tests::a_plain_runs_spans_are_each_checked_and_at_most_64_kib` (#1456): on a slice
+  input (one run, no chunk boundary), 300 000 plain bytes parsed with the cancel signal set at
+  each check in turn: the bytes lexed at consecutive checks differ, in order, by exactly the
+  steps of a model of item 3 (a byte at full capacity pushed, doubling it to at least 8; else
+  a span filling the room left, at most 64 KiB), among them a 65 536-byte and a 65 535-byte
+  span; `PLAIN_SPAN` at 65 535, 65 537 or `usize::MAX` fails it. It pins the spans of this
+  input only: a bound that differs from 64 KiB only on other inputs (one that grows with a
+  longer run, say) is not seen.
+- `mem_tests::each_span_reads_the_gauge` (#1456): on a slice, 196 609 and 196 610 plain bytes
+  grow the buffer alike and the second takes one more span: exactly one gauge read more. It
+  pins that span's read; that every span's check reads the gauge rests on the checkpoint being
+  part of `LexBudget::check`, whose cancel signal the test above sees at every span.
+- `mem_tests::a_long_strings_spans_are_in_its_record` (#1456): the resolve record of a
+  300 000-byte string, one of whose spans is a full 64 KiB chunk, has as many events as a
+  1-byte string's and 299 999 more bytes lexed in them, so a cached replay charges a later job
+  for the spans. It pins the bytes, not their event kinds, which are `Frame::append`'s merge.
+- In `boundary_tests.rs` (#1456), each passing on the per-byte loop before the spans too:
+  `lexing_budget_stops_a_long_string_at_the_byte_loops_count` (a 140 000-byte string at
+  budgets around 65 536 and 131 072 and at its end: `bytes lexed per job` after `max + 1`
+  lexed bytes; its whole length parses), `string_room_stops_a_long_string_at_the_byte_loops_count`
+  (rooms around the same boundaries: `string bytes in one object` after the `(` and `room + 1`
+  string bytes; a room of its length passes),
+  `a_long_string_with_specials_after_its_spans_decodes_as_before` (CR LF, a lone CR, nested
+  parentheses, escapes and a line continuation after runs of 65 535 and 65 537 bytes), and
+  `a_long_strings_buffer_doubles_as_the_byte_loops_did` (4 bytes, then 200 000 plain ones: a
+  capacity of 2^18; a span not held to the room the buffer has fails it).
 - `a_refusal_at_any_check_is_the_memory_limit`: a file with two sections, free, missing and
   other-generation objects, strings with escapes, hexadecimal strings, names, arrays,
   dictionaries, references and a comment (an unknown escape at the byte that grows its
@@ -220,7 +271,8 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `every_allocation_site_is_a_charge`: the charge count of an open (22, listed term by term),
   a resolve (6), a cached resolve (0), a free, a missing and an other-generation object (1
   each), and of one parse per decoded-byte path (literal, escapes, CR LF, nested parentheses,
-  hexadecimal, odd hexadecimal, a `#xx` name escape, array, dictionary), and the named escapes
+  hexadecimal, odd hexadecimal, a `#xx` name escape, array, dictionary; since #1456 the `b`
+  of `(ab)` is a span's `extend_from_slice`, still one charge), and the named escapes
   `\n \r \t \b \f`, one push each and decoded to their bytes.
 - `tests/global_meter.rs` (`the_process_gauge_bounds_the_public_api`): outside the crate's unit
   tests, a gauge installed with `jpdf_mem::install` bounds `XrefDocument`: a 5000-byte string

@@ -436,8 +436,11 @@ bytes above `macos-26`'s (item 6).
 ## Performance
 About 16 s at 500 MiB, about 5 s at 64 (item "Limits"), before the four `rebuild-` cases,
 which add their runs and the writing of 2 GB at 500 (256 MiB at 64). On macOS `re-resolve`
-adds about 4 s of run and the writing of a 320 MiB file: about 13 s at 64 on the Mac mini, the
-eleven cases before #588. Disk: one file of ≤ 512 MiB at a time.
+adds the writing of a file of about max(T, 320 MiB) (320 MiB at 64, 500 MiB at 500) and about 1 s
+of run at 64. Its run at 64 took 12 to 13 s on the Mac mini and 14 to 19 s on hosted
+`macos-15` (3 timeouts at the 20 s limit in 4 runs there on 2026-12-11) until #1456 lexed a
+literal string's plain bytes a span at a time (specs/core/syntax-memory.md item 3); 0.9 s on
+the Mac mini since. Disk: one file of ≤ 512 MiB at a time.
 
 ## Tests
 `xtask/src/limits/tests.rs`: `parses_flags_and_defaults`, `usage_errors`,
