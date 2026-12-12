@@ -293,6 +293,18 @@ Self-check:
   `an_object_streams_own_length_is_refused_in_any_order`).
   A hostile file can't make the reader decode anything in part 1 (no filter runs; a filtered
   or encrypted object stream is `Unsupported`).
+- Items 1 and 2's measured readings (#1027): the white space before a stream section's header
+  is stepped over by the lexer, each byte charged as any token's (`skip_whitespace` before
+  the first token), so a run of it is bounded by the lexing budget; the comment check looks
+  at the one byte the next token starts with. What broken implementation still passes? One
+  that compared the header's object number with something the engines don't (no table row
+  has another number: #1499), or that read a missing or non-integer direct `/Length` at
+  `/XRefStm` otherwise (the two known-gap rows of #1500 are pinned to today's reading).
+  crates/jpdf-syntax/tests/xref_stream_offsets.rs fails a reader that accepts a comment,
+  rejects white space, skips no `OffsetBeforeToken` note, drops the note of a read
+  `/XRefStm`, refuses an indirect `/Length` at `startxref` or `/Prev`, or reads one at
+  `/XRefStm` (each checked by hand); `a_prev_zero_back_to_a_stream_past_white_space_ends_the_chain`
+  fails one that keeps the offset rather than the header as the section's start.
 - Not seen by these tests: real-world streams, which are filtered (#1024's and #1037's corpus
   checks).
 
