@@ -245,11 +245,8 @@ fn hex(text: &str) -> Vec<u8> {
     text.as_bytes()
         .chunks(2)
         .map(|pair| {
-            let digit = |c: &u8| match c {
-                b'0'..=b'9' => c - b'0',
-                _ => c - b'a' + 10,
-            };
-            pair.iter().fold(0, |acc, c| acc * 16 + digit(c))
+            let text = std::str::from_utf8(pair).unwrap_or_default();
+            u8::from_str_radix(text, 16).unwrap_or_default()
         })
         .collect()
 }

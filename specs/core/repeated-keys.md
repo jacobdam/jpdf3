@@ -8,7 +8,8 @@ dictionary), §7.6.5 (crypt filters), §14.4 (file identifiers)
 Journeys: none (no UI; the reading of a malformed file)
 Status: implemented (#974, part 1 of #739: the table, items 1 to 6; #975, part 2: the
 encryption dictionary's rows, items 7 to 11; #976, part 3: the rule, item 12, and the
-cross-reference stream rows; the rule's recovery kind is #1120, part 4)
+cross-reference stream rows; the rule's recovery kind is #1120, part 4; #1092: part 2's
+files hold their page tree in an encrypted object stream, items 7 to 10)
 
 Decided in ADR 0033 (Decision points 1 and 2) and P22: how a key that appears more than once in
 a dictionary is read is one rule in jpdf-syntax, measured by its own P14 table. #739 owns the
@@ -164,22 +165,30 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
    26.11.0 read it with the user password `user`, with the owner password `owner` and with no
    password, in `repeated_keys.tsv` next to it (the versions are its first line; a row is the
    key, the shape, the password, the `fnv` and the three readings). The shapes are item 1's. Each
-   file is a one-page document (width 103). The base file's trailer has `/Encrypt 9 0 R` and an
-   `/ID` of two different strings; the `trailer.Encrypt` and `trailer.ID` rows vary those two
-   entries (their `-` rows have none). Object 9 is a revision 4 dictionary (`r4`: `/V 4`,
-   `/CF << /StdCF << /CFM /V2 /Length 16 >> >>`, `/StmF` and `/StrF` `/StdCF`); for `/Length`,
-   which jpdf-crypt reads for `/V 2` only, a revision 3 one (`r3`: `/V 2`, 128 bits); and for the
-   last 16 bytes of `/U`, which only revision 2 compares, a revision 2 one (`r2`: `/V 1`). The
-   script computes `/O` and `/U` itself, by ISO 32000-2 §7.6.4.3.2 Algorithm 2 and §7.6.4.4
-   Algorithms 3 to 5, with hashlib's MD5 and its own RC4, so that both passwords open each base
-   file; the reader controls (Security) check that they do for `r4`. A reading is item 2's: the
+   file is a one-page document (width 103) whose page tree (objects 2 and 3) is in an object
+   stream (object 4) encrypted under the base dictionary's file key and crypt filter, with a
+   cross-reference stream (object 10, not encrypted, ISO 32000-2 §7.6.2) as its trailer (#1092):
+   an engine shows the page only where it decrypts that stream as the `a` values say, so a crypt
+   filter key changes a reading wherever an engine applies it to a stream. The base file's
+   trailer has `/Encrypt 9 0 R` and an `/ID` of two different strings; the `trailer.Encrypt`
+   and `trailer.ID` rows vary those two entries (their `-` rows have none). Object 9 is a
+   revision 4 dictionary (`r4`: `/V 4`, `/CF << /StdCF << /CFM /AESV2 /Length 16 >> >>`, `/StmF`
+   and `/StrF` `/StdCF`); for `/Length`, which jpdf-crypt reads for `/V 2` only, a revision 3 one
+   (`r3`: `/V 2`, 128 bits, RC4); and for the last 16 bytes of `/U`, which only revision 2
+   compares, a revision 2 one (`r2`: `/V 1`, 40-bit RC4). The script computes `/O` and `/U`
+   itself, by ISO 32000-2 §7.6.4.3.2 Algorithm 2 and §7.6.4.4 Algorithms 3 to 5, with hashlib's
+   MD5 and its own RC4, so that both passwords open each base file, and encrypts the object
+   stream by §7.6.3.2 Algorithm 1 with its own RC4 (`r3`, `r2`) or `openssl enc -aes-128-cbc`
+   and a fixed IV (`r4`); it prints the three encrypted streams to stderr, and the test holds
+   them as constants (`OBJSTM_R4`, `OBJSTM_R3`, `OBJSTM_R2`), tied by the `fnv`. The reader
+   controls (Security) check that both passwords show the `r4` base file's page. A reading is item 2's: the
    page widths, `e` (the engine refused the password it was given, or asked for one) or `x` (an
    error, or no page). It is the page output, not whether the engine authenticated a password:
-   a `103` with no password can have several causes, which the cell doesn't tell apart (with
-   `/V` null, pdfinfo reports "Weird encryption info" and `Encrypted: no` before the page; the
-   trailers of the `trailer.Encrypt` `-` and `n` files name no encryption dictionary). The
-   files hold no string or stream to decrypt, so a crypt filter key changes a reading only where
-   an engine checks it when it opens the file.
+   an `x` can be a password the engine accepted with a stream it decrypted to other bytes (or
+   didn't decrypt: the `trailer.Encrypt` `-` and `n` files name no encryption dictionary, and
+   every engine shows no page of them). The files hold no encrypted string or embedded file, so
+   `/StrF` and `/EFF` change a reading only where an engine checks them when it opens the
+   file.
 8. **The keys** are every key `dict::parse` in jpdf-crypt reads for revisions 2 to 4 (in the
    encryption dictionary, its `/CF`, and the `/CF` entry a filter name selects), and the two
    trailer entries `XrefDocument::open` selects for it (`take_value` for `/Encrypt`,
@@ -196,11 +205,12 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
    | `r4.O` | same | the computed `/O` | 32 bytes `11` (another file key) |
    | `r4.U` | same | the computed `/U` | 32 bytes `22` |
    | `r4.EncryptMetadata` | same (absent in the base file) | `true` | `false` (another file key) |
-   | `r4.CF` | same | `<< /StdCF << /CFM /V2 /Length 16 >> >>` | `<< /StdCF << /CFM /Foo >> >>` |
-   | `r4.StmF`, `r4.StrF` | same | `/StdCF` | `/Foo` (not in `/CF`) |
+   | `r4.CF` | same | `<< /StdCF << /CFM /AESV2 /Length 16 >> >>` | `<< /StdCF << /CFM /V2 /Length 16 >> >>` (RC4) |
+   | `r4.StmF` | same | `/StdCF` | `/Identity` |
+   | `r4.StrF` | same | `/StdCF` | `/Foo` (not in `/CF`) |
    | `r4.EFF` | same (absent in the base file) | `/StdCF` | `/Foo` |
-   | `cf.StdCF` | `r4`'s `/CF` | `<< /CFM /V2 /Length 16 >>` | `<< /CFM /Foo >>` |
-   | `stdcf.CFM` | the `/StdCF` entry of `r4`'s `/CF` | `/V2` | `/Foo` |
+   | `cf.StdCF` | `r4`'s `/CF` | `<< /CFM /AESV2 /Length 16 >>` | `<< /CFM /V2 /Length 16 >>` (RC4) |
+   | `stdcf.CFM` | the `/StdCF` entry of `r4`'s `/CF` | `/AESV2` | `/None` |
    | `stdcf.Length` | same | `16` | `5` |
    | `r3.Length` | the `r3` encryption dictionary | `128` | `40` (another file key) |
    | `r2.U` | the `r2` encryption dictionary | the computed `/U` | its first 16 bytes, then 16 bytes `33` |
@@ -211,39 +221,48 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
    - Each engine reads every repeat (18 keys, 8 shapes, 3 passwords: 1296 readings) as it reads
      the file with the last entry alone, a null included, as in item 3. For one engine, a
      repeat shows which entry it took only where that engine reads the one-entry files of the
-     entries present (`a`, `b`, `n`) differently: mutool reads `cf.StdCF:an` with a password as
-     `n` (`x`), though it reads `a` and `b` alike (`103`). Where an engine reads all of them
-     alike, any entry would give its reading (all 36 `r4.EFF` rows read as its `-` row in
-     every engine).
-   - On 19 key and password pairs (`DISTINGUISHED`) every engine reads `a` and `b`
+     entries present (`a`, `b`, `n`) differently: qpdf reads `stdcf.CFM:an` with a password as
+     `n` (`x`), though it reads `a` (`/AESV2`) and `b` (`/None`) alike (`103`). Where an engine
+     reads all of them alike, any entry would give its reading (all 36 `r4.EFF` rows read as
+     its `-` row in every engine).
+   - On 29 key and password pairs (`DISTINGUISHED`) every engine reads `a` and `b`
      differently, so there `ab` never reads as `a`: `r4.Filter` with each password, and
-     `r4.P`, `r4.O`, `r4.U`, `r4.EncryptMetadata`, `r3.Length`, `r2.U`, `trailer.ID` and
-     `trailer.Encrypt` with the user or the owner password. On the other pairs at least one
-     engine reads `a` and `b` alike (with no password, every engine refuses `a` and one at
-     least refuses `b` too; with a password, all three show the page of `/V 2` over `/R 4`,
-     `/EFF /Foo`, and the `r4.CF`, `cf.StdCF` and `stdcf.CFM` `b` files; pdfinfo shows it for
-     `/R 2`, qpdf and pdfinfo for `/StmF /Foo` and `/StrF /Foo`, qpdf for a `/StdCF`
-     `/Length 5`). With revision 2,
-     `r2.U:ab` is refused with both passwords by every engine and `r2.U:ba` opened.
-   - The engines read 111 repeat rows differently from each other (`SPLIT`), each exactly as its
-     last entry alone: they split on what a value means (with `/V` null or missing, qpdf fails,
-     mutool refuses the password and pdfinfo shows the page), not on which entry a repeat
-     reads, as far as the first point shows it.
+     `r4.V`, `r4.R`, `r4.P`, `r4.O`, `r4.U`, `r4.EncryptMetadata`, `r4.CF`, `r4.StmF`,
+     `cf.StdCF`, `r3.Length`, `r2.U`, `trailer.ID` and `trailer.Encrypt` with the user or the
+     owner password. The object stream (item 7) adds `r4.V`, `r4.R`, `r4.CF`, `r4.StmF` and
+     `cf.StdCF`: before #1092 the files held no stream, and on each of them at least one engine
+     showed the page of `b` (all three for `/V 2` over `/R 4` and for the `r4.CF` and
+     `cf.StdCF` `b` files, which named `/CFM /Foo` then). With no password no engine shows a
+     page of any file now. On the other pairs at least one
+     engine reads `a` and `b` alike: with no password, every engine refuses `a` and one at
+     least refuses `b` too; with a password, all three show the page of `/EFF /Foo` (no
+     embedded file), and qpdf that of `/StrF /Foo` (no encrypted string), `/CFM /None` and a
+     `/StdCF` `/Length 5`. With revision 2, `r2.U:ab` is refused with both passwords by every
+     engine and `r2.U:ba` opened.
+   - The engines read 92 repeat rows differently from each other (`SPLIT`), each exactly as its
+     last entry alone: they split on what a value means (with `/V` null or missing, qpdf and
+     pdfinfo show no page and mutool refuses the password), not on which entry a repeat reads,
+     as far as the first point shows it.
    - A lone null reads as no entry in every engine, row and password.
    - Byte-identical files read alike with each password: the base file is the `a` row of the
      `r4` keys but `/EncryptMetadata` and `/EFF` (their `-` row), of `cf.StdCF`, of both
      `stdcf` keys and of both `trailer` keys, and reads `103` with either password and `e` with
      none, as the script's controls do; `r4.CF` `b` is also `cf.StdCF` `b`.
 10. **What jpdf read before #976** (item 12 is what it reads now). jpdf's reading is `XrefDocument::open`, then `jpdf_crypt::unlock`
-   with the row's password: which password unlocked the file (`User`, `Owner`), or the error.
+   with the row's password: which password unlocked the file (`User`, `Owner`) and, since
+   #1092, the stream and string crypt filters of its scheme, or the error.
    Each revision's base file and its `aa` repeat unlock as `User` with `user`, as `Owner` with
-   `owner`, and need a password with none. jpdf reads `a` and `b` differently on 46 key and
-   password pairs (`JPDF_DISTINGUISHED`): the `b` of a scheme or crypt filter key (`/Filter`,
-   `/V`, `/R`, `/CF`, `/StmF`, `/StrF`, `/EFF`, `/CF`'s `/StdCF`, `/StdCF`'s `/CFM` and
-   `/Length`) is malformed or unsupported with every password; a `b` that changes the file key
-   or the `/U` it is checked against (`/P`, `/O`, `/U` of `r4` and `r2`, `/EncryptMetadata`,
-   `r3`'s `/Length`, `/ID`, `8 0 R`), only with a password (with none, `a` and `b` both need
-   one). Today:
+   `owner` (with `/AESV2` for `r4`, RC4 for `r3` and `r2`), and need a password with none.
+   Since #1092 jpdf reads `a` and `b` differently on 42 key and password pairs
+   (`JPDF_DISTINGUISHED`): the `b` of `/Filter`, `/V`, `/R`, `/StrF`, `/EFF` and `/StdCF`'s
+   `/Length` is malformed or unsupported with every password; a `b` naming another filter jpdf
+   supports (`/CF` and its `/StdCF` as RC4, `/StmF /Identity`, `/CFM /None`) unlocks to other
+   filters with a password, and `ab` to `b`'s, `ba` to `a`'s
+   (`jpdf_reads_the_crypt_filter_of_the_last_entry`); a `b` that changes the file key or the
+   `/U` it is checked against (`/P`, `/O`, `/U` of `r4` and `r2`, `/EncryptMetadata`, `r3`'s
+   `/Length`, `/ID`, `8 0 R`), only with a password (with none, `a` and `b` both need one).
+   Before #976, on the files of that time (no object stream; the `b` of `/CF`, `/StmF`,
+   `/CF`'s `/StdCF` and `/CFM` named `/Foo`):
    - on every key but `trailer.Encrypt`, a repeat whose first entry is `a` or `b` reads as the
      file with that entry alone, since `Dict::get` answers the first entry (so `r2.U:ab`
      unlocks, which every engine refuses);
@@ -325,8 +344,9 @@ qpdf, mutool and pdfinfo on `PATH`; it stops with a message when its reader cont
 ## Limits
 No `Limits` change and no new input path. Part 1's files are under 1 KiB, and its script runs
 204 rows times 3 engines (about 3 s on the mini). Part 2's files are at most 1101 bytes
-(`trailer.ID` `anb`), and its script runs 216 files times 3 passwords times 3 engines (about
-15 s).
+(`trailer.ID` `anb`; 1191 bytes since #1092's object stream), and its script runs 216 files times
+3 passwords times 3 engines (about 15 s), and `openssl` once to encrypt the `r4` object
+stream.
 
 ## Security
 Parts 1 and 2 read nothing differently. What the table is for: the rule #976 writes from it
@@ -392,7 +412,7 @@ Self-check:
   6. Part 2's table not made by its test's files, or a "last entry" claim that holds because
      the values don't matter: as in items 2 and 3, each row's `fnv` is checked, the rows are
      exactly 18 × 12 × 3, each reading cell is `e`, `x` or page widths and the versions line
-     names the three engines with dotted versions, and `DISTINGUISHED` pins the 19 key and
+     names the three engines with dotted versions, and `DISTINGUISHED` pins the 29 key and
      password pairs where every engine reads `a` and `b` differently, with `ab` unlike `a`
      there. Outside them, a repeat is evidence for an engine only where that engine reads the
      one-entry files of its entries differently (item 9).
@@ -412,9 +432,10 @@ Self-check:
   in part 2, per password); the distinguished-key checks (the engines' and jpdf's), the split
   rows and the lone-null check each pin their exact set.
 - **What the tests can't see:** whether the engines read keys this table leaves out (item 6)
-  by the same rule; which entry of a repeated crypt filter key an engine takes where it opens
-  both values alike, and how it decrypts a string or stream under one (part 2's files hold
-  none, item 7; #1092); whether an engine authenticated a password or read the file as
+  by the same rule; which entry of a repeated crypt filter key an engine takes where it shows
+  both values' page alike (`/EFF` in all three; `/StrF`, `/CFM /None` and the `/StdCF`
+  `/Length` in qpdf: the files hold no encrypted string or embedded file, item 7); how an
+  engine decrypts a string; whether an engine authenticated a password or read the file as
   unencrypted (item 7); revision 5 and 6 keys beyond item 11's record.
 
 ## Accessibility
