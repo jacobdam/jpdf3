@@ -2032,22 +2032,15 @@ fn review_round_1_near_misses() {
         format!(r#"[{{"number":173,"body":"b","labels":[],"comments":[{longer}]}}]"#),
     );
     assert_eq!(pick(&[closed]), "planner");
-    // R2.1: the first numeric `Closes #N` is the link, not a later one.
-    let two = plus(
-        "prs.json",
-        &[pr(
-            311,
-            "OPEN",
-            "Closes #250\nCloses #251",
-            "t/250-z",
-            &[],
-            GREEN,
-        )],
-    );
+    // R2.1: a numeric `Closes #N` is a link, a quoted `Closes #<issue>` none. Since #906 a
+    // later line links too (*Links*): both #250 and #251 are in flight.
+    let two = |body: &str| plus("prs.json", &[pr(311, "OPEN", body, "t/250-z", &[], GREEN)]);
+    let both = feed_plus(&[feed_issue(251), feed_issue(250)]);
     assert_eq!(
-        pick(&[feed_plus(&[feed_issue(251), feed_issue(250)]), two]),
+        pick(&[both.clone(), two("Closes #<issue>\nCloses #250")]),
         format!("owner-feed {ISSUES}251")
     );
+    assert_eq!(pick(&[both, two("Closes #250\nCloses #251")]), "planner");
     // R2.2: a non-boolean is_pr is exit 1.
     for v in ["\"false\"", "null", "0"] {
         let line = format!(r#"{{"kind":"issue","number":270,"is_pr":{v}}}"#);
@@ -8792,6 +8785,165 @@ fn step1_route_issue_prs() {
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.starts_with("worker owner-routed #340\n"), "{out}");
     assert_eq!(out.matches(&format!("- {ROUTED}\n")).count(), 1, "{out}");
+}
+
+/// #906: an issue a later `Closes #N` line of an open agent PR names is linked by it, in each
+/// link test (a route issue, its brief and an item sitting on it; a closed and an open owner
+/// issue; a ready issue; the status's in-progress line); near misses: the line in lowercase, a
+/// longer number, the PR closed.
+#[test]
+fn links_every_closes_line() {
+    let second = |n: u64, state: &str, line: &str, rollup: &str| {
+        plus(
+            "prs.json",
+            &[pr(
+                340,
+                state,
+                &format!("Closes #9\n{line}{n}"),
+                "t/9-q",
+                &[],
+                rollup,
+            )],
+        )
+    };
+    // A route issue (#903's case, #901): linked by a green PR's second line, not picked.
+    let line = format!("{TAG} w\nOwner instruction: {ROUTED}");
+    let route = || {
+        [
+            feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+        ]
+    };
+    let with_route = |pr: (&'static str, Option<String>)| {
+        let mut c = route().to_vec();
+        c.push(pr);
+        pick(&c)
+    };
+    assert_eq!(with_route(second(52, "OPEN", "Closes #", GREEN)), "planner");
+    // Failing, it is the route's PR, picked as the route; its brief loads the route issue and
+    // its item after the PR's own list (R1.1, R1.3); a line naming #53, no route, adds no view
+    // of #53 (R2.1).
+    assert_eq!(
+        with_route(second(52, "OPEN", "Closes #", "[]")),
+        "worker owner-routed #340"
+    );
+    let mut c = route().to_vec();
+    c.push(second(52, "OPEN", "Closes #53\nCloses #", "[]"));
+    let out = brief(&c);
+    assert!(
+        out.contains(&format!(
+            "- gh pr view 340 --comments\n- gh pr checks 340\n- gh issue view 9 --comments\n- gh issue view 52 --comments\n- {ROUTED}\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("gh issue view 53"), "{out}");
+    // An unrouted owner comment on route #52 sits on it: the owner feed goes first, at once
+    // though the comment is fresh (it suspends the route, R1.2).
+    let on52 = format!("{ISSUES}52#issuecomment-77");
+    let sitting = |on: &str| {
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", ROUTED, FLOOR),
+                feed_comment("comment", on, &ago(0)),
+            ]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+            second(52, "OPEN", "Closes #", "[]"),
+        ])
+    };
+    assert_eq!(sitting(&on52), format!("owner-feed {on52}"));
+    // Near miss: a comment on #53 sits on neither, so the route PR is picked.
+    let on53 = format!("{ISSUES}53#issuecomment-77");
+    assert_eq!(sitting(&on53), "worker owner-routed #340");
+    for (state, l, n) in [
+        ("OPEN", "closes #", 52),
+        ("OPEN", "Closes #", 520),
+        ("CLOSED", "Closes #", 52),
+    ] {
+        assert_eq!(
+            with_route(second(n, state, l, GREEN)),
+            "worker owner-routed #52",
+            "{state} {l}{n}"
+        );
+    }
+    // A closed owner issue owing its done: waits while a PR's second line links it.
+    let closed = set(
+        "owner-closed.json",
+        format!(
+            r#"[{{"number":173,"body":"b","labels":{},"comments":[]}}]"#,
+            labels(&["owner-work"])
+        ),
+    );
+    let feed173 = format!("owner-feed {ISSUES}173");
+    assert_eq!(
+        pick(&[closed.clone(), second(173, "OPEN", "Closes #", GREEN)]),
+        "planner"
+    );
+    for (state, l, n) in [
+        ("OPEN", "closes #", 173),
+        ("OPEN", "Closes #", 1730),
+        ("CLOSED", "Closes #", 173),
+    ] {
+        assert_eq!(
+            pick(&[closed.clone(), second(n, state, l, GREEN)]),
+            feed173,
+            "{state} {l}{n}"
+        );
+    }
+    // A ready issue: in flight while a PR's second line links it.
+    let ready701 = plus("issues.json", &[ready(701, "M0", &[], "")]);
+    assert_eq!(
+        pick(&[ready701.clone(), second(701, "OPEN", "Closes #", GREEN)]),
+        "planner"
+    );
+    for (state, l, n) in [
+        ("OPEN", "closes #", 701),
+        ("OPEN", "Closes #", 7010),
+        ("CLOSED", "Closes #", 701),
+    ] {
+        assert_eq!(
+            pick(&[ready701.clone(), second(n, state, l, GREEN)]),
+            "worker ready #701",
+            "{state} {l}{n}"
+        );
+    }
+    // An open owner issue: in flight (not pending) while a PR's second line links it.
+    let owner_issue = |pr: (&'static str, Option<String>)| {
+        pick(&[
+            feed_plus(&[feed_issue(250)]),
+            plus(
+                "owner-open.json",
+                &[r#"{"number":250,"labels":[],"comments":[]}"#.to_owned()],
+            ),
+            pr,
+        ])
+    };
+    assert_eq!(
+        owner_issue(second(250, "OPEN", "Closes #", GREEN)),
+        "planner"
+    );
+    for (state, l, n) in [
+        ("OPEN", "closes #", 250),
+        ("OPEN", "Closes #", 2500),
+        ("CLOSED", "Closes #", 250),
+    ] {
+        assert_eq!(
+            owner_issue(second(n, state, l, GREEN)),
+            format!("owner-feed {ISSUES}250"),
+            "{state} {l}{n}"
+        );
+    }
+    // The status names the PR by an in-progress issue that its second line closes.
+    let claimed = plus("issues.json", &[issue(312, "claimed", &["in-progress"])]);
+    let out = status_of(&[claimed.clone(), second(312, "OPEN", "Closes #", GREEN)]);
+    assert!(
+        out.contains("- #312 in-progress: claimed (PR #340)\n"),
+        "{out}"
+    );
+    let out = status_of(&[claimed, second(312, "OPEN", "closes #", GREEN)]);
+    assert!(
+        out.contains("- #312 in-progress: claimed (no open agent PR closes it)\n"),
+        "{out}"
+    );
 }
 
 /// ADR 0020 Verification, *routed PRs*: a routed design PR in its window, not a draft and

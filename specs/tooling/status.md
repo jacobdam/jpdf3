@@ -42,7 +42,7 @@ Rule: <the scheduler's Rule: text>
 - **In flight** lists every open agent PR (`prs.json` entries whose body starts with the tag,
   the scheduler's rule; merged, closed and owner PRs are left out), lowest number first, then
   every open issue labeled `in-progress` (`issues.json`), lowest first, with the open agent PRs
-  whose `Closes #N` (the scheduler's `linked_issue`) names it. A PR's `<target>` is
+  of which any `Closes #N` names it (the scheduler's *Links*, #906). A PR's `<target>` is
   `closes #N <title>` when its issue is open, `closes #N (not an open issue)` when it isn't in
   `issues.json`, and `no Closes line` without one. Its `<state>` is, in this order: `draft` or
   `ready`; `auto-merge on` or `auto-merge off`; `conflicting` when `mergeable` is

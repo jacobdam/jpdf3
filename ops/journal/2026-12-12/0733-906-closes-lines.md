@@ -1,0 +1,9 @@
+## 07:33 UTC #906 next-session: an open PR links every issue its Closes lines name
+- Session: worker ready #906
+- Picked: i because the capacity split made Ops due (2 of the newest 12 work records Ops, share 1 in 4), no ops-sev:high issue was ready, and #906 is the lowest-numbered ops-tier:1 issue in the Ops queue.
+- Did: PR #1494 (strict lane: it touches step 1's closed-owner-issue filter). `linked_issues`/`links` in xtask/src/next_session.rs; the in-flight tests (open owner issues, step 10), the route tests (route linked by an open PR; a PR route by every route issue it links, its sits-on and suspend terms, its Load list now viewing each linked route issue), the closed owner issue test and the status's in-progress line read every `Closes #N`; work records, briefs, type files, subjects, the slot rule, the window and a PR's issue labels keep the first (*Linked issue*). Spec: *Links* in specs/tooling/next-session.md, specs/tooling/status.md. Changed one existing assertion (`review_round_1_near_misses` R2.1, which pinned the old first-line-only reading), explained in the PR. Real day 2026-12-06: PR #903 open 03:56:50Z, the wrong pick `design-technical owner-routed #901` at 04:25:48Z; no other multi-Closes PR (18 in history) met a later-line pick. Moved the pending lesson 2026-12-12-0645-1362-test-drop-scope.md into ops/lessons/judge-ci.md. Orientation: PR #1491 had merged closing #1362, so filed #1493 (sub-issue of #1362, owner-todo) for the owner's apply of ops/proposals/test-drop-scope.md.
+- Result: xtask 569/569, clippy clean, check-specs ok; 6/6 `links` call mutants and 4/4 route-term mutants killed. `ai-review` success posted on this commit, auto-merge on.
+- Cost: ~45%; review rounds 3/4; regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (no crates/ or tools/ change)
+- Lesson: none
+- Ignored: none
