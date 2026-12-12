@@ -142,3 +142,10 @@ script = "guard-read-case/test-read-case.py"
 targets = [".claude/hooks/guard.py"]
 platforms = ["macos"]
 tools = ["python=python3"]
+
+[[entry]]
+name = "driver-idle-backoff"
+script = "driver-idle-backoff/test.sh"
+targets = ["ops/driver/driver.sh"]
+platforms = ["macos"]
+tools = ["bash", "jq"]
