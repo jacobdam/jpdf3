@@ -117,10 +117,11 @@ pub(crate) fn read_body_and_entries(
         entries,
         total_entries,
     );
-    // The table measured an indirect `/Length` only over data its records fill exactly; data
-    // they don't fit (a byte past the records, which the engines read past, S1.3 of PR #1498,
-    // #1501) stays refused as before #1027, never a rebuild that may read another definition
-    // of an object. Every other error is returned as it is.
+    // The table measured an indirect `/Length` only over entries that read; any `Malformed`
+    // of the entries under one (a byte past the records, which the engines read past, but
+    // also a bad `/W`, `/Index` or entry, S1.3 and R3.1 of PR #1498, #1501) stays refused as
+    // before #1027, never a rebuild that may read another definition of an object. Errors of
+    // other kinds (a limit, `NeedData`, `Cancelled`, `Unsupported`) are returned as they are.
     if indirect && matches!(read, Err(SyntaxError::Malformed { .. })) {
         return Err(SyntaxError::Unsupported(
             "indirect /Length of a cross-reference stream",

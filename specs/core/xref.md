@@ -54,12 +54,15 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    reference is never resolved (#1027, the same table's `length` rows: a reference to the
    right length, one short, one over, past the end, 0, -1, a real, a name, null, another
    reference, a free object, a missing object, a wrong generation, the stream itself). At a
-   `startxref` or `/Prev` offset it reads exactly as no `/Length` (`StreamLengthRecovered`),
-   as all three engines read every one of those shapes (each warns), where the records fill the
-   data found; data they don't fit (a byte past the last record, which the engines read past
-   and item 6 makes malformed) is unmeasured, so it stays
-   `Unsupported("indirect /Length of a cross-reference stream")` as before #1027, not a
-   rebuild (S1.3 of PR #1498; #1501 measures it). At an `/XRefStm` offset
+   `startxref` or `/Prev` offset a stream whose entries read reads exactly as with no
+   `/Length` (`StreamLengthRecovered`), as all three engines read every one of those shapes
+   (each warns). Every stream under an indirect `/Length` whose entries fail to read (any
+   `Malformed` of items 4 to 6: a byte past the last record, which the engines read past, but
+   also a bad `/W`, `/Index` or entry, or short data) stays
+   `Unsupported("indirect /Length of a cross-reference stream")` as before #1027, where the
+   same stream with no `/Length` is `Malformed` and rebuilt: unmeasured, it is refused, never
+   rebuilt to what may be another definition (S1.3, R3.1 of PR #1498; #1501 measures the
+   bytes past the records). At an `/XRefStm` offset
    qpdf fails to recover the data and reconstructs the file while mutool and pdfinfo read the
    stream, so it is `Unsupported("indirect /Length of a cross-reference stream")` there
    (`XRefStmIgnored`). qpdf splits the same way at `/XRefStm` on every direct `/Length` whose

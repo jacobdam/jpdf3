@@ -516,7 +516,16 @@ fn measured_stream_readings() {
         |o, at| [records(o, at), b"Z".to_vec()].concat(),
     );
     let indirect = SyntaxError::Unsupported("indirect /Length of a cross-reference stream");
-    assert_eq!(parse(&past).err(), Some(indirect));
+    assert_eq!(parse(&past).err(), Some(indirect.clone()));
+    // So is any other `Malformed` of the entries under an indirect `/Length` (a `/W` width
+    // past 8 here), where the same stream with an unusable direct one is `Malformed` (R3.1).
+    let wide = |length: &str| usual(&[CATALOG, b"18"], &format!("/Size 4 /W [1 4 9] {length}"));
+    assert_eq!(parse(&wide("/Length 2 0 R")).err(), Some(indirect));
+    let direct = parse_err(&wide("/Length /L"));
+    assert!(
+        matches!(direct, SyntaxError::Malformed { .. }),
+        "{direct:?}"
+    );
     let data = usual(&[CATALOG, b"18"], "/Size 4 /W [1 4 1]");
     assert!(parse(&data).is_ok());
     let at = stream_at(&data);
