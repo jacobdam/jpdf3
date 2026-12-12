@@ -60,3 +60,7 @@ journal links are relative to `ops/`, as they were there.
   [journal](journal/2026-12-06/0612-917-own-pr.md)). An owner comment on a route issue is unrouted (a route carries
   only its body's `Owner instruction:` URLs and can't be edited after it): route it into the route's open PR body,
   else a new `owner-work` route (#865, #901, [journal](journal/2026-12-06/0336-901-owner-feed.md)).
+- A fix commit and its push chained in one Bash call (`git commit … && git push`) → the guard blocks the whole call, so
+  nothing is committed; read the sha with `git rev-parse --short HEAD` after the push succeeds and only then post a
+  triage line naming it (PR #1468's round 1 triage named a sha that never existed and needed a correction comment)
+  ([journal](journal/2026-12-12/0015-1467-retro.md)).

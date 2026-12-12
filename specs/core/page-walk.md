@@ -50,7 +50,9 @@ keeping the reader across runs is #1470 (ADR 0045 task 11 part 2), which reuses 
    doc-state.md item 4); the continuation is still written and taken out as above. A walk that
    stops with `NeedData` with no operation and is run again goes on from where it stopped, with
    the counters as the stopped run left them: nothing restores them. No caller does this today
-   (the engine drops the reader).
+   (the engine drops the reader). `end`, and a `begin` of any operation but the one in
+   progress, take the continuation out with or without an operation in progress (that `begin`
+   cancels first, which ends); so does clearing the caches (`EncryptedDocument::attach`, which ends the operation first).
 7. **Order change.** The duplicate check reads `seen` before the kid's resolve, as before, but
    the kid goes into `seen` at the kid's commit point, after its resolve, where it went in
    before the resolve. The answers are the same: an insert into a reserved map that already
@@ -119,9 +121,10 @@ Same on every platform: the walk is in `jpdf-cos`.
 
 ## Performance
 The continuation moves the walk's `kids` and `seen` into `DocState` instead of copying them;
-each commit point copies the counters (specs/core/doc-state.md item 2), once per kid. No
-`limits --mib 64` case opens a file with more than a few kids, so the cases' figures are
-unchanged.
+each commit point copies the counters (specs/core/doc-state.md item 2), once per kid.
+`cargo xtask limits --mib 64`, run on this branch and on main (5c6b1fa9) on the
+same macOS machine with nothing else running: all 15 cases pass on both, every counted peak is the
+same on both, and `dense-kids` (the page tree case) took 1,568 ms against 1,567 ms.
 
 ## Tests
 `crates/jpdf-cos/tests/page_walk.rs`:
