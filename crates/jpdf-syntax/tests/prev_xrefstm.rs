@@ -1,0 +1,252 @@
+//! #1028 (P14, ADR 0025 point 2): a hybrid file whose `/Prev` names the cross-reference stream
+//! its `/XRefStm` already names, against the committed engine table.
+//!
+//! `tests/engines/prev_xrefstm.tsv` is the output of `tests/engines/prev_xrefstm.py`: for each
+//! table trailer (`/XRefStm S`, `/Prev S`, both; each with and without `/Root`) and each
+//! dictionary of the stream at S (nothing, a `/Prev` to an older table listing object 9, a
+//! `/Root` to a second catalog, both), the in-use entries qpdf 12.4.2 and mutool 1.28.6 list
+//! (as the object bodies their offsets hold), their page counts and warnings, and pdfinfo's
+//! page count. This test builds the same files (the `fnv` column, FNV-1a of the file, ties
+//! them) and checks:
+//! - the table has exactly this test's rows, in order, each tied to its file;
+//! - qpdf and mutool list the same entries in every row, and read `both` (`/XRefStm S /Prev S`)
+//!   as they read `prev` (`/Prev S`): the stream's dictionary is an older trailer, its `/Prev`
+//!   followed (object 9 listed) under a `/Prev` to it and never under the `/XRefStm` alone;
+//! - jpdf (`XrefDocument::parse`, objects 3 and 9 resolved, the trailer's `/Root`) lists object
+//!   9 exactly where they do, with no rebuild and no tolerance, and reads `both` as `prev`;
+//!   `/Root` is read from the table's trailer alone (`XrefDocument::trailer`, ADR 0039 point 3),
+//!   so without one there is none, as qpdf finds none (mutool shows no page; pdfinfo shows the
+//!   pages of the stream dictionary's `/Root`, even under the `/XRefStm` alone);
+//! - the stream counts once against `max_xref_sections` and its records once against
+//!   `max_xref_entries` (#1028): each file opens at its distinct counts and fails one under.
+
+use jpdf_syntax::{Limits, ObjRef, Object, SyntaxError, Tolerances, XrefDocument};
+
+const TABLE: &str = include_str!("engines/prev_xrefstm.tsv");
+
+const TRAILERS: [&str; 6] = [
+    "stm",
+    "prev",
+    "both",
+    "stm-noroot",
+    "prev-noroot",
+    "both-noroot",
+];
+const DICTS: [&str; 4] = ["-", "prev", "root", "both"];
+
+const OBJECTS: [(usize, &str); 7] = [
+    (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+    (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+    (
+        3,
+        "<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 10 10] >>",
+    ),
+    (6, "<< /Type /Catalog /Pages 7 0 R >>"),
+    (7, "<< /Type /Pages /Kids [3 0 R 8 0 R] /Count 2 >>"),
+    (
+        8,
+        "<< /Type /Page /Parent 7 0 R /Resources << >> /MediaBox [0 0 20 20] >>",
+    ),
+    (9, "(old)"),
+];
+
+/// FNV-1a, 64 bits, as the script's `fnv1a64`.
+fn fnv1a64(data: &[u8]) -> String {
+    let hash = data.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// One record of `/W [1 2 1]`: type 1, a two-byte offset, generation 0.
+fn record(offset: usize) -> Vec<u8> {
+    // Every file here is under 64 KiB.
+    let [hi, lo] = u16::try_from(offset).unwrap_or(u16::MAX).to_be_bytes();
+    vec![1, hi, lo, 0]
+}
+
+/// The script's `build`.
+fn build(trailer: &str, dict: &str) -> Vec<u8> {
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let mut offs = Vec::new();
+    for (num, body) in OBJECTS {
+        offs.push((num, data.len()));
+        data.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let off = |n: usize| offs.iter().find(|(m, _)| *m == n).map_or(0, |(_, o)| *o);
+    let p = data.len();
+    data.extend(
+        format!(
+            "xref\n0 1\n0000000000 65535 f\r\n9 1\n{:010} 00000 n\r\n",
+            off(9)
+        )
+        .as_bytes(),
+    );
+    data.extend(b"trailer\n<< /Size 10 /Root 1 0 R >>\n");
+    let s = data.len();
+    let mut extra = String::new();
+    if matches!(dict, "prev" | "both") {
+        extra.push_str(&format!(" /Prev {p}"));
+    }
+    if matches!(dict, "root" | "both") {
+        extra.push_str(" /Root 6 0 R");
+    }
+    let mut recs = record(off(3));
+    recs.extend(record(s));
+    data.extend(
+        format!(
+            "5 0 obj\n<< /Type /XRef /W [1 2 1] /Size 10 /Index [3 1 5 1]{extra} /Length {} >>\nstream\n",
+            recs.len()
+        )
+        .as_bytes(),
+    );
+    data.extend(&recs);
+    data.extend(b"\nendstream\nendobj\n");
+    let at = data.len();
+    data.extend(b"xref\n0 3\n0000000000 65535 f\r\n");
+    for n in [1, 2] {
+        data.extend(format!("{:010} 00000 n\r\n", off(n)).as_bytes());
+    }
+    data.extend(b"6 3\n");
+    for n in [6, 7, 8] {
+        data.extend(format!("{:010} 00000 n\r\n", off(n)).as_bytes());
+    }
+    let mut keys = "/Size 10".to_string();
+    if !trailer.ends_with("-noroot") {
+        keys.push_str(" /Root 1 0 R");
+    }
+    let kind = trailer.trim_end_matches("-noroot");
+    if matches!(kind, "stm" | "both") {
+        keys.push_str(&format!(" /XRefStm {s}"));
+    }
+    if matches!(kind, "prev" | "both") {
+        keys.push_str(&format!(" /Prev {s}"));
+    }
+    data.extend(format!("trailer\n<< {keys} >>\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    data
+}
+
+fn obj(num: u32) -> ObjRef {
+    ObjRef { num, generation: 0 }
+}
+
+/// jpdf's reading of a file: object 9 listed (`9o`, its string) or not (`-`), the trailer's
+/// `/Root`, and the tolerances; `None` when it doesn't open or object 3 isn't the page.
+fn jpdf(data: &[u8]) -> Option<(&'static str, Option<u32>, Tolerances, bool)> {
+    let doc = XrefDocument::parse(data, &Limits::default()).ok()?;
+    let page = doc.resolve(obj(3)).ok()?;
+    let Object::Dict(page) = &*page else {
+        return None;
+    };
+    page.get(b"MediaBox")?;
+    let nine = match doc.resolve(obj(9)).map(|v| (*v).clone()) {
+        Ok(Object::String(s)) if s.as_slice() == b"old" => "9o",
+        Ok(Object::Null) => "-",
+        _ => return None,
+    };
+    let root = match doc.trailer().get(b"Root") {
+        Some(Object::Ref(r)) => Some(r.num),
+        _ => None,
+    };
+    let recovery = doc.recovery();
+    Some((nine, root, recovery.tolerances(), recovery.is_intact()))
+}
+
+/// The table's rows, after its version line and header, as cells.
+fn rows() -> Vec<Vec<&'static str>> {
+    let mut lines = TABLE.lines();
+    assert_eq!(
+        lines.next(),
+        Some("# qpdf version 12.4.2; mutool version 1.28.6; pdfinfo version 26.11.0")
+    );
+    assert_eq!(
+        lines.next(),
+        Some(
+            "trailer\tdict\tfnv\tqpdf\tqpdf_pages\tqpdf_warn\tmutool\tmutool_pages\tmutool_warn\tpdfinfo_pages\tpdfinfo_warn"
+        )
+    );
+    lines.map(|l| l.split('\t').collect()).collect()
+}
+
+/// Every row: tied to its file, the engines' reading (qpdf and mutool alike; `both` as `prev`),
+/// and jpdf's: object 9 listed exactly where they list it, `/Root` only from the table's
+/// trailer, no tolerance, no rebuild.
+#[test]
+fn jpdf_reads_a_prev_to_the_xrefstm_stream_as_qpdf_and_mutool_do() {
+    let rows = rows();
+    let inputs: Vec<(&str, &str)> = TRAILERS
+        .iter()
+        .flat_map(|t| DICTS.iter().map(move |d| (*t, *d)))
+        .collect();
+    assert_eq!(rows.len(), inputs.len(), "24 rows");
+    for (row, (trailer, dict)) in rows.iter().zip(&inputs) {
+        assert_eq!(row.len(), 11, "{row:?}");
+        let [t, d, fnv, qpdf, _, _, mutool, ..] = row[..] else {
+            panic!("{row:?}: 11 cells");
+        };
+        assert_eq!((t, d), (*trailer, *dict));
+        let data = build(trailer, dict);
+        assert_eq!(fnv, fnv1a64(&data), "{trailer} {dict}: the script's file");
+        // The stream's own `/Prev` is followed exactly when the table's `/Prev` names it.
+        let kind = trailer.trim_end_matches("-noroot");
+        let follows = kind != "stm" && matches!(*dict, "prev" | "both");
+        let listed = if follows {
+            "1c 2t 3a 5x 6d 7u 8b 9o"
+        } else {
+            "1c 2t 3a 5x 6d 7u 8b"
+        };
+        let has_root = !trailer.ends_with("-noroot");
+        assert_eq!(mutool, listed, "{trailer} {dict}");
+        // qpdf finds no `/Root` without the table's: the stream's dictionary doesn't lend one.
+        assert_eq!(
+            qpdf,
+            if has_root { listed } else { "x" },
+            "{trailer} {dict}"
+        );
+        if kind == "both" {
+            let prev = trailer.replace("both", "prev");
+            let twin = rows
+                .iter()
+                .find(|r| r[0] == prev && r[1] == *dict)
+                .expect("the prev row");
+            assert_eq!(row[3..], twin[3..], "{trailer} {dict} reads as {prev}");
+        }
+        let nine = if follows { "9o" } else { "-" };
+        let root = has_root.then_some(1);
+        assert_eq!(
+            jpdf(&data),
+            Some((nine, root, Tolerances::NONE, true)),
+            "{trailer} {dict}"
+        );
+    }
+}
+
+/// #1028: the stream a `/Prev` and an `/XRefStm` both name counts once against
+/// `max_xref_sections`, and its records once against `max_xref_entries`: each file opens at its
+/// distinct counts (the table's 6 records, the stream's 2, and the older table's 2 when the
+/// stream's `/Prev` is followed; 2 or 3 sections) and fails one under either. Before #1028 a
+/// `both` file needed one section and the stream's 2 records more than its `prev` twin.
+#[test]
+fn the_shared_stream_counts_once() {
+    let limits = |entries, sections| Limits {
+        max_xref_entries: entries,
+        max_xref_sections: sections,
+        ..Limits::default()
+    };
+    let open = |data: &[u8], entries, sections| {
+        XrefDocument::parse(data, &limits(entries, sections)).map(|_| ())
+    };
+    let entries = SyntaxError::LimitExceeded("cross-reference entries");
+    let sections = SyntaxError::LimitExceeded("cross-reference sections");
+    for trailer in ["stm", "prev", "both"] {
+        for dict in DICTS {
+            let follows = trailer != "stm" && matches!(dict, "prev" | "both");
+            let (e, s) = if follows { (10, 3) } else { (8, 2) };
+            let data = build(trailer, dict);
+            let case = format!("{trailer} {dict}");
+            assert_eq!(open(&data, e, s), Ok(()), "{case}");
+            assert_eq!(open(&data, e - 1, s), Err(entries.clone()), "{case}");
+            assert_eq!(open(&data, e, s - 1), Err(sections.clone()), "{case}");
+        }
+    }
+}

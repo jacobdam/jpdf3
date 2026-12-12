@@ -115,7 +115,15 @@ The engines, probed with hand-built unfiltered files (qpdf 12.4.2, mutool 1.28.6
 
 The stream's dictionary is not a trailer: its `/Prev`, `/Root` and other entries are not read.
 Once read, it counts as a section against `max_xref_sections` (an ignored one counts nothing)
-and its span joins the sections'. A stream an older table's `/XRefStm` names again (an update
+and its span joins the sections'. A `/Prev` that names the same stream (`/XRefStm S /Prev S`,
+#1028) reaches that section: its dictionary is then read as an older trailer, its `/Prev`
+followed, as qpdf and mutool read it (they read `/XRefStm S /Prev S` as `/Prev S` alone, and
+follow the stream's `/Prev` only under a `/Prev` to it: crates/jpdf-syntax/tests/engines/
+prev_xrefstm.tsv, 2026-12-12). It is not read again: the `/Prev` step takes the section the
+`/XRefStm` read kept, so the stream counts once against `max_xref_sections` and its records once
+against `max_xref_entries`, and its entries, already in after the table's, are not added again.
+Only the newest trailer's `/Root` is read (ADR 0039 point 3), so a stream dictionary's `/Root`
+lends none to a table without one, as qpdf finds none (pdfinfo reads it, mutool shows no page). A stream an older table's `/XRefStm` names again (an update
 that copies the trailer) is not read again: its entries are already in, ahead of that table's,
 and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
 integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
@@ -299,3 +307,5 @@ item of Object streams) and `the_compressed_resolve_propagates_a_refusal`. Item 
 over: `data_length_must_cover_the_records` and the `long` case of
 `a_hybrid_files_stream_comes_after_its_table` (xref_stream_tests.rs), and
 crates/jpdf-cos/tests/xref_stream_long.rs, which reads every row of the engine table (#1025).
+A `/Prev` to the `/XRefStm` stream: crates/jpdf-syntax/tests/prev_xrefstm.rs reads every row of
+its engine table and pins the counts at the limits (#1028).
