@@ -100,7 +100,7 @@ and a PR touching protected paths passes the policy check only with owner-signed
 | `--pr` P is also in the merged list | counted once, as own | — |
 | main run (no `--pr`) | own 0; every merged PR by its record | B's main run fails in the scenario |
 | the drop is within the merged credit alone | `own_used` 0 | this PR's record says it used none of its approval |
-| this PR's own run listed any lookup error (or `test_drop.json` is the fallback with no lists) | its `own_used` 0 | after the merge it gets no credit: a later run that needs it fails closed, and the owner approves there |
+| this PR's own run listed any lookup error (or `test_drop.json` is the fallback with no lists) | its `own_used` 0 | after the merge it gets no credit: a later run that needs it fails closed, and the owner approves there; a lasting error (an approved merged PR with no record, such as a records-only one, while the baseline predates it) makes every later run record 0 too, so main stays red until a main run passes the drop with no credit needed (a fix that zeroes only on lookup failures, not on a missing record, is #1492) |
 | the PR that applies this proposal (main's judge copy writes no `test_drop`) | its `own_used` 0 | its required check passes as today; it drops no tests |
 
 Real day, 2026-12-10: the owner's `/allow-test-drop 10` on PR #1291 (11:53 UTC). Its PR run
