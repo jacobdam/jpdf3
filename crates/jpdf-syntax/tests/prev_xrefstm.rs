@@ -268,9 +268,33 @@ fn open(data: &[u8], entries: usize, sections: usize) -> Result<(), SyntaxError>
 /// this `/Prev` reads it again, its dictionary a trailer (object 9 is found through its
 /// `/Prev`): it counts twice against both limits, as on main before #1028 (5 sections for 4
 /// distinct ones; 10 records for 8: the newest table's 3, the stream's 2 twice, the older
-/// table's 1, the oldest table's 2).
+/// table's 1, the oldest table's 2). The same when the older table's trailer names S as its
+/// `/XRefStm` too (S3.2 of PR #1503): that offset was tried, so it is not read there, and the
+/// `/Prev` from that trailer reads it again.
 #[test]
 fn a_prev_from_another_trailer_reads_the_stream_again() {
+    for repeat in [false, true] {
+        let data = other_trailer(repeat);
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        assert!(matches!(
+            &*doc.resolve(obj(3)).expect("the page"),
+            Object::Dict(_)
+        ));
+        assert_eq!(
+            doc.resolve(obj(9)).map(|v| (*v).clone()),
+            Ok(Object::String(b"old".to_vec())),
+            "{repeat}"
+        );
+        assert!(doc.recovery().is_intact(), "{repeat}");
+        assert_eq!(open(&data, 10, 5), Ok(()), "{repeat}");
+        assert_eq!(open(&data, 9, 5), Err(ENTRIES), "{repeat}");
+        assert_eq!(open(&data, 10, 4), Err(SECTIONS), "{repeat}");
+    }
+}
+
+/// The file of `a_prev_from_another_trailer_reads_the_stream_again`; with `repeat`, the older
+/// table's trailer has `/XRefStm S` before its `/Prev S`.
+fn other_trailer(repeat: bool) -> Vec<u8> {
     let mut data = b"%PDF-1.7\n".to_vec();
     let mut offs = Vec::new();
     for (num, body) in OBJECTS.iter().take(3).chain(OBJECTS.iter().skip(6)) {
@@ -295,7 +319,12 @@ fn a_prev_from_another_trailer_reads_the_stream_again() {
     data.extend(b"\nendstream\nendobj\n");
     let older = data.len();
     data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
-    data.extend(format!("trailer\n<< /Size 10 /Root 1 0 R /Prev {s} >>\n").as_bytes());
+    let stm = if repeat {
+        format!(" /XRefStm {s}")
+    } else {
+        String::new()
+    };
+    data.extend(format!("trailer\n<< /Size 10 /Root 1 0 R{stm} /Prev {s} >>\n").as_bytes());
     let newest = data.len();
     data.extend(b"xref\n0 3\n0000000000 65535 f\r\n");
     for o in offs.iter().take(2) {
@@ -305,19 +334,7 @@ fn a_prev_from_another_trailer_reads_the_stream_again() {
         format!("trailer\n<< /Size 10 /Root 1 0 R /XRefStm {s} /Prev {older} >>\n").as_bytes(),
     );
     data.extend(format!("startxref\n{newest}\n%%EOF\n").as_bytes());
-    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
-    assert!(matches!(
-        &*doc.resolve(obj(3)).expect("the page"),
-        Object::Dict(_)
-    ));
-    assert_eq!(
-        doc.resolve(obj(9)).map(|v| (*v).clone()),
-        Ok(Object::String(b"old".to_vec()))
-    );
-    assert!(doc.recovery().is_intact());
-    assert_eq!(open(&data, 10, 5), Ok(()));
-    assert_eq!(open(&data, 9, 5), Err(ENTRIES));
-    assert_eq!(open(&data, 10, 4), Err(SECTIONS));
+    data
 }
 
 /// The smallest `n` (up to 10 000) at which `data` opens under `limits(n)`, and the error one
@@ -333,7 +350,11 @@ fn least(data: &[u8], limits: impl Fn(usize) -> Limits) -> (usize, Result<(), Sy
 /// exactly the bytes of ` /XRefStm S` more of the lexing budget, and one object more of
 /// `max_objects_per_job` (each `/Prev` or `/XRefStm` key costs one, as `stm -` and `prev -`
 /// need the same), for every stream dictionary; one under fails with that limit. Reading the
-/// stream again, as on main, needed about 100 bytes and 13 objects more.
+/// stream again, as on main, needed about 100 bytes and 13 objects more. And against its `stm`
+/// twin (S3.1 of PR #1503), which reads S through the `/XRefStm` alone, so a reread of every
+/// dictionary a `/Prev` reaches, which would raise the `prev` twin as much, still fails: where
+/// the stream's own `/Prev` is not followed (`-`, `root`), a `both` file needs exactly the bytes
+/// of ` /Prev S` and one object more.
 #[test]
 fn the_shared_stream_is_lexed_once() {
     let lex = |n| Limits {
@@ -358,6 +379,18 @@ fn the_shared_stream_is_lexed_once() {
         );
         let (b, p) = (least(&both, objects), least(&prev, objects));
         assert_eq!(b, (p.0.saturating_add(1), made.clone()), "{dict}");
+    }
+    for dict in ["-", "root"] {
+        let (both, stm) = (build("both", dict), build("stm", dict));
+        let key = both.len().saturating_sub(stm.len());
+        let (b, t) = (least(&both, lex), least(&stm, lex));
+        assert_eq!(
+            b,
+            (t.0.saturating_add(key), spent.clone()),
+            "{dict}: key {key}"
+        );
+        let (b, t) = (least(&both, objects), least(&stm, objects));
+        assert_eq!(b, (t.0.saturating_add(1), made.clone()), "{dict}");
     }
 }
 

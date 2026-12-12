@@ -248,7 +248,7 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   `n`), and the look-ahead's rows in `section_offset_look_ahead_is_inside_the_lexing_budget`.
   A stream that `/XRefStm S /Prev S` names is lexed once, its bytes against the budget and its
   objects against `max_objects_per_job` (#1028): `the_shared_stream_is_lexed_once`
-  (crates/jpdf-syntax/tests/prev_xrefstm.rs; each at `n − 1` and `n`, against the `prev` twin).
+  (crates/jpdf-syntax/tests/prev_xrefstm.rs; each at `n − 1` and `n`, against the `prev` and `stm` twins).
 - Field widths: 8 bytes at most (the `[8 8 8]` row reads, each 9 fails).
 - Memory: records are pushed through `jpdf-mem` as a table's are (`mem::push`); no buffer is
   allocated for the data (it is a slice of the file). Test:
