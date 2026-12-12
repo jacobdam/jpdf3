@@ -1,6 +1,7 @@
 # Proposal: the guard selftest's one-long-post timing bound fits a hosted macOS runner (#1341)
 
-Status: proposed for #1341 (`flaky`), 2026-12-10. The diff
+Status: **applied** by the owner for #1347, 2026-12-12, in one signed commit: `guard.diff` as is;
+patched self-test 575/575. Proposed for #1341 (`flaky`), 2026-12-10. The diff
 [`guard-selftest-timing/guard.diff`](guard-selftest-timing/guard.diff) is against
 `.claude/hooks/guard.py` as of main 5598e4d3.
 
