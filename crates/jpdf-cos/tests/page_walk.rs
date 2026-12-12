@@ -282,15 +282,19 @@ fn a_starved_walk_answers_as_the_whole_walk() -> Result<(), String> {
 #[test]
 fn a_rerun_goes_on_from_the_continuation() -> Result<(), String> {
     // Kid 4 is not a dictionary: a walk from the start is malformed there. A continuation that
-    // has finished kid 4 goes on at kid 6 and answers.
+    // has finished kid 4 goes on at kid 6, reads nothing before it (it holds what a reader that
+    // read only kid 6 holds), and answers.
     let file = spread(&[b"(not a node)", PAGE], &[0, 1], "/Count 2", &[]);
     let limits = Limits::default();
-    let mut doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    let near = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
     assert_eq!(
-        flat_page_tree(&doc, &limits),
+        flat_page_tree(&near, &limits),
         Err(CosError::Malformed("page tree kid is not a dictionary")),
         "near miss: no continuation"
     );
+    let kid_only = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
+    kid_only.resolve(r(6)).map_err(|e| e.to_string())?;
+    let mut doc = XrefDocument::parse(&file, &limits).map_err(|e| e.to_string())?;
     doc.begin(Operation::new(1)).map_err(|e| e.to_string())?;
     let (four, six) = (r(4), r(6));
     doc.commit_page_walk(|w| {
@@ -311,6 +315,11 @@ fn a_rerun_goes_on_from_the_continuation() -> Result<(), String> {
     assert_eq!(
         flat_page_tree(&doc, &limits),
         Ok((2, Tolerances::NONE.with(Tolerance::UntypedPage)))
+    );
+    assert_eq!(
+        doc.retained_bytes(),
+        kid_only.retained_bytes(),
+        "the rerun read only kid 6"
     );
     assert_eq!(finished(&doc), None, "an answer takes the continuation out");
     Ok(())

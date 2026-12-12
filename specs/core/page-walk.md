@@ -103,7 +103,8 @@ Self-check before review:
   each was run by hand and fails a test (Tests). A walk that keeps a value between runs outside
   the continuation (a `static`) passes: reviewers (P30). `max_pages` is the only field of
   `limits` the walk reads (`kid_refs` from the start), and a rerun checks the continuation's
-  kids against the call's `max_pages` again (item 4), so a lower limit on a rerun is refused.
+  kids against the call's `max_pages` again (item 4): a rerun whose `max_pages` is below the
+  continuation's kid count is `LimitExceeded("pages")`.
 - **Each check, its refusal and its near miss:**
 
   | Rule | Shown by | Near miss |
